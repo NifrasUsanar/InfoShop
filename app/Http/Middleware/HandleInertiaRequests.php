@@ -35,8 +35,9 @@ class HandleInertiaRequests extends Middleware
         $permissions = collect();
         if ($request->user()) {
             $user = $request->user();
-            $role = Role::where('name',$user->user_role)->first();
-            $permissions = $role->permissions;
+            $role = Role::where('name', $user->user_role)->first();
+            // A user whose role was removed must not break every page.
+            $permissions = $role?->permissions ?? collect();
         }
 
         try {

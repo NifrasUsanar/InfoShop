@@ -24,7 +24,8 @@ class ReceiptDataService
         // Fetch all settings
         $settings = Setting::all();
         $settingArray = $settings->pluck('meta_value', 'meta_key')->all();
-        $settingArray['shop_logo'] = $imageUrl . $settingArray['shop_logo'];
+        // A shop without a logo setting must still be able to print a receipt.
+        $settingArray['shop_logo'] = $imageUrl . ($settingArray['shop_logo'] ?? '');
 
         // Fetch sale with joins
         $sale = Sale::select(
