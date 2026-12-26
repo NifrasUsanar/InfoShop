@@ -9,7 +9,11 @@ trait Userstamps
     protected static function bootUserstamps()
     {
         static::creating(function ($model) {
-            $model->created_by = Auth::id(); // Automatically set created_by to the authenticated user's ID
+            // Only stamp when a user is authenticated and the caller hasn't
+            // set created_by explicitly (e.g. seeders, console commands).
+            if (Auth::check() && !$model->isDirty('created_by')) {
+                $model->created_by = Auth::id();
+            }
         });
     }
 }

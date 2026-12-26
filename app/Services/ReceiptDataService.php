@@ -19,10 +19,7 @@ class ReceiptDataService
      */
     public static function getReceiptData($saleId)
     {
-        $imageUrl = '';
-        if (app()->environment('production')) {
-            $imageUrl = 'public/';
-        }
+        $imageUrl = config('app.public_path_prefix');
 
         // Fetch all settings
         $settings = Setting::all();

@@ -25,7 +25,7 @@ class DashboardController extends Controller
     {
         $version = config('version.version');
         $imageUrl = '';
-        if (app()->environment('production')) $imageUrl = 'public/';
+        $imageUrl = config('app.public_path_prefix');
 
         $settings = Setting::whereIn('meta_key', ['shop_logo', 'misc_settings'])->get();
         $settingArray = $settings->pluck('meta_value', 'meta_key')->all();

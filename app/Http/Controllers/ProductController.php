@@ -698,7 +698,7 @@ class ProductController extends Controller
     public function getBarcode($batch_id)
     {
         $imageUrl = '';
-        if (app()->environment('production')) $imageUrl = 'public/';
+        $imageUrl = config('app.public_path_prefix');
 
         $product = ProductBatch::select('products.name', 'products.barcode', 'product_batches.price', 'product_batches.discount', 'product_batches.discount_percentage')
             ->join('products', 'product_batches.product_id', '=', 'products.id')

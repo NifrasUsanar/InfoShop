@@ -12,7 +12,7 @@ class SettingController extends Controller
     public function index()
     {
         $imageUrl = '';
-        if (app()->environment('production')) $imageUrl = 'public/';
+        $imageUrl = config('app.public_path_prefix');
 
         $settings = Setting::all();
         $settingArray = $settings->pluck('meta_value', 'meta_key')->all();
@@ -28,7 +28,7 @@ class SettingController extends Controller
     public function quoteTemplate()
     {
         $imageUrl = '';
-        if (app()->environment('production')) $imageUrl = 'public/';
+        $imageUrl = config('app.public_path_prefix');
         $id = 2;
 
         $settings = Setting::all();
@@ -89,7 +89,7 @@ class SettingController extends Controller
     public function receiptTemplate()
     {
         $imageUrl = '';
-        if (app()->environment('production')) $imageUrl = 'public/';
+        $imageUrl = config('app.public_path_prefix');
         $id = 2;
 
         $settings = Setting::all();
@@ -150,7 +150,7 @@ class SettingController extends Controller
     public function barcodeTemplate()
     {
         $imageUrl = '';
-        if (app()->environment('production')) $imageUrl = 'public/';
+        $imageUrl = config('app.public_path_prefix');
 
         $settings = Setting::whereIn('meta_key', [
             'show_barcode_store',

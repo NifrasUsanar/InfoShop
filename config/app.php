@@ -30,6 +30,21 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Public Path Prefix for Asset URLs
+    |--------------------------------------------------------------------------
+    |
+    | Prefix prepended to storage image URLs (shop logo, product images).
+    | Set this to "public/" on shared-hosting (cPanel) deployments where the
+    | web root is the project root and Laravel is served via
+    | "public/index.php". Leave empty when the web root is the public/
+    | directory itself (Apache/Nginx virtual hosts, the desktop launcher).
+    |
+    */
+
+    'public_path_prefix' => env('PUBLIC_PATH_PREFIX', 'public/'),
+
+    /*
+    |--------------------------------------------------------------------------
     | Application Debug Mode
     |--------------------------------------------------------------------------
     |
