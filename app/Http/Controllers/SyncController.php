@@ -743,6 +743,7 @@ class SyncController extends Controller
                         'sync_id' => $syncId,
                         'sale_id' => $saleId,
                         'invoice_number' => $invoiceNumber,
+                        'duplicate' => (bool) ($responseData['duplicate'] ?? false),
                         'message' => $responseData['message'] ?? 'Sale created successfully'
                     ];
                 } else {
@@ -758,7 +759,11 @@ class SyncController extends Controller
 
                     $errors[] = [
                         'sync_id' => $syncId,
-                        'error' => $errMsg
+                        'error' => $errMsg,
+                        // 'insufficient_stock' | 'stock_not_found' | ... — the client
+                        // can tell a permanent conflict from a transient failure.
+                        'code' => $responseData['code'] ?? null,
+                        'status' => $response->getStatusCode(),
                     ];
                 }
 

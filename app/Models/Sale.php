@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 use Spatie\Activitylog\LogOptions;
 use Spatie\Activitylog\Traits\LogsActivity;
 use App\Models\Store;
+use App\Helpers\Pos;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -65,26 +66,44 @@ class Sale extends Model
 
         static::created(function ($sale) {
             // Only generate invoice number if not already provided (e.g., from mobile/offline sales)
-            if (empty($sale->invoice_number)) {
-                DB::transaction(function () use ($sale) {
-                    $store = Store::find($sale->store_id);
-                    if ($store) {
-                        $sale_number = $store->current_sale_number+1;
-                        $year = $sale->sale_date instanceof \Carbon\Carbon
-                            ? $sale->sale_date->year
-                            : \Carbon\Carbon::parse($sale->sale_date)->year;
-                        $padded_sale_id = str_pad($sale->id, 4, '0', STR_PAD_LEFT);
-                        // Generate the invoice number based on the sale prefix and current sale number
-                        $sale->invoice_number = $year.'/'.$padded_sale_id.'/'.str_pad($sale_number, 4, '0', STR_PAD_LEFT);
-
-                        // Save the updated invoice number
-                        $sale->save();
-
-                        // Increment the current sale number in the store
-                        $store->increment('current_sale_number');
-                    }
-                });
+            if (! empty($sale->invoice_number)) {
+                return;
             }
+
+            // Every till invoices under its own register, so two tills never
+            // fight over one number. The register's counter is local-only.
+            $register = Pos::resolveRegister($sale->store_id);
+
+            if (! $register) {
+                return;
+            }
+
+            DB::transaction(function () use ($sale, $register) {
+                $sale_number = $register->takeNextSerial();
+
+                if ($sale_number < 1) {
+                    return;
+                }
+
+                $year = $sale->sale_date instanceof \Carbon\Carbon
+                    ? $sale->sale_date->year
+                    : \Carbon\Carbon::parse($sale->sale_date)->year;
+
+                // {year}/{register_no}/{serial} — e.g. 2026/03/0042
+                $sale->invoice_number = $year.'/'
+                    .str_pad($register->register_no, 2, '0', STR_PAD_LEFT)
+                    .'/'
+                    .str_pad($sale_number, 4, '0', STR_PAD_LEFT);
+
+                // Save the updated invoice number
+                $sale->save();
+
+                // Keep the store's legacy counter in step when the sale used the
+                // store's own register, so the store form keeps showing the truth.
+                if ($register->isDefaultFor($sale->store_id)) {
+                    Store::where('id', $sale->store_id)->increment('current_sale_number');
+                }
+            });
         });
     }
 

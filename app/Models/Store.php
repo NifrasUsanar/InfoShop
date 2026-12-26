@@ -37,6 +37,17 @@ class Store extends Model
         'current_sale_number',
     ];
 
+    protected static function boot()
+    {
+        parent::boot();
+
+        static::created(function ($store) {
+            // Every store owns a register — that is the till it invoices under
+            // until a till of its own is registered against it.
+            Register::createForStore($store);
+        });
+    }
+
     public function scopeForCurrentUser($query)
     {
         if (Auth::user()->user_role === 'admin' || Auth::user()->user_role === 'super-admin') {

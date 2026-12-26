@@ -364,6 +364,7 @@ class POSController extends Controller
                 if ($product->is_stock_managed) {
                     $stock = ProductStock::where('store_id', $sale->store_id)
                         ->where('batch_id', $item->batch_id)
+                        ->lockForUpdate()
                         ->first();
                     if ($stock) {
                         $restoreQty = $item->quantity + ($item->free_quantity ?? 0);
@@ -395,14 +396,142 @@ class POSController extends Controller
         return $sale;
     }
 
+    /**
+     * Lock, verify and deduct the stock for the cart.
+     *
+     * The rows are locked in a stable order (by id) so that two tills selling
+     * the same products cannot deadlock each other. Every line is verified
+     * before anything is deducted, so a cart that is short on one product does
+     * not half-deduct the others.
+     *
+     * @return array{error?: array, status?: int}
+     */
+    private function reserveStock(Sale $sale, $cartItems)
+    {
+        $deductions = [];
+
+        foreach ($cartItems as $item) {
+            if ((int) ($item['is_stock_managed'] ?? 0) !== 1) {
+                continue;
+            }
+
+            $batchId = $item['batch_id'] ?? null;
+
+            if ($batchId === null) {
+                return [
+                    'error' => [
+                        'error' => 'Stock for product not found in the specified store or batch.',
+                        'code' => 'stock_not_found',
+                        'batch_id' => null,
+                    ],
+                    'status' => 409,
+                ];
+            }
+
+            // Total deduction = sold qty + free qty
+            $quantity = (int) ($item['quantity'] ?? 0) + (int) ($item['free_quantity'] ?? 0);
+
+            if ($quantity <= 0) {
+                continue;
+            }
+
+            $deductions[$batchId] = ($deductions[$batchId] ?? 0) + $quantity;
+        }
+
+        if (empty($deductions)) {
+            return [];
+        }
+
+        $stockIds = ProductStock::where('store_id', $sale->store_id)
+            ->whereIn('batch_id', array_keys($deductions))
+            ->orderBy('id')
+            ->pluck('id');
+
+        $locked = [];
+
+        foreach ($stockIds as $stockId) {
+            $row = ProductStock::where('id', $stockId)->lockForUpdate()->first();
+
+            if ($row) {
+                $locked[$row->batch_id] = $row;
+            }
+        }
+
+        foreach ($deductions as $batchId => $quantity) {
+            $row = $locked[$batchId] ?? null;
+
+            if (! $row) {
+                return [
+                    'error' => [
+                        'error' => 'Stock for product not found in the specified store or batch.',
+                        'code' => 'stock_not_found',
+                        'batch_id' => $batchId,
+                    ],
+                    'status' => 409,
+                ];
+            }
+
+            if ((int) $row->quantity < $quantity) {
+                $product = Product::find($row->product_id);
+
+                return [
+                    'error' => [
+                        'error' => 'Insufficient stock for "'.($product->name ?? 'product').'".',
+                        'code' => 'insufficient_stock',
+                        'product_id' => $row->product_id,
+                        'batch_id' => $batchId,
+                        'available' => (int) $row->quantity,
+                        'requested' => $quantity,
+                    ],
+                    'status' => 409,
+                ];
+            }
+        }
+
+        foreach ($deductions as $batchId => $quantity) {
+            $row = $locked[$batchId];
+            $row->quantity = (int) $row->quantity - $quantity;
+            $row->save();
+        }
+
+        return [];
+    }
+
+    /**
+     * The response for a sale that already exists (a retried request).
+     */
+    private function duplicateSaleResponse(Sale $sale)
+    {
+        return response()->json([
+            'status' => 'success',
+            'message' => 'Sale already recorded (duplicate request ignored).',
+            'sale_id' => $sale->id,
+            'invoice_number' => $sale->invoice_number,
+            'duplicate' => true,
+            'receipt' => ReceiptDataService::getReceiptData($sale->id),
+        ], 200);
+    }
+
     public function checkout(Request $request)
     {
         $amountReceived = $request->input('amount_received', 0);
         $total = $request->input('net_total');
-        $cartItems = $request->input('cartItems');
+        $cartItems = (array) $request->input('cartItems', []);
         $charges = $request->input('charges', []);
         $paymentMethod = $request->input('payment_method', 'none');
         $payments = $request->payments;
+        $syncId = $request->input('sync_id');
+
+        // Idempotency: a sale carries a sync_id so that a retried request (an
+        // offline till pushing the same sale again) never creates a second
+        // sale. The unique index on sales.sync_id is the backstop.
+        if (! empty($syncId)) {
+            $existing = Sale::where('sync_id', $syncId)->first();
+
+            if ($existing) {
+                return $this->duplicateSaleResponse($existing);
+            }
+        }
 
         DB::beginTransaction();
         try {
@@ -465,6 +594,17 @@ class POSController extends Controller
                 $sale->save();
             }
 
+            // Reserve the stock before anything is written: the rows are locked,
+            // every line is checked, and only then is anything deducted. A
+            // shortfall is a conflict (409), not something to clamp silently.
+            $reservation = $this->reserveStock($sale, $cartItems);
+
+            if (isset($reservation['error'])) {
+                DB::rollBack();
+
+                return response()->json($reservation['error'], $reservation['status']);
+            }
+
             // Calculate product line total for base_amount of charges
             $productLineTotal = 0;
             $returnedQuantity = 0;
@@ -489,28 +629,8 @@ class POSController extends Controller
                     'free_quantity' => isset($item['free_quantity']) ? $item['free_quantity'] : 0,
                 ]);
 
-                if ($item['is_stock_managed'] == 1) {
-                    $productStock = ProductStock::where('store_id', $sale->store_id)
-                        ->where('batch_id', $item['batch_id'])
-                        ->first();
-
-                    // Check if stock exists
-                    if ($productStock) {
-                         // Total deduction = sold qty + free qty
-                        $deduction = $item['quantity'] + ($item['free_quantity'] ?? 0);
-                        $productStock->quantity -= $deduction;
-
-                        // Ensure that stock doesn't go negative
-                        if ($productStock->quantity < 0) {
-                            $productStock->quantity = 0;
-                        }
-
-                        $productStock->save();
-                    } else {
-                        DB::rollBack();
-                        return response()->json(['error' => 'Stock for product not found in the specified store or batch'], 500);
-                    }
-                }
+                // Stock-managed lines were locked, checked and deducted by
+                // reserveStock() before this loop — nothing to do here.
 
                 if (($item['product_type'] ?? '') == 'reload') {
                     $validator = Validator::make($item, [
@@ -518,6 +638,8 @@ class POSController extends Controller
                     ]);
 
                     if ($validator->fails()) {
+                        DB::rollBack();
+
                         // If validation fails, return an error response
                         return response()->json([
                             'error' => 'Account number is required for reload product type.',
@@ -654,9 +776,33 @@ class POSController extends Controller
                 'sale_id' => $sale->id,
                 'receipt' => $receiptData
             ], 201);
+        } catch (\Illuminate\Database\UniqueConstraintViolationException $e) {
+            // Two concurrent requests carried the same sync_id: the unique
+            // index caught the second one. Answer with the sale that exists.
+            if (DB::transactionLevel() > 0) {
+                DB::rollBack();
+            }
+
+            if (! empty($syncId)) {
+                $existing = Sale::where('sync_id', $syncId)->first();
+
+                if ($existing) {
+                    return $this->duplicateSaleResponse($existing);
+                }
+            }
+
+            Log::error('Checkout failed - duplicate constraint', [
+                'error_message' => $e->getMessage(),
+                'file' => $e->getFile(),
+                'line' => $e->getLine(),
+            ]);
+
+            return response()->json(['error' => 'Duplicate request detected.'], 409);
         } catch (\Exception $e) {
             // Rollback transaction in case of error
-            DB::rollBack();
+            if (DB::transactionLevel() > 0) {
+                DB::rollBack();
+            }
 
             Log::error('Transaction failed', [
                 'error_message' => $e->getMessage(),
