@@ -10,8 +10,8 @@ use Illuminate\Support\Facades\Schema;
  * Creates the `registers` table — the invoice counters.
  *
  * Invoice numbers used to be built from the *store's* counter
- * (`{year}/{sale_id}/{store_serial}`), which meant two tills of the same store
- * fought over one number. Every till now owns a register with its own serial,
+ * (`{year}/{sale_id}/{store_serial}`), which meant two counters of the same store
+ * fought over one number. Every counter now owns a register with its own serial,
  * and the invoice number is `{year}/{register_no}/{serial}`.
  *
  * The counter itself lives in `registers.current_serial`, which is local-only:

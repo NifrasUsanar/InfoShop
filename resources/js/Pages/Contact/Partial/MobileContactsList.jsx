@@ -1,14 +1,27 @@
 import React, { useState } from 'react';
-import { IconButton, Tooltip, Dialog, DialogTitle, DialogContent, DialogActions, Button } from '@mui/material';
-import { ClipboardClock, PrinterIcon, ReceiptText, ShoppingCart, Trash2 } from 'lucide-react';
+import { IconButton, Tooltip, Dialog, DialogTitle, DialogContent, DialogActions, Button, Menu, MenuItem, ListItemIcon, ListItemText } from '@mui/material';
+import { ClipboardClock, PrinterIcon, ReceiptText, ShoppingCart } from 'lucide-react';
+import DeleteIcon from '@mui/icons-material/HighlightOff';
+import MoreVertIcon from '@mui/icons-material/MoreVert';
 import { Link } from '@inertiajs/react';
 import Catalog from '@/Pages/CatalogPOS/Catalog';
 
 const MobileContactsList = ({ contacts, handleContactEdit, handleDelete }) => {
     const [dialog, setDialog] = useState({ open: false, id: null });
+    const [menuAnchor, setMenuAnchor] = useState(null);
+    const [menuContact, setMenuContact] = useState(null);
 
     const openDialog = (type, id = null) => setDialog({ open: true, type, id });
     const closeDialog = () => setDialog({ open: false, id: null });
+
+    const openMenu = (anchor, contact) => {
+        setMenuAnchor(anchor);
+        setMenuContact(contact);
+    };
+    const closeMenu = () => {
+        setMenuAnchor(null);
+        setMenuContact(null);
+    };
 
     return (
         <>
@@ -21,41 +34,14 @@ const MobileContactsList = ({ contacts, handleContactEdit, handleDelete }) => {
                                 onClick={() => handleContactEdit(contact, 'contact_edit')}
                             >
                                 {contact.name}
-                            </div>
-                            <div className="flex ml-2">
-                                <Link href={`/reports/${contact.id}/${contact.type}`}>
-                                    <Tooltip title="REPORT">
-                                        <IconButton color="primary">
-                                            <PrinterIcon size={20} />
-                                        </IconButton>
-                                    </Tooltip>
-                                </Link>
-
-                                {contact.type === 'customer' && (
-                                    <>
-                                        <Link href={`/pending-sales-receipt/${contact.id}`}>
-                                            <Tooltip title="PENDING RECEIPT">
-                                                <IconButton color="primary">
-                                                    <ClipboardClock size={20} />
-                                                </IconButton>
-                                            </Tooltip>
-                                        </Link>
-                                        <Link href={`/sales/?pending-sales-receipt=${contact.id}`}>
-                                            <Tooltip title="PENDING RECEIPT">
-                                                <IconButton color="primary">
-                                                    <ReceiptText size={20} />
-                                                </IconButton>
-                                            </Tooltip>
-                                        </Link>
-                                    </>
-                                )}
-
-                                <Tooltip title="DELETE">
+                            </div>                            <div className="flex ml-2">
+                                <Tooltip title="Options">
                                     <IconButton
-                                        color="error"
-                                        onClick={() => handleDelete(contact.id, contact.name)}
+                                        color="primary"
+                                        aria-label="Contact actions"
+                                        onClick={(event) => openMenu(event.currentTarget, contact)}
                                     >
-                                        <Trash2 size={20} />
+                                        <MoreVertIcon />
                                     </IconButton>
                                 </Tooltip>
                             </div>
@@ -74,6 +60,54 @@ const MobileContactsList = ({ contacts, handleContactEdit, handleDelete }) => {
                     </li>
                 ))}
             </ul>
+
+            <Menu anchorEl={menuAnchor} open={Boolean(menuAnchor)} onClose={closeMenu}>
+                {menuContact && [
+                    <MenuItem
+                        key="report"
+                        component={Link}
+                        href={`/reports/${menuContact.id}/${menuContact.type}`}
+                        onClick={closeMenu}
+                    >
+                        <ListItemIcon><PrinterIcon size={18} style={{ color: '#1976d2' }} /></ListItemIcon>
+                        <ListItemText>Report</ListItemText>
+                    </MenuItem>,
+                    menuContact.type === 'customer' ? (
+                        <MenuItem
+                            key="pending-receipt"
+                            component={Link}
+                            href={`/pending-sales-receipt/${menuContact.id}`}
+                            onClick={closeMenu}
+                        >
+                            <ListItemIcon><ClipboardClock size={18} style={{ color: '#ed6c02' }} /></ListItemIcon>
+                            <ListItemText>Pending Receipt</ListItemText>
+                        </MenuItem>
+                    ) : null,
+                    menuContact.type === 'customer' ? (
+                        <MenuItem
+                            key="pending-sales"
+                            component={Link}
+                            href={`/sales/?pending-sales-receipt=${menuContact.id}`}
+                            onClick={closeMenu}
+                        >
+                            <ListItemIcon><ReceiptText size={18} style={{ color: '#0288d1' }} /></ListItemIcon>
+                            <ListItemText>Pending Sales</ListItemText>
+                        </MenuItem>
+                    ) : null,
+                    <MenuItem
+                        key="delete"
+                        onClick={() => {
+                            const contact = menuContact;
+                            closeMenu();
+                            handleDelete(contact.id, contact.name);
+                        }}
+                        sx={{ color: 'error.main' }}
+                    >
+                        <ListItemIcon sx={{ color: 'error.main' }}><DeleteIcon sx={{ fontSize: 22, color: 'error.main' }} /></ListItemIcon>
+                        <ListItemText>Delete</ListItemText>
+                    </MenuItem>,
+                ]}
+            </Menu>
         </>
     );
 };

@@ -7,6 +7,8 @@ use App\Models\Contact;
 use App\Models\Setting;
 use App\Models\Store;
 use Illuminate\Database\Eloquent\Builder;
+use App\Services\Pos\ContactPush;
+use App\Support\Sql;
 
 use Inertia\Inertia;
 
@@ -21,10 +23,10 @@ class ContactController extends Controller
             $searchTerm = $filters['search_query'];
             
             $query->where(function (Builder $query) use ($searchTerm) {
-                $query->where('name', 'LIKE', '%'.$searchTerm.'%')
-                      ->orWhere('phone', 'LIKE', '%'.$searchTerm.'%')
-                      ->orWhere('email', 'LIKE', '%'.$searchTerm.'%')
-                      ->orWhere('address', 'LIKE', '%'.$searchTerm.'%');
+                Sql::whereLike($query, 'name', $searchTerm);
+                Sql::whereLike($query, 'phone', $searchTerm, 'or');
+                Sql::whereLike($query, 'email', $searchTerm, 'or');
+                Sql::whereLike($query, 'address', $searchTerm, 'or');
             });
         }
         
@@ -65,8 +67,7 @@ class ContactController extends Controller
 
     public function store(Request $request)
     {
-        // Validate and create a new contact in one step
-        $contact = Contact::create(array_merge(
+        $data = array_merge(
             $request->validate([
                 'name' => 'required|string|max:255',
                 'email' => 'nullable|email|max:255',
@@ -76,7 +77,19 @@ class ContactController extends Controller
                 'type' => 'required|string|in:customer,vendor', // Only allow specific types
             ]),
             ['balance' => 0] // Append 'balance' manually with a default value of 0
-        ));
+        );
+
+        // A counter creates its own customers while the master cannot be reached.
+        // Such a contact keeps an id of its own - the ids of the master stay
+        // the master's - and a sync id, so the master can recognise it. The
+        // contact model gives it both.
+        $contact = new Contact($data);
+
+        $contact->save();
+
+        // The customer goes to the master at once: the shop should not have
+        // to wait for the next round to see a customer it has just taken.
+        ContactPush::start();
 
         // Return a success response
         return response()->json([
@@ -100,6 +113,10 @@ class ContactController extends Controller
             'address' => 'nullable|string|max:255',
             'type' => 'required|string|in:customer,vendor',
         ]));
+
+        // The change goes to the master at once: the shop should not have to
+        // wait for the next round to see a customer it has just changed.
+        ContactPush::start();
 
         // Return a success response
         return response()->json([

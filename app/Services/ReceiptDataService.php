@@ -47,7 +47,15 @@ class ReceiptDataService
             'invoice_number',
             'stores.sale_prefix',
             'stores.contact_number',
-            'sales.created_at'
+            'sales.created_at',
+            // Whether the master has this sale yet: the receipt says so, so
+            // nobody walks away with a receipt of a sale the shop does not
+            // know about. The sync id says the counter made the sale - a sale
+            // without one is the master's own and is never waiting.
+            'sales.synced_at',
+            'sales.sync_id',
+            'sales.sync_state',
+            'sales.sync_error'
         )
             ->leftJoin('contacts', 'sales.contact_id', '=', 'contacts.id')
             ->join('stores', 'sales.store_id', '=', 'stores.id')

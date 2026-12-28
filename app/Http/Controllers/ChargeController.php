@@ -30,6 +30,33 @@ class ChargeController extends Controller
         ]);
     }
 
+    /**
+     * The charges that can be added to a sale.
+     *
+     * The POS page asks for them when it opens the "add a charge" dialog;
+     * the answer is the same shape as the default charges the page gets
+     * with its Inertia props, so the cart can use them as they are.
+     */
+    public function active()
+    {
+        $charges = Charge::active()
+            ->orderBy('charge_type')
+            ->orderBy('name')
+            ->get()
+            ->map(fn (Charge $charge) => [
+                'id' => $charge->id,
+                'name' => $charge->name,
+                'charge_type' => $charge->charge_type,
+                'rate_value' => $charge->rate_value,
+                'rate_type' => $charge->rate_type,
+                'description' => $charge->description,
+                'is_active' => (bool) $charge->is_active,
+                'is_default' => (bool) $charge->is_default,
+            ]);
+
+        return response()->json($charges);
+    }
+
     public function store(Request $request)
     {
         $validated = $request->validate([

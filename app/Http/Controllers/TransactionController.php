@@ -276,34 +276,42 @@ class TransactionController extends Controller
 
     public function getPayments($type, $filters)
     {
-        $query = ($type === 'sales') ? Transaction::query() : PurchaseTransaction::query();
+        $isSales = $type === 'sales';
+        $table = $isSales ? 'transactions' : 'purchase_transactions';
+        $parentTable = $isSales ? 'sales' : 'purchases';
+        $foreignKey = $isSales ? 'sales_id' : 'purchase_id';
+        $referenceColumn = $isSales ? 'invoice_number' : 'reference_no';
+
+        $query = $isSales ? Transaction::query() : PurchaseTransaction::query();
 
         $query->select(
-            ($type === 'sales' ? 'transactions.id' : 'purchase_transactions.id'),
-            ($type === 'sales' ? 'sales_id as reference_id' : 'purchase_id as reference_id'),
-            'store_id',
-            'contact_id',
+            "$table.id",
+            "$table.$foreignKey as reference_id",
+            "$parentTable.$referenceColumn as reference_number",
+            "$table.store_id",
+            "$table.contact_id",
             'contacts.name as contact_name',
-            'transaction_date',
-            'amount',
-            'payment_method',
-            'transaction_type',
-            'parent_id',
-            'note',
+            "$table.transaction_date",
+            "$table.amount",
+            "$table.payment_method",
+            "$table.transaction_type",
+            "$table.parent_id",
+            "$table.note",
         )
-            ->join('contacts', 'contact_id', '=', 'contacts.id')
-            ->orderBy('transaction_date', 'desc');
+            ->join('contacts', 'contacts.id', '=', "$table.contact_id")
+            ->leftJoin($parentTable, "$parentTable.id", '=', "$table.$foreignKey")
+            ->orderBy("$table.transaction_date", 'desc');
 
         if (isset($filters['contact_id'])) {
-            $query->where('contact_id', $filters['contact_id']);
+            $query->where("$table.contact_id", $filters['contact_id']);
         }
 
         if (isset($filters['payment_method']) && $filters['payment_method'] !== 'All') {
-            $query->where('payment_method', $filters['payment_method']);
+            $query->where("$table.payment_method", $filters['payment_method']);
         }
 
         if (isset($filters['start_date']) && isset($filters['end_date'])) {
-            $query->whereBetween('transaction_date', [$filters['start_date'], $filters['end_date']]);
+            $query->whereBetween("$table.transaction_date", [$filters['start_date'], $filters['end_date']]);
         }
         $perPage = $filters['per_page'] ?? 100;
         $results = $query->paginate($perPage);

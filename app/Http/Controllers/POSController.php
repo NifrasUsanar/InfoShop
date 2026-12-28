@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\CashLog;
+use App\Helpers\Pos;
 use App\Models\Collection;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -12,6 +13,7 @@ use App\Models\Transaction;
 use App\Models\Contact;
 use App\Models\ProductStock;
 use App\Models\Product;
+use App\Models\Register;
 use App\Models\Store;
 use App\Models\ReloadAndBillMeta;
 use App\Services\ReceiptDataService;
@@ -25,6 +27,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Mail;
 use App\Models\Charge;
 
@@ -138,7 +141,7 @@ class POSController extends Controller
             return redirect()->route('store'); // Adjust the route name as necessary
         }
         $categories = Collection::where('collection_type', 'category')->get();
-        $allCollections = Collection::orderByRaw('CASE WHEN collection_type = "category" THEN 1 WHEN collection_type = "brand" THEN 2 WHEN collection_type = "tag" THEN 3 ELSE 4 END, parent_id IS NULL DESC, name ASC')
+        $allCollections = Collection::orderByRaw("CASE WHEN collection_type = 'category' THEN 1 WHEN collection_type = 'brand' THEN 2 WHEN collection_type = 'tag' THEN 3 ELSE 4 END, parent_id IS NULL DESC, name ASC")
             ->with('children')
             ->get();
         $products = $this->getProducts();
@@ -174,7 +177,96 @@ class POSController extends Controller
             'all_collections' => $allCollections,
             'cart_first_focus' => $cart_first_focus,
             'misc_settings' => $miscSettings,
-            'default_charges' => $defaultCharges
+            'default_charges' => $defaultCharges,
+            ...$this->registerProps($currentStore->id),
+        ]);
+    }
+
+    /**
+     * The invoice series the counter invoices under, and the ones it may pick
+     * from.
+     *
+     * The number of the invoice carries the register, so the cashier has to
+     * know which series is running. A counter is bound to its own series; a
+     * master may pick one of the counters of its store.
+     *
+     * @return array<string, mixed>
+     */
+    private function registerProps(?int $storeId): array
+    {
+        $register = Pos::resolveRegister($storeId, Pos::registerForCurrentToken());
+
+        $registers = Register::query()
+            ->where('status', 'active')
+            ->where('store_id', $storeId)
+            // A series of a counter belongs to that counter - the master may not
+            // invoice under it.
+            ->whereNull('sync_uuid')
+            ->orderBy('register_no')
+            ->get(['id', 'register_no', 'label', 'current_serial']);
+
+        if ($register && ! $registers->contains('id', $register->id)) {
+            // The series of a counter is not in the list above (the list holds
+            // the counters the master may invoice under), but the cashier
+            // still has to see the one their own counter runs on. It is pushed
+            // as the model it is - the list is a list of registers.
+            $registers->push($register);
+        }
+
+        return [
+            'register' => $register ? [
+                'id' => $register->id,
+                'register_no' => (int) $register->register_no,
+                'label' => $register->label,
+                'current_serial' => (int) $register->current_serial,
+                'prefix' => $register->prefix,
+            ] : null,
+            'registers' => $registers->sortBy('register_no')->values()->map(fn ($row) => [
+                'id' => $row->id,
+                'register_no' => (int) $row->register_no,
+                'label' => $row->label,
+                'current_serial' => (int) $row->current_serial,
+            ])->values(),
+        ];
+    }
+
+    /**
+     * Pick the invoice series the counter invoices under.
+     *
+     * Only a master may pick: a counter's series is the one the master knows
+     * it by.
+     */
+    public function switchRegister(Request $request)
+    {
+        if (Pos::isClient()) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'A counter is bound to its own invoice series.',
+            ], 400);
+        }
+
+        $request->validate([
+            'register_no' => ['required', 'integer'],
+        ]);
+
+        $register = Register::query()
+            ->where('register_no', $request->integer('register_no'))
+            ->where('status', 'active')
+            ->whereNull('sync_uuid')
+            ->first();
+
+        if (! $register) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'This counter is not known.',
+            ], 404);
+        }
+
+        session(['pos.register_no' => (int) $register->register_no]);
+
+        return response()->json([
+            'status' => 'success',
+            'message' => 'The counter now invoices under '.($register->label ?: 'counter '.$register->register_no).'.',
         ]);
     }
 
@@ -185,7 +277,7 @@ class POSController extends Controller
         $currentStore = Store::find($sale->store_id);
 
         $categories = Collection::where('collection_type', 'category')->get();
-        $allCollections = Collection::orderByRaw('CASE WHEN collection_type = "category" THEN 1 WHEN collection_type = "brand" THEN 2 WHEN collection_type = "tag" THEN 3 ELSE 4 END, parent_id IS NULL DESC, name ASC')
+        $allCollections = Collection::orderByRaw("CASE WHEN collection_type = 'category' THEN 1 WHEN collection_type = 'brand' THEN 2 WHEN collection_type = 'tag' THEN 3 ELSE 4 END, parent_id IS NULL DESC, name ASC")
             ->with('children')
             ->get();
         $products = $this->getProducts();
@@ -224,7 +316,8 @@ class POSController extends Controller
             'edit_sale' => true,
             'sale_data' => $sale,
             'misc_settings' => $miscSettings,
-            'default_charges' => $defaultCharges
+            'default_charges' => $defaultCharges,
+            ...$this->registerProps((int) $sale->store_id),
         ]);
     }
 
@@ -317,6 +410,7 @@ class POSController extends Controller
             'cart_first_focus' => $cart_first_focus,
             'misc_settings' => $miscSettings,
             'default_charges' => $defaultCharges,
+            ...$this->registerProps((int) $sale->store_id),
         ]);
     }
 
@@ -329,6 +423,14 @@ class POSController extends Controller
         $storeId = $request->input('store_id')
             ?? session('store_id')
             ?? (Auth::user() ? Auth::user()->store_id : null);
+
+        // A counter that the master assigned to a store always sells in that
+        // store, no matter what the session says.
+        $assignedStoreId = Pos::storeId();
+
+        if ($assignedStoreId !== null) {
+            $storeId = $assignedStoreId;
+        }
 
         $saleData = [
             'store_id' => $storeId,
@@ -351,6 +453,18 @@ class POSController extends Controller
         // Add sync_id if provided (for offline sync - Firebase invoice number)
         if ($request->has('sync_id') && !empty($request->input('sync_id'))) {
             $saleData['sync_id'] = $request->input('sync_id');
+        }
+
+        // A counter marks its own sales with a sync id, so the master can tell a
+        // sale that arrives twice from a new one.
+        if (Pos::isClient() && empty($saleData['sync_id'])) {
+            $saleData['sync_id'] = (string) Str::uuid();
+        }
+
+        // A counter that pushes a sale brings the number the customer already
+        // has on the receipt: the books have to carry the same number.
+        if ($request->has('invoice_number') && !empty($request->input('invoice_number'))) {
+            $saleData['invoice_number'] = $request->input('invoice_number');
         }
 
         if ($edit_sale && $edit_sale_id) {
@@ -391,51 +505,98 @@ class POSController extends Controller
             Transaction::where('sales_id', $sale->id)->delete();
         } else {
             $sale = Sale::create($saleData);
+
+            // A sale pushed from a counter carries the moment the counter made
+            // it. Keep it as the sale's own time: the master may book the
+            // sale later, but the receipt and the reports belong to the time
+            // of the sale.
+            if ($request->filled('created_at')) {
+                try {
+                    $createdAt = Carbon::parse($request->input('created_at'));
+
+                    $sale->timestamps = false;
+                    $sale->created_at = $createdAt;
+                    $sale->saveQuietly();
+                    $sale->timestamps = true;
+                } catch (\Throwable $e) {
+                    // A malformed time leaves the master's own timestamp.
+                }
+            }
         }
 
         return $sale;
     }
 
     /**
-     * Lock, verify and deduct the stock for the cart.
+     * Deduct the stock for the cart.
      *
-     * The rows are locked in a stable order (by id) so that two tills selling
-     * the same products cannot deadlock each other. Every line is verified
-     * before anything is deducted, so a cart that is short on one product does
-     * not half-deduct the others.
+     * A sale is never refused for want of stock: a shop that sells its last
+     * item twice - a stale copy on a counter, a count that is off by one - has
+     * still made the sale, and the cashier must not be told otherwise. The
+     * rows are locked in a stable order (by id) so that two counters selling
+     * the same products cannot deadlock each other.
+     *
+     * The stock is written down even when it goes below zero: the count then
+     * says how much is missing, and that is the truth of the shelf. A batch
+     * that has no stock row for the store yet gets one.
+     *
+     * A return carries its lines as negative quantities, so the same code
+     * puts the stock back: a returned item is on the shelf again.
      *
      * @return array{error?: array, status?: int}
      */
     private function reserveStock(Sale $sale, $cartItems)
     {
         $deductions = [];
+        $products = [];
+
+        // The products belong to the master: the master decides what is
+        // counted, not the counter that pushes the sale.
+        $productIds = collect($cartItems)->pluck('id')->filter()->unique()->all();
+
+        $managed = $productIds === []
+            ? []
+            : Product::whereIn('id', $productIds)->pluck('is_stock_managed', 'id')->all();
+
+        // Only a return puts stock back; a normal sale never carries a
+        // negative line.
+        $isReturn = $sale->sale_type === 'return';
 
         foreach ($cartItems as $item) {
-            if ((int) ($item['is_stock_managed'] ?? 0) !== 1) {
+            $productId = $item['id'] ?? null;
+
+            if (array_key_exists($productId, $managed)) {
+                $isManaged = (int) $managed[$productId];
+            } else {
+                $isManaged = (int) ($item['is_stock_managed'] ?? 0);
+            }
+
+            if ($isManaged !== 1) {
                 continue;
             }
 
             $batchId = $item['batch_id'] ?? null;
 
             if ($batchId === null) {
-                return [
-                    'error' => [
-                        'error' => 'Stock for product not found in the specified store or batch.',
-                        'code' => 'stock_not_found',
-                        'batch_id' => null,
-                    ],
-                    'status' => 409,
-                ];
+                // Nothing to count it against.
+                continue;
             }
 
             // Total deduction = sold qty + free qty
             $quantity = (int) ($item['quantity'] ?? 0) + (int) ($item['free_quantity'] ?? 0);
 
-            if ($quantity <= 0) {
+            if ($quantity === 0) {
+                continue;
+            }
+
+            if ($quantity < 0 && ! $isReturn) {
+                // A negative line in a normal sale is not a return; it is
+                // counted as nothing.
                 continue;
             }
 
             $deductions[$batchId] = ($deductions[$batchId] ?? 0) + $quantity;
+            $products[$batchId] = $productId;
         }
 
         if (empty($deductions)) {
@@ -457,39 +618,27 @@ class POSController extends Controller
             }
         }
 
+        // A batch this store has no stock row for yet: the sale still goes
+        // through, and the row is made - the count starts at zero and goes
+        // into the negative.
         foreach ($deductions as $batchId => $quantity) {
-            $row = $locked[$batchId] ?? null;
-
-            if (! $row) {
-                return [
-                    'error' => [
-                        'error' => 'Stock for product not found in the specified store or batch.',
-                        'code' => 'stock_not_found',
-                        'batch_id' => $batchId,
-                    ],
-                    'status' => 409,
-                ];
+            if (isset($locked[$batchId])) {
+                continue;
             }
 
-            if ((int) $row->quantity < $quantity) {
-                $product = Product::find($row->product_id);
+            $productId = $products[$batchId] ?? \App\Models\ProductBatch::find($batchId)?->product_id;
 
-                return [
-                    'error' => [
-                        'error' => 'Insufficient stock for "'.($product->name ?? 'product').'".',
-                        'code' => 'insufficient_stock',
-                        'product_id' => $row->product_id,
-                        'batch_id' => $batchId,
-                        'available' => (int) $row->quantity,
-                        'requested' => $quantity,
-                    ],
-                    'status' => 409,
-                ];
-            }
+            $locked[$batchId] = ProductStock::create([
+                'store_id' => $sale->store_id,
+                'batch_id' => $batchId,
+                'product_id' => $productId,
+                'quantity' => 0,
+            ]);
         }
 
         foreach ($deductions as $batchId => $quantity) {
             $row = $locked[$batchId];
+
             $row->quantity = (int) $row->quantity - $quantity;
             $row->save();
         }
@@ -514,7 +663,10 @@ class POSController extends Controller
 
     public function checkout(Request $request)
     {
-        $amountReceived = $request->input('amount_received', 0);
+        $amountReceived = (float) $request->input('amount_received', 0);
+        $amountReceivedProvided = $request->has('amount_received')
+            && $request->input('amount_received') !== null
+            && $request->input('amount_received') !== '';
         $total = $request->input('net_total');
         $cartItems = (array) $request->input('cartItems', []);
         $charges = $request->input('charges', []);
@@ -523,7 +675,7 @@ class POSController extends Controller
         $syncId = $request->input('sync_id');
 
         // Idempotency: a sale carries a sync_id so that a retried request (an
-        // offline till pushing the same sale again) never creates a second
+        // offline counter pushing the same sale again) never creates a second
         // sale. The unique index on sales.sync_id is the backstop.
         if (! empty($syncId)) {
             $existing = Sale::where('sync_id', $syncId)->first();
@@ -551,6 +703,8 @@ class POSController extends Controller
                 $sale->payment_status = 'completed';
                 $sale->save();
             } else {
+                $paymentsReceived = 0.0;
+
                 foreach ($payments as $payment) {
 
                     $transactionData = [
@@ -573,8 +727,8 @@ class POSController extends Controller
                             $transactionData['transaction_type'] = 'sale';
                         }
 
-                        // Update the total amount received
-                        $amountReceived += $payment['amount'];
+                        // Add up what the payments cover.
+                        $paymentsReceived += (float) $payment['amount'];
 
                         // Create the transaction
                         Transaction::create($transactionData);
@@ -583,6 +737,14 @@ class POSController extends Controller
                         Transaction::create($transactionData);
                         Contact::where('id', $sale->contact_id)->decrement('balance', $payment['amount']);
                     }
+                }
+
+                // A counter that pushes a sale already worked out the amount
+                // it received (including the change handed back to the
+                // customer). The master adds up the payments only when the
+                // request did not carry that figure.
+                if (! $amountReceivedProvided) {
+                    $amountReceived = $paymentsReceived;
                 }
 
                 if ($amountReceived >= $total) {

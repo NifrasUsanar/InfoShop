@@ -10,6 +10,7 @@ use App\Models\Setting;
 use App\Models\Store;
 use App\Models\Charge;
 use App\Models\Collection;
+use App\Models\Register;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\DB;
@@ -38,6 +39,15 @@ use Carbon\Carbon;
 class SyncController extends Controller
 {
     /**
+     * Settings that point at an uploaded picture on the public disk.
+     *
+     * They are stored as `storage/<path>` in the settings table and synced to
+     * the counters with the settings; the files themselves ride along in the
+     * file list so the counters can show them.
+     */
+    private const IMAGE_SETTINGS = ['shop_logo', 'app_icon'];
+
+    /**
      * Allowed tables for sync endpoints
      * Only includes tables actively used by RN Expo app
      */
@@ -52,6 +62,12 @@ class SyncController extends Controller
         'sales',      // Sales/invoices (read-only for display)
         'collections', // Collections (categories, brands, tags)
         'collection_product', // Collection-Product pivot table
+        'registers',   // The invoice series (one per counter)
+        'users',       // The staff of the shop (a counter logs them in)
+        'roles',       // The roles of the staff
+        'permissions', // The permissions the navigation checks
+        'role_has_permissions', // What each role is allowed to do
+        'model_has_roles', // Which role a member of the staff has
     ];
 
     /**
@@ -65,6 +81,10 @@ class SyncController extends Controller
         return response()->json([
             'status' => 'ok',
             'timestamp' => now()->toIso8601String(),
+            // The clock of the shop. A counter compares it with its own: the
+            // two must agree, or the same sale falls on different days in
+            // their reports.
+            'timezone' => \App\Helpers\Pos::timezone(),
         ]);
     }
 
@@ -77,13 +97,24 @@ class SyncController extends Controller
      *
      * @return \Illuminate\Http\JsonResponse
      */
-    public function verify()
+    public function verify(Request $request)
     {
+        $user = $request->user();
+
         return response()->json([
             'status' => 'success',
             'message' => 'Sync API is reachable and working correctly',
+            // Who the token belongs to, so a client can say "token valid
+            // (as <user>)" instead of only "token valid".
+            'user' => [
+                'name' => $user?->name,
+                'user_name' => $user?->user_name,
+                'email' => $user?->email,
+            ],
+            'client_id' => $user?->currentAccessToken()?->getAttribute('client_id'),
             'server_time' => now()->toIso8601String(),
             'timestamp' => (int) (now()->getTimestamp() * 1000),
+            'timezone' => \App\Helpers\Pos::timezone(),
             'version' => '1.0.0',
         ]);
     }
@@ -117,6 +148,12 @@ class SyncController extends Controller
             'sales' => $this->getSales($request),
             'collections' => $this->getCollections($request),
             'collection_product' => $this->getCollectionProduct($request),
+            'registers' => $this->getRegisters($request),
+            'users' => $this->getUsers($request),
+            'roles' => $this->getRoles($request),
+            'permissions' => $this->getPermissions($request),
+            'role_has_permissions' => $this->getRoleHasPermissions($request),
+            'model_has_roles' => $this->getModelHasRoles($request),
         };
     }
 
@@ -154,6 +191,9 @@ class SyncController extends Controller
             'sku'             => $product->sku,
             'barcode'         => $product->barcode,
             'image_url'       => $product->image_url ? Storage::url($product->image_url) : null,
+            // The path as it is stored, for a client that keeps its own copy
+            // of the data: the url above points at this master.
+            'image_path'      => $product->image_url,
             'unit'            => $product->unit,
             'brand_id'        => $product->brand_id,
             'category_id'     => $product->category_id,
@@ -301,6 +341,9 @@ class SyncController extends Controller
                 'balance' => (float) ($contact->balance ?? 0),
                 'loyalty_points' => $contact->loyalty_points ?? null,
                 'whatsapp' => $contact->whatsapp ?? null,
+                // A counter that created this contact itself carries its sync id
+                // along, so the counter can recognise its own copy.
+                'sync_id' => $contact->sync_id ?? null,
                 'updated_at' => $contact->updated_at instanceof Carbon
                     ? $contact->updated_at->toIso8601String()
                     : Carbon::parse($contact->updated_at)->toIso8601String(),
@@ -552,6 +595,162 @@ class SyncController extends Controller
     }
 
     /**
+     * Get the invoice counters (one per counter)
+     *
+     * A counter needs the counter it invoices under, and the number it has
+     * handed out so far: a reinstalled counter continues where it left off.
+     *
+     * @param Request $request
+     * @return \Illuminate\Http\JsonResponse
+     */
+    private function getRegisters(Request $request)
+    {
+        $registerNo = $request->query('register_no');
+
+        $query = Register::query();
+
+        if ($registerNo) {
+            $query->where('register_no', $registerNo);
+        }
+
+        $registers = $query->get()->map(fn ($register) => [
+            'id'             => $register->id,
+            'register_no'    => (int) $register->register_no,
+            'code'           => $register->invoiceCode(),
+            'store_id'       => $register->store_id,
+            'label'          => $register->label,
+            'prefix'         => $register->prefix,
+            'current_serial' => (int) $register->current_serial,
+            'status'         => $register->status,
+            'sync_uuid'      => $register->sync_uuid,
+            'updated_at'     => $register->updated_at->toIso8601String(),
+        ]);
+
+        return response()->json([
+            'status'    => 'success',
+            'data'      => $registers,
+            'count'     => $registers->count(),
+            'timestamp' => now()->toIso8601String(),
+        ]);
+    }
+
+    /**
+     * Get the staff of the shop
+     *
+     * A counter logs the shop's staff in, so it needs their accounts - the
+     * password hash travels with them, the counter never invents a user of its
+     * own.
+     *
+     * @param Request $request
+     * @return \Illuminate\Http\JsonResponse
+     */
+    private function getUsers(Request $request)
+    {
+        $users = \App\Models\User::query()->get()->map(fn ($user) => [
+            'id' => $user->id,
+            'name' => $user->name,
+            'user_name' => $user->user_name,
+            'email' => $user->email,
+            'password' => $user->password,
+            'store_id' => $user->store_id,
+            'user_role' => $user->user_role,
+            'is_active' => (bool) $user->is_active,
+            'updated_at' => $user->updated_at->toIso8601String(),
+        ]);
+
+        return response()->json([
+            'status' => 'success',
+            'data' => $users,
+            'count' => $users->count(),
+            'timestamp' => now()->toIso8601String(),
+        ]);
+    }
+
+    /**
+     * Get the roles the staff has
+     *
+     * @param Request $request
+     * @return \Illuminate\Http\JsonResponse
+     */
+    private function getModelHasRoles(Request $request)
+    {
+        $rows = DB::table('model_has_roles')->get()->map(fn ($row) => [
+            'role_id' => $row->role_id,
+            'model_id' => $row->model_id,
+            'model_type' => $row->model_type,
+        ]);
+
+        return response()->json([
+            'status' => 'success',
+            'data' => $rows,
+            'count' => $rows->count(),
+            'timestamp' => now()->toIso8601String(),
+        ]);
+    }
+
+    /**
+     * Get the roles of the staff
+     *
+     * A counter needs the roles as well: the roles decide what a member of the
+     * staff is allowed to do, and the roles of the staff point at them.
+     *
+     * @param Request $request
+     * @return \Illuminate\Http\JsonResponse
+     */
+    private function getRoles(Request $request)
+    {
+        $rows = DB::table('roles')->get()->map(fn ($row) => [
+            'id'         => $row->id,
+            'name'       => $row->name,
+            'guard_name' => $row->guard_name,
+        ]);
+
+        return response()->json([
+            'status'    => 'success',
+            'data'      => $rows,
+            'count'     => $rows->count(),
+            'timestamp' => now()->toIso8601String(),
+        ]);
+    }
+
+    /**
+     * Get the permissions the roles point at.
+     */
+    private function getPermissions(Request $request)
+    {
+        $rows = DB::table('permissions')->get()->map(fn ($row) => [
+            'id'         => (int) $row->id,
+            'name'       => $row->name,
+            'guard_name' => $row->guard_name,
+        ]);
+
+        return response()->json([
+            'status'    => 'success',
+            'data'      => $rows,
+            'count'     => $rows->count(),
+            'timestamp' => now()->toIso8601String(),
+        ]);
+    }
+
+    /**
+     * Get what each role is allowed to do.
+     */
+    private function getRoleHasPermissions(Request $request)
+    {
+        $rows = DB::table('role_has_permissions')->get()->map(fn ($row) => [
+            'permission_id' => (int) $row->permission_id,
+            'role_id'       => (int) $row->role_id,
+        ]);
+
+        return response()->json([
+            'status'    => 'success',
+            'data'      => $rows,
+            'count'     => $rows->count(),
+            'timestamp' => now()->toIso8601String(),
+        ]);
+    }
+
+    /**
      * Get sales (invoices/transactions) - read-only for display
      * Returns sales with items and payment transactions
      *
@@ -580,12 +779,23 @@ class SyncController extends Controller
         $query = \App\Models\Sale::query()
             ->select([
                 'id', 'reference_id', 'invoice_number', 'sync_id', 'store_id',
-                'contact_id', 'created_at', 'updated_at', 'total_amount',
+                'contact_id', 'register_id', 'created_at', 'updated_at', 'total_amount',
                 'total_charge_amount', 'discount', 'amount_received',
                 'profit_amount', 'status', 'payment_status', 'note',
             ])
             ->with(['items.product', 'transactions'])
             ->orderBy('created_at', 'desc');
+
+        // A counter sees its own book: the sales it is invoiced under. It has
+        // no use for the sales of the other counters - it would be carrying a
+        // copy of the whole shop to show what it already sold itself. A
+        // member of the staff (the owner's phone, the shop's report) has no
+        // register and keeps the whole view.
+        $register = \App\Helpers\Pos::registerForCurrentToken();
+
+        if ($register) {
+            $query->where('register_id', $register->id);
+        }
 
         if ($storeId) {
             $query->where('store_id', $storeId);
@@ -696,6 +906,8 @@ class SyncController extends Controller
         $storeId = $request->input('store_id');
         $sales = $request->input('sales', []);
 
+        $this->rememberTillClock($request);
+
         $synced = [];
         $errors = [];
 
@@ -717,6 +929,27 @@ class SyncController extends Controller
                         ];
                         continue; // Skip to next sale
                     }
+                }
+
+                // A return points at the sale it returns, and the master has
+                // to point at its own copy of it: the charges of the
+                // original sale are reversed against it, and the report has
+                // to show which sale was returned.
+                if (! empty($saleData['return_sale'])) {
+                    $referenceId = $this->masterSaleIdForReturn($saleData);
+
+                    if (! $referenceId) {
+                        // The sale it returns is not on the master (yet).
+                        $errors[] = [
+                            'sync_id' => $syncId,
+                            'error' => 'The sale it returns is not on the master yet.',
+                            'code' => 'return_reference_missing',
+                        ];
+
+                        continue;
+                    }
+
+                    $saleData['return_sale_id'] = $referenceId;
                 }
 
                 // Create new request with sale data
@@ -760,8 +993,9 @@ class SyncController extends Controller
                     $errors[] = [
                         'sync_id' => $syncId,
                         'error' => $errMsg,
-                        // 'insufficient_stock' | 'stock_not_found' | ... — the client
-                        // can tell a permanent conflict from a transient failure.
+                        // A machine-readable reason, when there is one: the
+                        // client tells a permanent refusal from a transient
+                        // failure. A sale is never refused for want of stock.
                         'code' => $responseData['code'] ?? null,
                         'status' => $response->getStatusCode(),
                     ];
@@ -793,6 +1027,509 @@ class SyncController extends Controller
             'error_count' => count($errors),
             'timestamp' => now()->toIso8601String()
         ]);
+    }
+
+    /**
+     * Push the contacts a counter created itself to the master.
+     *
+     * A counter may add a customer while the master cannot be reached. The
+     * contact is created locally and pushed later; the master keeps the sync
+     * id, so a retried push never creates the customer twice.
+     *
+     * POST /api/sync/contacts
+     * Body: { "contacts": [ { "sync_id": "...", "name": "...", ... } ] }
+     *
+     * @param Request $request
+     * @return \Illuminate\Http\JsonResponse
+     */
+    public function pushContacts(Request $request)
+    {
+        $contacts = $request->input('contacts', []);
+
+        $this->rememberTillClock($request);
+
+        $synced = [];
+        $errors = [];
+
+        foreach ($contacts as $contactData) {
+            $syncId = $contactData['sync_id'] ?? null;
+
+            try {
+                if (empty($syncId)) {
+                    $errors[] = [
+                        'sync_id' => null,
+                        'error' => 'The contact carries no sync id.',
+                    ];
+
+                    continue;
+                }
+
+                // The counter names the contact it means when it knows it: the id
+                // the master gave the contact when it first took it, or the
+                // id the master keeps for a customer the counter took over.
+                $contact = null;
+                $namedId = (int) ($contactData['contact_id'] ?? 0);
+
+                if ($namedId > 0) {
+                    $contact = Contact::find($namedId);
+                }
+
+                // A contact the counter created carries its sync id, so the
+                // master finds it without being told.
+                if (! $contact) {
+                    $contact = Contact::where('sync_id', $syncId)->first();
+                }
+
+                $values = [
+                    'name' => $contactData['name'] ?? 'Customer',
+                    'email' => $contactData['email'] ?? null,
+                    'phone' => $contactData['phone'] ?? null,
+                    'whatsapp' => $contactData['whatsapp'] ?? null,
+                    'address' => $contactData['address'] ?? null,
+                    'type' => in_array($contactData['type'] ?? null, ['customer', 'vendor'], true)
+                        ? $contactData['type']
+                        : 'customer',
+                ];
+
+                if ($contact) {
+                    // The balance belongs to the counter that sells on account:
+                    // the master keeps its own, the sales adjust it there.
+                    // So an update of a customer never touches it.
+                    $contact->fill($values);
+                    $contact->sync_id = $syncId;
+                    $contact->save();
+
+                    $synced[] = [
+                        'sync_id' => $syncId,
+                        'contact_id' => $contact->id,
+                        'duplicate' => true,
+                        'message' => 'Contact updated successfully',
+                    ];
+
+                    continue;
+                }
+
+                $newContact = [
+                    ...$values,
+                    // The balance belongs to the counter that sells on account;
+                    // the master keeps its own, the sales adjust it there.
+                    'balance' => 0,
+                    'sync_id' => $syncId,
+                ];
+
+                // The member of the staff who took the customer down on the
+                // counter. Without it the master's own stamp names the counter's
+                // token owner, not the cashier who did the work.
+                if (! empty($contactData['created_by'])) {
+                    $newContact['created_by'] = (int) $contactData['created_by'];
+                }
+
+                $contact = Contact::create($newContact);
+
+                $synced[] = [
+                    'sync_id' => $syncId,
+                    'contact_id' => $contact->id,
+                    'duplicate' => false,
+                    'message' => 'Contact created successfully',
+                ];
+            } catch (\Exception $e) {
+                \Log::error('SyncController pushContacts error', [
+                    'sync_id' => $contactData['sync_id'] ?? null,
+                    'error' => $e->getMessage(),
+                ]);
+
+                $errors[] = [
+                    'sync_id' => $syncId,
+                    'error' => $e->getMessage() ?: 'Unknown error',
+                ];
+            }
+        }
+
+        return response()->json([
+            'status' => 'success',
+            'synced' => $synced,
+            'errors' => $errors,
+            'synced_count' => count($synced),
+            'error_count' => count($errors),
+            'timestamp' => now()->toIso8601String(),
+        ]);
+    }
+
+    /**
+     * The change feed of the master.
+     *
+     * A counter that already pulled the whole table does not have to pull it
+     * again: it asks for the changes that came after the last entry it
+     * applied. The watermark is the id of the journal entry, so nothing
+     * depends on the clocks of the two machines agreeing.
+     *
+     * GET /api/sync/changes?since={journal id}&limit=500
+     *
+     * @param Request $request
+     * @return \Illuminate\Http\JsonResponse
+     */
+    public function changes(Request $request)
+    {
+        $since = max(0, (int) $request->query('since', 0));
+        $limit = min(500, max(1, (int) $request->query('limit', 200)));
+
+        $rows = DB::table('sync_changes')
+            ->where('id', '>', $since)
+            ->orderBy('id')
+            ->limit($limit + 1)
+            ->get();
+
+        $hasMore = $rows->count() > $limit;
+        $rows = $rows->take($limit);
+
+        $changes = $rows->map(fn ($row) => [
+            'id' => (int) $row->id,
+            'table_name' => $row->table_name,
+            'row_id' => (int) $row->row_id,
+            'op' => $row->op,
+            'payload' => $row->payload ? json_decode($row->payload, true) : null,
+            'changed_at' => (string) $row->changed_at,
+            'client_id' => $row->client_id,
+        ])->all();
+
+        $next = $changes === [] ? $since : (int) end($changes)['id'];
+
+        // The newest entry of the journal. A counter that has just pulled
+        // everything may jump straight to it.
+        $current = (int) (DB::table('sync_changes')->max('id') ?? 0);
+
+        // The oldest entry that is still here. A counter that stands before it
+        // missed entries that were pruned, so it has to pull everything
+        // again.
+        $oldest = (int) (DB::table('sync_changes')->min('id') ?? 0);
+
+        return response()->json([
+            'status' => 'success',
+            'data' => $changes,
+            'changes' => $changes,
+            'count' => count($changes),
+            'next' => $next,
+            'current' => $current,
+            'oldest' => $oldest,
+            'has_more' => $hasMore,
+            'timestamp' => now()->toIso8601String(),
+        ]);
+    }
+
+    /**
+     * The files the master keeps.
+     *
+     * A counter needs the pictures of the products it sells. This is the list of
+     * them: the counter fetches the ones it does not have and deletes the ones
+     * the master does not keep any more.
+     *
+     * GET /api/sync/files
+     *
+     * @param Request $request
+     * @return \Illuminate\Http\JsonResponse
+     */
+    public function files(Request $request)
+    {
+        $files = \App\Models\Attachment::query()
+            ->where('attachment_type', 'image')
+            ->orderBy('id')
+            ->get()
+            ->map(fn ($attachment) => [
+                'path' => $attachment->path,
+                'file_name' => $attachment->file_name,
+                'size' => $attachment->size,
+                'updated_at' => $attachment->updated_at?->toIso8601String(),
+            ]);
+
+        // The shop logo and the app icon are settings, not attachments: their
+        // pictures are listed here as well, or the counter would hold a path
+        // without the file behind it.
+        $disk = Storage::disk('public');
+
+        foreach (Setting::query()->whereIn('meta_key', self::IMAGE_SETTINGS)->get() as $setting) {
+            $path = $this->settingImagePath($setting->meta_value);
+
+            if ($path === null || ! $disk->exists($path)) {
+                continue;
+            }
+
+            if ($files->contains(fn ($file) => ($file['path'] ?? null) === $path)) {
+                continue;
+            }
+
+            $files->push([
+                'path' => $path,
+                'file_name' => basename($path),
+                'size' => $disk->size($path),
+                'updated_at' => $setting->updated_at?->toIso8601String(),
+            ]);
+        }
+
+        $files = $files->unique('path')->values()->all();
+
+        return response()->json([
+            'status' => 'success',
+            'data' => $files,
+            'count' => count($files),
+            'timestamp' => now()->toIso8601String(),
+        ]);
+    }
+
+    /**
+     * One file of the master.
+     *
+     * The counter asks for the picture it is missing. The file is served through
+     * the api and not as a public link, so a counter without a token cannot walk
+     * through the master's storage.
+     *
+     * GET /api/sync/file?path=products/cola.jpg
+     *
+     * @param Request $request
+     * @return \Illuminate\Http\JsonResponse|\Symfony\Component\HttpFoundation\StreamedResponse
+     */
+    public function file(Request $request)
+    {
+        $path = (string) $request->query('path', '');
+
+        // A path that tries to leave the storage is refused.
+        if ($path === '' || str_contains($path, '..') || str_starts_with($path, '/')) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'The file was not named.',
+            ], 400);
+        }
+
+        if (! Storage::disk('public')->exists($path)) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'The master does not keep that file.',
+            ], 404);
+        }
+
+        return Storage::disk('public')->response($path);
+    }
+
+    /**
+     * The public-disk path of a picture setting, or null when it is not one.
+     *
+     * Uploaded logos are saved as `storage/uploads/...` for the browser; the
+     * public disk knows the file as `uploads/...`. The bundled default logo
+     * lives in the public root and ships with every installation, so it needs
+     * no transfer.
+     */
+    private function settingImagePath(mixed $value): ?string
+    {
+        if (! is_string($value)) {
+            return null;
+        }
+
+        $path = ltrim(trim($value), '/');
+
+        if (! str_starts_with($path, 'storage/')) {
+            return null;
+        }
+
+        $path = substr($path, strlen('storage/'));
+
+        if ($path === '' || str_contains($path, '..')) {
+            return null;
+        }
+
+        return $path;
+    }
+
+    /**
+     * Push the cash movements a counter made to the master.
+     *
+     * A counter that cannot reach the master keeps taking cash in and out. Those
+     * movements are written down locally with a sync id of their own and
+     * pushed here; the master keeps the sync id, so a retried push never
+     * books the same movement twice.
+     *
+     * The cash a counter takes for a sale is not pushed: the master books the
+     * sale and writes the cash movement down itself.
+     *
+     * POST /api/sync/cash-logs
+     * Body: { "cash_logs": [ { "sync_id": "...", "amount": 10, ... } ] }
+     *
+     * @param Request $request
+     * @return \Illuminate\Http\JsonResponse
+     */
+    public function pushCashLogs(Request $request)
+    {
+        $logs = $request->input('cash_logs', []);
+
+        $this->rememberTillClock($request);
+
+        $synced = [];
+        $errors = [];
+
+        foreach ($logs as $logData) {
+            $syncId = $logData['sync_id'] ?? null;
+
+            try {
+                if (empty($syncId)) {
+                    $errors[] = [
+                        'sync_id' => null,
+                        'error' => 'The cash movement carries no sync id.',
+                    ];
+
+                    continue;
+                }
+
+                $existing = \App\Models\CashLog::where('sync_id', $syncId)->first();
+
+                if ($existing) {
+                    $synced[] = [
+                        'sync_id' => $syncId,
+                        'cash_log_id' => $existing->id,
+                        'duplicate' => true,
+                        'message' => 'Cash movement already exists (duplicate sync)',
+                    ];
+
+                    continue;
+                }
+
+                $type = $logData['transaction_type'] ?? 'cash_in';
+
+                $register = null;
+                $registerNo = $logData['register_no'] ?? null;
+
+                if ($registerNo !== null && $registerNo !== '') {
+                    $register = \App\Models\Register::where('register_no', (int) $registerNo)->first();
+                }
+
+                if (! $register && ! empty($logData['register_code'])) {
+                    $code = \App\Models\Register::normaliseCode($logData['register_code']);
+
+                    if ($code) {
+                        $register = \App\Models\Register::whereRaw('UPPER(code) = ?', [$code])->first();
+                    }
+                }
+
+                $log = \App\Models\CashLog::create([
+                    'transaction_date' => $logData['transaction_date'] ?? now()->toDateString(),
+                    'transaction_type' => in_array($type, ['cash_in', 'cash_out'], true) ? $type : 'cash_in',
+                    'contact_id' => $logData['contact_id'] ?? null,
+                    // The counter points at rows of its own; the master books the
+                    // movement on its own rows.
+                    'reference_id' => null,
+                    'amount' => (float) ($logData['amount'] ?? 0),
+                    'source' => $logData['source'] ?? 'counter',
+                    'description' => $logData['description'] ?? null,
+                    'store_id' => $logData['store_id'] ?? null,
+                    'register_id' => $register?->id,
+                    'created_by' => $logData['created_by'] ?? null,
+                    'sync_id' => $syncId,
+                ]);
+
+                $synced[] = [
+                    'sync_id' => $syncId,
+                    'cash_log_id' => $log->id,
+                    'duplicate' => false,
+                    'message' => 'Cash movement booked',
+                ];
+            } catch (\Exception $e) {
+                \Log::error('SyncController pushCashLogs error', [
+                    'sync_id' => $logData['sync_id'] ?? null,
+                    'error' => $e->getMessage(),
+                ]);
+
+                $errors[] = [
+                    'sync_id' => $logData['sync_id'] ?? null,
+                    'error' => $e->getMessage() ?: 'Unknown error',
+                ];
+            }
+        }
+
+        return response()->json([
+            'status' => 'success',
+            'synced' => $synced,
+            'errors' => $errors,
+            'synced_count' => count($synced),
+            'error_count' => count($errors),
+            'timestamp' => now()->toIso8601String(),
+        ]);
+    }
+
+    /**
+     * The master's id of the sale a pushed return points at.
+     *
+     * A return names the sale it returns twice over: the id it carries is the
+     * id of the *counter's* copy, and when that sale was the counter's own, it also
+     * carries the sync id the master booked it under. The sync id is the
+     * reliable one; the bare id is only used when the sale is one the master
+     * made itself - a counter mirrors the master's ids, so those are the same
+     * number on both machines.
+     */
+    private function masterSaleIdForReturn(array $saleData): ?int
+    {
+        $syncId = $saleData['return_sync_id'] ?? null;
+
+        if ($syncId) {
+            $sale = \App\Models\Sale::where('sync_id', $syncId)->first();
+
+            if ($sale) {
+                return (int) $sale->id;
+            }
+
+            // The counter named a sync id the master does not know: the sale it
+            // returns has not arrived here (yet).
+            return null;
+        }
+
+        $id = (int) ($saleData['return_sale_id'] ?? 0);
+
+        return $id > 0 ? $id : null;
+    }
+
+    /**
+     * Remembers the clock a counter reported with its push.
+     *
+     * The master cannot see a counter's clock except when the counter talks to it.
+     * The push carries the timezone and the time in the headers, so the
+     * Counters page can say that the two machines disagree before the daily
+     * reports do.
+     *
+     * Nothing here throws: a clock that cannot be noted is not a broken
+     * push.
+     */
+    private function rememberTillClock(Request $request): void
+    {
+        try {
+            $register = \App\Helpers\Pos::registerForCurrentToken();
+
+            if (! $register) {
+                return;
+            }
+
+            $timezone = trim((string) $request->header('X-Timezone', ''));
+            $sentAt = trim((string) $request->header('X-Clock-Time', ''));
+
+            // How far the counter's clock is from the master's, in seconds. A
+            // positive number says the counter is ahead.
+            $skew = null;
+
+            if ($sentAt !== '') {
+                try {
+                    $skew = now()->getTimestamp() - Carbon::parse($sentAt)->getTimestamp();
+                } catch (\Throwable $e) {
+                    $skew = null;
+                }
+            }
+
+            \Illuminate\Support\Facades\Cache::put(
+                'pos.till_health.'.$register->sync_uuid,
+                [
+                    'timezone' => $timezone !== '' ? $timezone : null,
+                    'clock_skew_seconds' => $skew,
+                    'checked_at' => now()->toIso8601String(),
+                ],
+                now()->addDays(30)
+            );
+        } catch (\Throwable $e) {
+            \Log::debug('Pos sync: the clock of the counter could not be noted: '.$e->getMessage());
+        }
     }
 
     /**

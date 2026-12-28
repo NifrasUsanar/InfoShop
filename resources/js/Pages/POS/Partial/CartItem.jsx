@@ -1,10 +1,10 @@
-import React, { useContext, useEffect, useState } from 'react';
+import React, { useContext, useState } from 'react';
 import List from '@mui/material/List';
 import ListItem from '@mui/material/ListItem';
 import Divider from '@mui/material/Divider';
 import ListItemText from '@mui/material/ListItemText';
 import ListItemAvatar from '@mui/material/ListItemAvatar';
-import { Avatar, Box, Typography, IconButton } from '@mui/material';
+import { Avatar, Box, ButtonBase, Typography, IconButton } from '@mui/material';
 import DeleteIcon from '@mui/icons-material/Delete';
 import QuantityInput from './QuantityInput';
 import CartItemModal from './CartItemModal';
@@ -20,10 +20,8 @@ import { useCurrencyFormatter } from '@/lib/currencyFormatter';
 export default function CartItems() {
   const formatCurrency = useCurrencyFormatter();
   const return_sale = usePage().props.return_sale;
-  const edit_sale = usePage().props.edit_sale;
-  const sale_data = usePage().props.sale_data;
 
-  const { cartState, removeFromCart, emptyCart, emptyCartItemsOnly, addToCart } = useCart();
+  const { cartState, removeFromCart, emptyCart, addToCart } = useCart();
   const { setCartItemModalOpen, setSelectedCartItem, cartItemModalOpen } = useContext(SharedContext);
 
   // Handle cart item menu
@@ -53,15 +51,8 @@ export default function CartItems() {
     handleClose()
   };
 
-  useEffect(() => {
-    if (edit_sale && sale_data?.cart_snapshot) {
-      emptyCartItemsOnly()
-      const cartItems = JSON.parse(sale_data.cart_snapshot);
-      cartItems.forEach((item) => {
-        addToCart(item, item.quantity);
-      })
-    }
-  }, [edit_sale, sale_data?.cart_snapshot])
+  // The cart of the sale being edited is restored by POS.jsx (useEditSaleCartSnapshot)
+  // so it also loads for the table layout.
 
   return (
     <List sx={{ width: '100%', bgcolor: 'background.paper' }}>
@@ -73,14 +64,16 @@ export default function CartItems() {
             </ListItemAvatar>
             <ListItemText
               primary={
-                <Typography
-                  component="h5"
-                  sx={{ fontWeight: 'bold', cursor: 'pointer', fontSize: { sm: '1rem', xs: '0.9rem' } }}  // Makes the text bold
-                  className='hover:underline'
+                <ButtonBase
+                  component="button"
+                  type="button"
+                  sx={{ fontWeight: 'bold', fontSize: { sm: '1rem', xs: '0.9rem' }, lineHeight: 1.35, textAlign: 'left' }}
                   onClick={() => { setSelectedCartItem({ ...item, cart_index: index }); setCartItemModalOpen(true); }}
                 >
-                  {item.name}{item.unit ? ` | ${item.unit}` : ''}
-                </Typography>
+                  <span className='hover:underline'>
+                    {item.name}{item.unit ? ` | ${item.unit}` : ''}
+                  </span>
+                </ButtonBase>
               }
               sx={{ ml: '10px' }}
               secondary={
@@ -91,7 +84,7 @@ export default function CartItems() {
                     sx={{ color: 'text.primary', display: 'inline' }}
                   >
                     {(item.price - item.discount) * item.quantity === 0 ? (
-                      <span className='bg-green-600 text-white px-2 py-1 rounded-md'>Free</span>
+                      <span className='bg-green-700 text-white px-2 py-1 rounded-md'>Free</span>
                     ) : (
                       <>
                         {formatCurrency(item.price - item.discount, false)} X {item.quantity} = <b>{formatCurrency((item.price - item.discount) * item.quantity, false)}

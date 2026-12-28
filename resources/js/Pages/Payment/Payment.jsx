@@ -46,18 +46,21 @@ const columns = (handleRowClick, formatCurrency) => [
     },
     { field: "contact_name", headerName: "Customer Name", width: 200 },
     {
-        field: "reference_id",
+        field: "reference_number",
         headerName: "Reference",
-        width: 120,
-        headerAlign: 'center',
-        align: 'center',
+        width: 170,
+        headerAlign: "left",
+        align: "left",
         renderCell: (params) => {
-            if (params.value === null) {
-                return "N/A"; // Or any other suitable message for null values
+            const row = params.row;
+
+            if (row.reference_id === null) {
+                return "N/A";
             }
+
             return (
-                <Button variant="text" onClick={() => handleRowClick("view_details", params.value)}>
-                    {"#" + params.value.toString().padStart(4, "0")}
+                <Button variant="text" onClick={() => handleRowClick("view_details", row.reference_id)}>
+                    {row.reference_number || "#" + row.reference_id.toString().padStart(4, "0")}
                 </Button>
             );
         },
@@ -79,7 +82,7 @@ const columns = (handleRowClick, formatCurrency) => [
             return (
                 <>
                     <IconButton disabled={params.row.payment_method === 'Credit' || params.row.parent_id !== null} color="error" onClick={() => handleRowClick('delete', params.row.id)}>
-                        <HighlightOffIcon />
+                        <HighlightOffIcon sx={{ fontSize: 22 }} />
                     </IconButton>
                 </>
             )
@@ -215,9 +218,19 @@ export default function Payment({ payments, transactionType, contacts, selected_
                         className="w-full"
                         placeholder="Select a contact..."
                         styles={{
-                            control: (baseStyles, state) => ({
+                            control: (baseStyles) => ({
                                 ...baseStyles,
-                                height: "55px",
+                                minHeight: "40px",
+                                height: "40px",
+                            }),
+                            valueContainer: (baseStyles) => ({
+                                ...baseStyles,
+                                paddingTop: 0,
+                                paddingBottom: 0,
+                            }),
+                            indicatorsContainer: (baseStyles) => ({
+                                ...baseStyles,
+                                height: "40px",
                             }),
                         }}
                         options={contacts}
@@ -255,7 +268,7 @@ export default function Payment({ payments, transactionType, contacts, selected_
                         name="start_date"
                         placeholder="Start Date"
                         fullWidth
-                        size="large"
+                        size="small"
                         type="date"
                         slotProps={{
                             inputLabel: {
@@ -274,7 +287,7 @@ export default function Payment({ payments, transactionType, contacts, selected_
                         name="end_date"
                         placeholder="End Date"
                         fullWidth
-                        size="large"
+                        size="small"
                         type="date"
                         slotProps={{
                             inputLabel: {

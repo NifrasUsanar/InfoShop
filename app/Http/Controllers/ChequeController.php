@@ -7,6 +7,7 @@ use Inertia\Inertia;
 use App\Models\Store;
 use App\Models\Cheque;
 use App\Models\Setting;
+use App\Support\Sql;
 
 class ChequeController extends Controller
 {
@@ -37,8 +38,8 @@ class ChequeController extends Controller
         // Search by name or description (for `remark` or `name` fields)
         if (!empty($filters['search_query'])) {
             $query->where(function ($q) use ($filters) {
-                $q->where('name', 'like', "%{$filters['search_query']}%")
-                    ->orWhere('remark', 'like', "%{$filters['search_query']}%");
+                Sql::whereLike($q, 'name', $filters['search_query']);
+                Sql::whereLike($q, 'remark', $filters['search_query'], 'or');
             });
         }
 
@@ -52,7 +53,7 @@ class ChequeController extends Controller
 
         // Filter by bank
         if (!empty($filters['bank'])) {
-            $query->where('bank', 'like', "%{$filters['bank']}%");
+            Sql::whereLike($query, 'bank', $filters['bank']);
         }
 
         // Filter by direction (issued/received)

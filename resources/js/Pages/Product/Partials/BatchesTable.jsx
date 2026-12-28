@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { Trash2 } from "lucide-react";
+import DeleteIcon from "@mui/icons-material/HighlightOff";
 import dayjs from "dayjs";
 import axios from "axios";
 import Swal from "sweetalert2";
@@ -149,7 +149,7 @@ export default function BatchesTable({ product, batches = [], onBatchesChange, c
                                         onClick={(e) => handleDeleteBatch(e, batch.id)}
                                         className="p-1.5 bg-red-500 text-white rounded-lg hover:bg-red-600 hover:cursor-pointer transition-colors"
                                     >
-                                        <Trash2 className="w-4 h-4" />
+                                        <DeleteIcon sx={{ fontSize: 22 }} />
                                     </button>
                                 )}
                             </div>

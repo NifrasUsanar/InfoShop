@@ -7,6 +7,7 @@ use App\Models\EmployeeBalanceLog;
 use App\Models\Employee;
 use App\Models\SalaryRecord;
 use App\Models\Store;
+use App\Support\Sql;
 use Inertia\Inertia;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -26,7 +27,7 @@ class EmployeeBalanceController extends Controller
         // Fetch EmployeeBalanceLog records
         $balanceLogs = EmployeeBalanceLog::select(
             'employee_balance_logs.amount',
-            DB::raw("'Balance Update: ' || employee_balance_logs.description as description"),
+            Sql::as(Sql::concat("'Balance Update: '", 'employee_balance_logs.description'), 'description'),
             'employee_balance_logs.log_date'
         )
             ->orderBy('employee_balance_logs.log_date', 'desc');

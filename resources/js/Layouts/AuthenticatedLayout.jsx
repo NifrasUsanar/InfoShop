@@ -14,6 +14,7 @@ import Toolbar from "@mui/material/Toolbar";
 import Typography from "@mui/material/Typography";
 import Grid from "@mui/material/Grid";
 import { MenuItem } from "@mui/material";
+import Chip from "@mui/material/Chip";
 import React, { useState, useEffect } from "react";
 import { Link, usePage, router } from "@inertiajs/react";
 import InventoryIcon from "@mui/icons-material/Inventory";
@@ -40,10 +41,14 @@ import ExpandLess from "@mui/icons-material/ExpandLess";
 import ExpandMore from "@mui/icons-material/ExpandMore";
 import BadgeIcon from "@mui/icons-material/Badge";
 import ReceiptIcon from '@mui/icons-material/Receipt';
+import SyncIcon from '@mui/icons-material/Sync';
+import DevicesIcon from '@mui/icons-material/Devices';
 import PermMediaIcon from '@mui/icons-material/PermMedia';
 import HistoryIcon from '@mui/icons-material/History';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faMoneyCheck, faFileInvoice, faBoxesStacked, faPercent } from "@fortawesome/free-solid-svg-icons";
+import { usePosMode } from "@/hooks/usePosMode";
+import SyncStatusBar from "@/Components/SyncStatusBar";
 import infoshopLogo from "@/infoshop.png";
 const drawerWidth = 240;
 
@@ -54,6 +59,7 @@ function AuthenticatedLayout({ header, children, ...props }) {
     const pageLabel = usePage().props.pageLabel;
     const pathname = usePage().url;
     const permissions = usePage().props.userPermissions;
+    const { isClient, isMasterOnly, posConfigured } = usePosMode();
 
     const [mobileOpen, setMobileOpen] = useState(false);
     const [isClosing, setIsClosing] = useState(false);
@@ -95,6 +101,13 @@ function AuthenticatedLayout({ header, children, ...props }) {
 
     const canAccess = (permission) => {
         return user.user_role === 'super-admin' || permissions.includes(permission);
+    };
+
+    // On a client the master owns these sections: they are mirrored, so the
+    // navigation does not show them at all. The pages that a client does see
+    // are read-only wherever the master owns the data.
+    const canSee = (permission) => {
+        return canAccess(permission) && !isMasterOnly(permission);
     };
 
     const NavItem = ({ href, icon: Icon, label, open, selected, onClick, icontype }) => (
@@ -179,7 +192,7 @@ function AuthenticatedLayout({ header, children, ...props }) {
                         selected={isSelected("/pos")}
                     />
                 )}
-                {canAccess("products") && (
+                {canSee("products") && (
                     <NavItem
                         href="/products"
                         icon={InventoryIcon}
@@ -206,7 +219,7 @@ function AuthenticatedLayout({ header, children, ...props }) {
                     selected={isSelected("/reports/dailycash")}
                 />
 
-                {canAccess("customers") && (
+                {canSee("customers") && (
                     <NavItem
                         href="/customers"
                         icon={CustomerIcon}
@@ -215,7 +228,7 @@ function AuthenticatedLayout({ header, children, ...props }) {
                         selected={isSelected("/customers")}
                     />
                 )}
-                {canAccess("vendors") && (
+                {canSee("vendors") && (
                     <NavItem
                         href="/vendors"
                         icon={VendorIcon}
@@ -237,7 +250,7 @@ function AuthenticatedLayout({ header, children, ...props }) {
                 )}
 
 
-                {canAccess("collections") && (
+                {canSee("collections") && (
                     <NavItem
                         href="/collections"
                         icon={AccountTreeIcon}
@@ -247,7 +260,7 @@ function AuthenticatedLayout({ header, children, ...props }) {
                     />
                 )}
 
-                {canAccess("expenses") && (
+                {canSee("expenses") && (
                     <NavItem
                         href="/expenses"
                         icon={AccountBalanceWalletIcon}
@@ -257,7 +270,7 @@ function AuthenticatedLayout({ header, children, ...props }) {
                     />
                 )}
 
-                {canAccess("charges") && (
+                {canSee("charges") && (
                     <NavItem
                         href="/charges"
                         icon={faPercent}
@@ -308,7 +321,7 @@ function AuthenticatedLayout({ header, children, ...props }) {
                         selected={isSelected("/sold-items")}
                     />
                 )}
-                {canAccess("purchases") && (
+                {canSee("purchases") && (
                     <NavItem
                         href="/purchases"
                         icon={AddShoppingCartIcon}
@@ -333,6 +346,15 @@ function AuthenticatedLayout({ header, children, ...props }) {
                         label="Stores"
                         open={open}
                         selected={isSelected("/stores")}
+                    />
+                )}
+                {!isClient && canAccess("stores") && (
+                    <NavItem
+                        href="/clients"
+                        icon={DevicesIcon}
+                        label="Counters"
+                        open={open}
+                        selected={isSelected("/clients")}
                     />
                 )}
                 {canAccess("employees") && (
@@ -362,7 +384,7 @@ function AuthenticatedLayout({ header, children, ...props }) {
                         selected={isSelected("/media")}
                     />
                 )}
-                {canAccess("settings") && (
+                {canSee("settings") && (
                     <NavItem
                         href="/settings"
                         icon={SettingsIcon}
@@ -378,7 +400,7 @@ function AuthenticatedLayout({ header, children, ...props }) {
                     open={open}
                     selected={isSelected("/profile")}
                 />
-                {(user.user_role === "admin" || user.user_role === "super-admin") && (
+                {(user.user_role === "admin" || user.user_role === "super-admin") && !isMasterOnly("users") && (
                     <>
                         <ListItemButton onClick={handleCollapse}>
                             <ListItemIcon>
@@ -417,6 +439,16 @@ function AuthenticatedLayout({ header, children, ...props }) {
                         label="Activity Log"
                         open={open}
                         selected={isSelected("/activity-log")}
+                    />
+                )}
+
+                {isClient && (
+                    <NavItem
+                        href="/sync"
+                        icon={SyncIcon}
+                        label="Sync"
+                        open={open}
+                        selected={isSelected("/sync")}
                     />
                 )}
 
@@ -465,17 +497,40 @@ function AuthenticatedLayout({ header, children, ...props }) {
                             flexDirection: { xs: "column", sm: "row" },
                         }}
                     >
-                        <Typography
-                            variant="h5"
-                            noWrap
-                            component="div"
-                            sx={{
-                                textTransform: "capitalize",
-                                fontSize: { xs: "1rem", sm: "1.5rem" },
-                            }}
-                        >
-                            {shop_name} | {pageLabel}
-                        </Typography>
+                        <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                            <Typography
+                                variant="h5"
+                                noWrap
+                                component="div"
+                                sx={{
+                                    textTransform: "capitalize",
+                                    fontSize: { xs: "1rem", sm: "1.5rem" },
+                                }}
+                            >
+                                {shop_name} | {pageLabel}
+                            </Typography>
+                            {isClient && (
+                                <Tooltip
+                                    title={
+                                        posConfigured
+                                            ? "This counter mirrors a master: the master-owned sections are read-only"
+                                            : "This counter has no master configured yet - it sells offline, but it cannot sync"
+                                    }
+                                    arrow
+                                >
+                                    <Chip
+                                        size="small"
+                                        color={posConfigured ? "info" : "warning"}
+                                        variant="filled"
+                                        label={posConfigured ? "Counter" : "Not connected"}
+                                        sx={{ color: "white" }}
+                                    />
+                                </Tooltip>
+                            )}
+                            {/* Whether the master has what this counter sold:
+                                on every page, not only in the POS. */}
+                            {isClient && <SyncStatusBar sx={{ ml: 0 }} />}
+                        </Box>
                         <Tooltip title="Logout" arrow>
                             <IconButton
                                 color="white"

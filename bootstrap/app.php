@@ -17,6 +17,17 @@ return Application::configure(basePath: dirname(__DIR__))
             \Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets::class,
         ]);
 
+        // Master-only writes: a client mirrors these tables and may not
+        // change them.
+        $middleware->alias([
+            'pos.master' => \App\Http\Middleware\RequireMasterMode::class,
+            // A counter proves which counter it is: the token and the header
+            // have to say the same thing.
+            'pos.sync-client' => \App\Http\Middleware\EnsureSyncClient::class,
+            // The counters of a shop are the administrator's business: the page
+            // hands out their tokens.
+            'pos.till-admin' => \App\Http\Middleware\RequireTillAdmin::class,
+        ]);
 
         // Exclude API routes from CSRF (offline-first sync)
         $middleware->validateCsrfTokens(except: [

@@ -4,6 +4,7 @@ namespace App\Http\Middleware;
 
 use Illuminate\Http\Request;
 use Inertia\Middleware;
+use App\Helpers\Pos;
 use App\Models\Setting;
 use Illuminate\Support\Facades\Auth;
 use Spatie\Permission\Models\Role;
@@ -74,6 +75,37 @@ class HandleInertiaRequests extends Middleware
             ],
             'modules'=> $modules ?? [],
             'userPermissions'=>$permissions->pluck('name'),
+            // "master" or "client": on a client the master-owned sections are
+            // read-only, and the counter may be missing its master.
+            'posMode'=> Pos::mode(),
+            'posConfigured'=> Pos::isConfigured(),
+            'posMasterOnlySections'=> Pos::masterOnlySections(),
+            // How the replication is doing: a counter shows it in its top bar.
+            'posSync'=> Pos::isClient() ? $this->syncStatus() : null,
         ];
+    }
+
+    /**
+     * The state of the replication of this counter.
+     *
+     * @return array<string, mixed>
+     */
+    protected function syncStatus(): array
+    {
+        try {
+            return app(\App\Services\Pos\ClientSyncService::class)->status();
+        } catch (\Throwable $e) {
+            return [
+                'configured' => false,
+                'pending_sales' => 0,
+                'pending_contacts' => 0,
+                'pending_cash_logs' => 0,
+                'failed_sales' => 0,
+                'watermark' => null,
+                'last_pull' => null,
+                'last_push' => null,
+                'last_error' => null,
+            ];
+        }
     }
 }

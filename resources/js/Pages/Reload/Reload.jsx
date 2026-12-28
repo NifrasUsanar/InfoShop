@@ -117,6 +117,7 @@ export default function Reload({ reloads, transactionType }) {
                         placeholder="Search by account or product name"
                         value={searchTerms.search_query}
                         onChange={handleSearchChange}
+                        size="small"
                         fullWidth
                     />
                 </Grid>
@@ -125,6 +126,7 @@ export default function Reload({ reloads, transactionType }) {
                         label="Start Date"
                         name="start_date"
                         type="date"
+                        size="small"
                         value={searchTerms.start_date}
                         onChange={handleSearchChange}
                         fullWidth
@@ -140,6 +142,7 @@ export default function Reload({ reloads, transactionType }) {
                         label="End Date"
                         name="end_date"
                         type="date"
+                        size="small"
                         value={searchTerms.end_date}
                         onChange={handleSearchChange}
                         fullWidth
@@ -152,7 +155,7 @@ export default function Reload({ reloads, transactionType }) {
                 </Grid>
 
                 <Grid size={{ xs: 12, sm: 1 }}>
-                    <Button variant="contained" fullWidth onClick={handleSearch} sx={{ height: "100%" }}>
+                    <Button variant="contained" fullWidth size="small" onClick={handleSearch} sx={{ height: 40 }}>
                         <FindReplaceIcon />
                     </Button>
                 </Grid>

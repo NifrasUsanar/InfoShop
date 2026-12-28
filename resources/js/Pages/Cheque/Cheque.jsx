@@ -290,6 +290,8 @@ export default function Cheque({ cheques, stores }) {
                     <Button
                         variant="contained"
                         color="success"
+                        size="small"
+                        sx={{ height: 40 }}
                         fullWidth
                         onClick={() => {
                             setSelectedCheque(null);

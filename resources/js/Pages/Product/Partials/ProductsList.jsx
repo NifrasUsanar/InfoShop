@@ -3,6 +3,7 @@ import { Button, IconButton } from '@mui/material';
 import { Barcode, History, Star } from 'lucide-react';
 import { Link, router } from '@inertiajs/react';
 import { useCurrencyFormatter } from '@/lib/currencyFormatter';
+import MasterOnly from '@/Components/MasterOnly';
 
 const ProductsList = ({ products, handleProductEdit }) => {
     const formatCurrency = useCurrencyFormatter();
@@ -12,16 +13,20 @@ const ProductsList = ({ products, handleProductEdit }) => {
                 <li className="p-3 w-full shadow-sm">
                     <div className="flex justify-between items-center">
                         <div className="uppercase tracking-wide text-sm text-blue-900 font-semibold">
-                            <Link
-                                href={"/products/" + product.id + "/edit"}
-                            >
-                                {product.name}
-                            </Link>
+                            <MasterOnly fallback={product.name}>
+                                <Link
+                                    href={"/products/" + product.id + "/edit"}
+                                >
+                                    {product.name}
+                                </Link>
+                            </MasterOnly>
                         </div>
                         <div className='flex ml-2'>
-                            <IconButton>
-                                <Star size={20} />
-                            </IconButton>
+                            <MasterOnly>
+                                <IconButton>
+                                    <Star size={20} />
+                                </IconButton>
+                            </MasterOnly>
                             <IconButton onClick={()=>router.visit(`/quantity/${product.stock_id}/log`)}>
                                 <History size={20} />
                             </IconButton>
@@ -38,8 +43,7 @@ const ProductsList = ({ products, handleProductEdit }) => {
                         <div onClick={() => handleProductEdit(product, 'batch')}>
                             <div className="text-gray-500 text-sm">Cost</div>
                             <div className="text-gray-700 text-sm font-bold">{formatCurrency(product.cost, false)}</div>
-                        </div>
-                        <div onClick={() => handleProductEdit(product, 'qty')}>
+                        </div>                        <div onClick={() => handleProductEdit(product, 'qty')}>
                             <div className="text-gray-500 text-sm">In Stock</div>
                             <div className="text-gray-700 text-sm font-bold">{product.quantity}</div>
                         </div>

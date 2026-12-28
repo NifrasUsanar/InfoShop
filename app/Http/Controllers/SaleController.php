@@ -19,6 +19,7 @@ use Illuminate\Support\Facades\Notification;
 use App\Notifications\SaleCreated;
 use App\Notifications\SaleDeleted;
 use App\Services\ReceiptDataService;
+use App\Support\Sql;
 use Carbon\Carbon;
 
 class SaleController extends Controller
@@ -43,6 +44,14 @@ class SaleController extends Controller
             'invoice_number',
             'sale_type',
             'sales.created_at',
+            // Whether the master has this sale yet, and why not when it has
+            // not: the cashier has to see at a glance what is still on its
+            // way up. The sync id says the counter made the sale - a sale
+            // without one is the master's own and is never waiting.
+            'sales.synced_at',
+            'sales.sync_id',
+            'sales.sync_state',
+            'sales.sync_error',
         )
             ->leftJoin('contacts', 'sales.contact_id', '=', 'contacts.id')
             ->orderBy('sales.id', 'desc');
@@ -67,7 +76,7 @@ class SaleController extends Controller
         }
 
         if (isset($filters['query'])) {
-            $query->where('invoice_number', 'LIKE', '%' . $filters['query'] . '%');
+            Sql::whereLike($query, 'invoice_number', $filters['query']);
         }
 
         $perPage = $filters['per_page'] ?? 100;
@@ -145,37 +154,71 @@ class SaleController extends Controller
             ->join('contacts', 'sales.contact_id', '=', 'contacts.id')
             ->orderBy('sales.id', 'desc');
 
-        if (isset($filters['item_type'])) {
-            if ($filters['item_type'] == 'free') {
-                $query->whereRaw('(unit_price - sale_items.discount) = 0');
-            }
-            if ($filters['item_type'] == 'regular') {
-                $query->whereRaw('(unit_price - sale_items.discount) > 0');
-            }
-            if ($filters['item_type'] == 'return') {
-                $query->where('sale_items.quantity', '<', 0);
-            }
+        $itemType = $filters['item_type'] ?? null;
+
+        if ($itemType === 'free') {
+            $query->whereRaw('(unit_price - sale_items.discount) = 0');
+        } elseif ($itemType === 'regular') {
+            $query->whereRaw('(unit_price - sale_items.discount) > 0');
+        } elseif ($itemType === 'return') {
+            $query->where('sale_items.quantity', '<', 0);
         }
 
-        if (isset($filters['contact_id'])) {
+        if (! empty($filters['contact_id'])) {
             $query->where('sales.contact_id', $filters['contact_id']);
         }
 
-        if (isset($filters['start_date']) && isset($filters['end_date'])) {
-            $query->whereBetween('sales.sale_date', [$filters['start_date'], $filters['end_date']]);
+        if (! empty($filters['product_id'])) {
+            $query->where('sale_items.product_id', $filters['product_id']);
         }
 
-        if (isset($filters['query'])) {
-            $query->where(function ($q) use ($filters) {
-                $q->where('products.name', 'LIKE', '%' . $filters['query'] . '%')
-                    ->orWhere('products.barcode', 'LIKE', '%' . $filters['query'] . '%');
+        $startDate = $filters['start_date'] ?? null;
+        $endDate = $filters['end_date'] ?? null;
+
+        if (! empty($startDate) && ! empty($endDate)) {
+            $query->whereBetween('sales.sale_date', [$startDate, $endDate]);
+        } elseif (! empty($startDate)) {
+            $query->where('sales.sale_date', '>=', $startDate);
+        } elseif (! empty($endDate)) {
+            $query->where('sales.sale_date', '<=', $endDate);
+        }
+
+        $search = trim((string) ($filters['query'] ?? ''));
+
+        if ($search !== '') {
+            $query->where(function ($q) use ($search) {
+                Sql::whereLike($q, 'products.name', $search);
+                Sql::whereLike($q, 'products.barcode', $search, 'or');
             });
         }
+
+        $totalsRow = (clone $query)
+            ->reorder()
+            ->select(DB::raw(
+                'COALESCE(SUM(sale_items.quantity), 0) as total_quantity, ' .
+                'COALESCE(SUM(sale_items.discount), 0) as total_discount, ' .
+                'COALESCE(SUM(sale_items.unit_cost), 0) as total_unit_cost, ' .
+                'COALESCE(SUM(sale_items.unit_price), 0) as total_unit_price, ' .
+                'COALESCE(SUM((sale_items.unit_price - sale_items.discount - sale_items.unit_cost) * sale_items.quantity), 0) as total_profit'
+            ))
+            ->first();
+
+        $totals = [
+            'total_quantity' => (float) ($totalsRow->total_quantity ?? 0),
+            'total_discount' => (float) ($totalsRow->total_discount ?? 0),
+            'total_unit_cost' => (float) ($totalsRow->total_unit_cost ?? 0),
+            'total_unit_price' => (float) ($totalsRow->total_unit_price ?? 0),
+            'total_profit' => (float) ($totalsRow->total_profit ?? 0),
+        ];
 
         $perPage = $filters['per_page'] ?? 100;
         $results = $query->paginate($perPage);
         $results->appends($filters);
-        return $results;
+
+        return [
+            'sold_items' => $results,
+            'totals' => $totals,
+        ];
     }
 
     public function soldItemSummary(Request $request)
@@ -217,12 +260,15 @@ class SaleController extends Controller
 
     public function solditems(Request $request)
     {
-        $filters = $request->only(['contact_id', 'start_date', 'end_date', 'per_page', 'order_by', 'query', 'item_type', 'is_report']);
-        $soldItems = $this->getSoldItems($filters);
+        $filters = $request->only(['contact_id', 'product_id', 'start_date', 'end_date', 'per_page', 'order_by', 'query', 'item_type', 'is_report']);
+        $result = $this->getSoldItems($filters);
         $contacts = Contact::select('id', 'name', 'balance')->customers()->get();
+        $products = Product::select('id', 'name', 'barcode')->orderBy('name')->get();
         return Inertia::render('SoldItem/SoldItem', [
-            'sold_items' => $soldItems,
+            'sold_items' => $result['sold_items'],
+            'totals' => $result['totals'],
             'contacts' => $contacts,
+            'products' => $products,
             'pageLabel' => 'Sold Items',
         ]);
     }
@@ -303,9 +349,7 @@ class SaleController extends Controller
 
         // Fetch all sale items related to the fetched sales
         // Build database-agnostic date format SQL
-        $dateFormat = DB::getDriverName() === 'mysql'
-            ? "CONCAT(' [', DATE_FORMAT(sale_items.sale_date, '%Y-%m-%d'), '] - ', products.name)"
-            : "' [' || strftime('%Y-%m-%d', sale_items.sale_date) || '] - ' || products.name";
+        $dateFormat = Sql::dateLabel('sale_items.sale_date', 'products.name');
 
         $salesItems = SaleItem::select(
             'sale_items.quantity',

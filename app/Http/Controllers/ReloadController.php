@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use Illuminate\Http\Request;
 use App\Models\ReloadAndBillMeta;
 use App\Models\Store;
+use App\Support\Sql;
 use Inertia\Inertia;
 
 class ReloadController extends Controller
@@ -34,8 +35,8 @@ class ReloadController extends Controller
         // Apply search query if provided
         if (!empty($filters['search_query'])) {
             $query->where(function ($query) use ($filters) {
-                $query->where('reload_and_bill_metas.account_number', 'LIKE', '%' . $filters['search_query'] . '%')
-                    ->orWhere('products.name', 'LIKE', '%' . $filters['search_query'] . '%');
+                Sql::whereLike($query, 'reload_and_bill_metas.account_number', $filters['search_query']);
+                Sql::whereLike($query, 'products.name', $filters['search_query'], 'or');
             });
         }
 

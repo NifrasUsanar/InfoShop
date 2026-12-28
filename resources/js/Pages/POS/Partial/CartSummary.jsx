@@ -59,33 +59,36 @@ export default function CartSummary() {
 
     return (
         <List sx={{ width: "100%", bgcolor: "background.paper", pb: 3 }}>
-            <Divider
-                sx={{
-                    borderBottom: "2px dashed",
-                    borderColor: "grey.500",
-                    my: 1,
-                }}
-            />
-            <ListItem
-                secondaryAction={
-                    <Typography variant="h5" color="initial" sx={{ fontSize: { sm: '1rem', xs: '1.2rem' } }}>
-                        <strong>{cartState.length} | Qty. {totalQuantity}</strong>
-                    </Typography>
-                }
-            >
-                <ListItemText primary="Total Items" />
-            </ListItem>
+            {/* Totals change with every cart action - announce them politely */}
+            <Box aria-live="polite" aria-atomic="false">
+                <Divider
+                    sx={{
+                        borderBottom: "2px dashed",
+                        borderColor: "grey.500",
+                        my: 1,
+                    }}
+                />
+                <ListItem
+                    secondaryAction={
+                        <Typography variant="h5" color="initial" sx={{ fontSize: { sm: '1rem', xs: '1.2rem' } }}>
+                            <strong>{cartState.length} | Qty. {totalQuantity}</strong>
+                        </Typography>
+                    }
+                >
+                    <ListItemText primary="Total Items" />
+                </ListItem>
 
-            {/* Subtotal */}
-            <ListItem
-                secondaryAction={
-                    <Typography variant="h5" color="initial" sx={{ fontSize: { sm: '1rem', xs: '1.2rem' } }}>
-                        <strong>{formatCurrency(cartTotal)}</strong>
-                    </Typography>
-                }
-            >
-                <ListItemText primary="Subtotal" />
-            </ListItem>
+                {/* Subtotal */}
+                <ListItem
+                    secondaryAction={
+                        <Typography variant="h5" color="initial" sx={{ fontSize: { sm: '1rem', xs: '1.2rem' } }}>
+                            <strong>{formatCurrency(cartTotal)}</strong>
+                        </Typography>
+                    }
+                >
+                    <ListItemText primary="Subtotal" />
+                </ListItem>
+            </Box>
 
             <Divider sx={{ borderBottom: "1px dashed", borderColor: "grey.400", my: 1 }} />
 
@@ -168,6 +171,7 @@ export default function CartSummary() {
 
             {/* Final Total */}
             <ListItem
+                aria-live="polite"
                 secondaryAction={
                     <Typography
                         variant="h5"

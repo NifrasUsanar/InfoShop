@@ -63,7 +63,7 @@ const columns = (handleRowClick) => [
                 color="error"
                 onClick={() => handleRowClick(params.row, "delete_salary")}
             >
-                <DeleteIcon />
+                <DeleteIcon sx={{ fontSize: 22 }} />
             </IconButton>
         ),
     },
@@ -148,6 +148,7 @@ export default function Payroll({ salaries, employees, stores }) {
                         value={searchTerms.employee_id}
                         onChange={handleSearchChange}
                         select
+                        size="small"
                         fullWidth
                     >
                         <MenuItem value="">All Employees</MenuItem>
@@ -166,6 +167,7 @@ export default function Payroll({ salaries, employees, stores }) {
                         value={searchTerms.store_id}
                         onChange={handleSearchChange}
                         select
+                        size="small"
                         fullWidth
                     >
                         <MenuItem value="">All Stores</MenuItem>
@@ -182,6 +184,7 @@ export default function Payroll({ salaries, employees, stores }) {
                         name="start_date"
                         placeholder="Start Date"
                         fullWidth
+                        size="small"
                         type="date"
                         slotProps={{
                             inputLabel: {
@@ -199,6 +202,7 @@ export default function Payroll({ salaries, employees, stores }) {
                         name="end_date"
                         placeholder="End Date"
                         fullWidth
+                        size="small"
                         type="date"
                         slotProps={{
                             inputLabel: {

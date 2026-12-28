@@ -108,6 +108,7 @@ export default function EmployeeReport({
                         label="Employee"
                         name="employee"
                         fullWidth
+                        size="small"
                         select
                         slotProps={{
                             inputLabel: {
@@ -132,6 +133,7 @@ export default function EmployeeReport({
                         name="start_date"
                         placeholder="Start Date"
                         fullWidth
+                        size="small"
                         type="date"
                         slotProps={{
                             inputLabel: {
@@ -149,6 +151,7 @@ export default function EmployeeReport({
                         name="end_date"
                         placeholder="End Date"
                         fullWidth
+                        size="small"
                         type="date"
                         slotProps={{
                             inputLabel: {
@@ -165,8 +168,8 @@ export default function EmployeeReport({
                     <Button
                         variant="contained"
                         onClick={() => refreshReport(window.location.pathname)}
-                        sx={{ height: "100%" }}
-                        size="large"
+                        sx={{ height: 40 }}
+                        size="small"
                         fullWidth
                     >
                         <FindReplaceIcon />

@@ -3,35 +3,35 @@ import { Head, Link, router } from "@inertiajs/react";
 import {
     AppBar,
     Box,
-    Breadcrumbs,
     CssBaseline,
     Divider,
     Drawer,
     IconButton,
     Toolbar,
+    Tooltip,
     Typography,
-    Grid,
-    Link as MuiLink,
+    useMediaQuery,
+    useTheme,
 } from "@mui/material";
 import { styled } from "@mui/material/styles";
 import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
+import GridOnIcon from "@mui/icons-material/GridOn";
 import HomeIcon from "@mui/icons-material/Home";
-import WifiOffIcon from "@mui/icons-material/WifiOff";
-import { Folder, FolderOpen } from "lucide-react";
-import { Button } from "@mui/material";
+import TableChartIcon from "@mui/icons-material/TableChart";
 
-import ProductItem from "./Partial/ProductItem";
 import CartItems from "./Partial/CartItem";
 import CartSummary from "./Partial/CartSummary";
 import CartFooter from "./Partial/CartFooter";
 import SearchBox from "./Partial/SearchBox";
 import CartIcon from "./Partial/CartIcon";
+import ProductGrid from "./Partial/ProductGrid";
+import TableLayout from "./TableLayout";
+import SyncStatusBar from "@/Components/SyncStatusBar";
 
 import { SalesProvider } from "@/Context/SalesContext";
+import { useLocalStorage } from "@/hooks/useLocalStorage";
+import { useEditSaleCartSnapshot } from "@/hooks/useEditSaleCartSnapshot";
 import CartItemsTop from "./Partial/CartItemsTop";
-import POSBottomBar from "./Partial/POSBottomBar";
-import SaleTemplateItem from "./SaleTemplate/SaleTemplateItems";
-import CollectionItem from "./Partial/CollectionItem";
 import Swal from "sweetalert2";
 
 const drawerWidth = 530;
@@ -53,7 +53,16 @@ const DrawerFooter = styled("div")(({ theme }) => ({
     zIndex: "999",
 }));
 
-function POS({ products, customers, return_sale, categories, edit_sale, sale_data, default_charges, all_collections }) {
+/**
+ * Restores the cart of the sale being edited. Rendered above the layout
+ * switch so toggling grid/table does not reload (and reset) the cart.
+ */
+function EditSaleCartLoader() {
+    useEditSaleCartSnapshot();
+    return null;
+}
+
+function POS({ products, customers, return_sale, categories, edit_sale, sale_data, default_charges, all_collections, register, registers }) {
     const cartType = edit_sale ? 'sale_edit_cart' : (return_sale ? 'sales_return_cart' : 'sales_cart');
     const [mobileOpen, setMobileOpen] = useState(false);
     const [isClosing, setIsClosing] = useState(false);
@@ -63,6 +72,19 @@ function POS({ products, customers, return_sale, categories, edit_sale, sale_dat
     const [selectedCollection, setSelectedCollection] = useState(null);
     const [selectedChildCategories, setSelectedChildCategories] = useState([]);
     const [tabValue, setTabValue] = useState(0);
+
+    // Layout preference, remembered per device. Below `md` the table layout is
+    // not usable (the summary panel needs 530px, the cart table the rest), so
+    // the drawer/grid layout is used regardless of the preference.
+    const [storedLayout, setStoredLayout] = useLocalStorage('pos_layout', 'grid');
+    const layout = storedLayout === 'table' ? 'table' : 'grid';
+    const theme = useTheme();
+    const isSmallScreen = useMediaQuery(theme.breakpoints.down('md'));
+    const isTableLayout = layout === 'table' && !isSmallScreen;
+
+    const handleLayoutToggle = () => {
+        setStoredLayout(layout === 'table' ? 'grid' : 'table');
+    };
 
     const handleDrawerClose = () => {
         setIsClosing(true);
@@ -146,6 +168,27 @@ function POS({ products, customers, return_sale, categories, edit_sale, sale_dat
         }
     };
 
+    // Shared by the grid layout and the "Browse products" dialog of the table layout
+    const productGridProps = {
+        products,
+        dataProducts,
+        setDataProducts,
+        templates,
+        setTemplates,
+        viewMode,
+        selectedCollection,
+        selectedChildCategories,
+        setSelectedCollection,
+        setSelectedChildCategories,
+        tabValue,
+        setTabValue,
+        all_collections,
+        categories,
+        onCollectionClick: handleCollectionClick,
+        onViewModeChange: handleViewModeChange,
+        drawerWidth,
+    };
+
     const drawer = (
         <>
             <Box
@@ -192,17 +235,18 @@ function POS({ products, customers, return_sale, categories, edit_sale, sale_dat
 
     return (
         <SalesProvider cartType={cartType} defaultCharges={default_charges}>
+            <EditSaleCartLoader />
             <Head title="Point of Sale" />
             <Box sx={{ display: "flex" }}>
                 <CssBaseline />
                 <AppBar
                     position="fixed"
-                    sx={{
+                    sx={isTableLayout ? {} : {
                         width: { sm: `calc(100% - ${drawerWidth}px)` },
                         mr: { sm: `${drawerWidth}px` },
                     }}
                 >
-                    <Toolbar sx={{ paddingY: "10px" }}>
+                    <Toolbar sx={{ paddingY: "10px", gap: { xs: 0.5, sm: 1 } }}>
                         <IconButton
                             color="inherit"
                             aria-label="open drawer"
@@ -213,221 +257,139 @@ function POS({ products, customers, return_sale, categories, edit_sale, sale_dat
                             <CartIcon></CartIcon>
                         </IconButton>
                         <Box sx={{ display: { xs: "none", sm: "flex" } }}>
-                            <Typography variant="h4" noWrap component="div">
+                            <Typography variant="h4" noWrap component="h1">
                                 POS
                             </Typography>
                         </Box>
-                        {/* Product Search Box  */}
 
-                        <SearchBox></SearchBox>
+                        {/* Product Search Box - in the table layout the search sits above the cart table instead */}
+                        {isTableLayout ? (
+                            <Box sx={{ flexGrow: 1 }} />
+                        ) : (
+                            <Box
+                                sx={{
+                                    flex: 1,
+                                    minWidth: 0,
+                                    display: "flex",
+                                    ml: { sm: 1, xs: 0 },
+                                }}
+                            >
+                                <SearchBox sx={{ ml: 0, width: "100%" }} />
+                            </Box>
+                        )}
 
-                        <Link href="/dashboard">
+                        <SyncStatusBar />
+
+                        <Tooltip title={isTableLayout ? "Switch to grid layout" : "Switch to table layout"}>
                             <IconButton
                                 color="inherit"
+                                aria-label="toggle POS layout"
+                                aria-pressed={isTableLayout}
+                                onClick={handleLayoutToggle}
                                 sx={{
                                     ml: 0,
                                     p: "10px",
-                                    color: "default", // Unchecked color
+                                    display: { xs: "none", sm: "inline-flex" },
                                     "& .MuiSvgIcon-root": {
-                                        fontSize: 30, // Customize icon size
+                                        fontSize: 30,
                                     },
                                 }}
                                 type="button"
                             >
-                                <HomeIcon />
+                                {isTableLayout ? <GridOnIcon /> : <TableChartIcon />}
                             </IconButton>
-                        </Link>
+                        </Tooltip>
+
+                        <IconButton
+                            component={Link}
+                            href="/dashboard"
+                            aria-label="Dashboard"
+                            color="inherit"
+                            sx={{
+                                ml: 0,
+                                p: "10px",
+                                color: "default", // Unchecked color
+                                "& .MuiSvgIcon-root": {
+                                    fontSize: 30, // Customize icon size
+                                },
+                            }}
+                        >
+                            <HomeIcon />
+                        </IconButton>
 
                     </Toolbar>
                 </AppBar>
-                <Box
-                    component="main"
-                    sx={{
-                        flexGrow: 1,
-                        p: 3,
-                        width: { sm: `calc(100% - ${drawerWidth}px)` },
-                    }}
-                >
-                    <Toolbar />
 
-                    {/* Product items area  */}
-                    <Grid container spacing={1} sx={{ mb: 8 }}>
-                        <SaleTemplateItem templates={templates} setTemplates={setTemplates} />
+                {isTableLayout ? (
+                    <TableLayout
+                        drawerWidth={drawerWidth}
+                        customers={customers}
+                        return_sale={return_sale}
+                    />
+                ) : (
+                    <>
+                        <Box
+                            component="main"
+                            sx={{
+                                flexGrow: 1,
+                                p: 3,
+                                width: { sm: `calc(100% - ${drawerWidth}px)` },
+                            }}
+                        >
+                            <Toolbar />
 
-                        {/* Breadcrumb Navigation */}
-                        {viewMode === 'products' && selectedCollection && (
-                            <Grid size={12} sx={{ mb: 2 }}>
-                                <Breadcrumbs separator="/" sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                                    <MuiLink
-                                        component="button"
-                                        variant="body2"
-                                        onClick={(e) => {
-                                            e.preventDefault();
-                                            setSelectedCollection(null);
-                                            setSelectedChildCategories([]);
-                                            if (tabValue === 0) {
-                                                setDataProducts(products);
-                                            }
-                                        }}
-                                        sx={{ cursor: 'pointer', color: 'primary.main', display: 'flex', alignItems: 'center', gap: 0.5 }}
-                                    >
-                                        <HomeIcon sx={{ fontSize: '18px' }} />
-                                        Home
-                                    </MuiLink>
-                                    {selectedCollection.parent_id && (
-                                        <MuiLink
-                                            component="button"
-                                            variant="body2"
-                                            onClick={(e) => {
-                                                e.preventDefault();
-                                                const parentCollection = all_collections?.find(c => c.id === selectedCollection.parent_id);
-                                                if (parentCollection) {
-                                                    handleCollectionClick(parentCollection);
-                                                }
-                                            }}
-                                            sx={{ cursor: 'pointer', color: 'primary.main', display: 'flex', alignItems: 'center', gap: 0.5 }}
-                                        >
-                                            <Folder size={18} />
-                                            {all_collections?.find(c => c.id === selectedCollection.parent_id)?.name}
-                                        </MuiLink>
-                                    )}
-                                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, color: 'text.primary', fontWeight: 'bold' }}>
-                                        <FolderOpen size={18} />
-                                        {selectedCollection.name}
-                                    </Box>
-                                </Breadcrumbs>
-                            </Grid>
-                        )}
+                            {/* Product items area  */}
+                            <ProductGrid {...productGridProps} showBottomBar={!return_sale} />
+                        </Box>
+                        <Box
+                            component="nav"
+                            sx={{ width: { sm: drawerWidth }, flexShrink: { sm: 0 } }}
+                        >
+                            {/* Mobile Drawer */}
+                            <Drawer
+                                variant="temporary"
+                                open={mobileOpen}
+                                onTransitionEnd={handleDrawerTransitionEnd}
+                                onClose={handleDrawerClose}
+                                ModalProps={{
+                                    keepMounted: true, // Better open performance on mobile.
+                                }}
+                                sx={{
+                                    display: { xs: "block", sm: "none" },
+                                    "& .MuiDrawer-paper": {
+                                        boxSizing: "border-box",
+                                        width: "100%",
+                                    },
+                                }}
+                                anchor="right"
+                            >
+                                <DrawerHeader>
+                                    <CartItemsTop customers={customers} />
+                                    <IconButton onClick={handleDrawerClose}>
+                                        <ChevronLeftIcon />
+                                    </IconButton>
+                                </DrawerHeader>
+                                {drawer}
+                            </Drawer>
 
-                        {viewMode === 'products' && (
-                            <>
-                                {/* Display child categories if parent is selected */}
-                                {selectedChildCategories && selectedChildCategories.length > 0 && (
-                                    <>
-                                        <Grid size={12} sx={{ mb: 2 }}>
-                                            <Typography variant="subtitle2" color="text.secondary" sx={{ fontWeight: 'bold' }}>
-                                                Subcategories
-                                            </Typography>
-                                        </Grid>
-                                        {selectedChildCategories.map((child) => (
-                                            <Grid
-                                                key={child.id}
-                                                size={{ xs: 6, sm: 4, md: 3, lg: 2 }}
-                                                sx={{ p: 1 }}
-                                            >
-                                                <CollectionItem
-                                                    collection={child}
-                                                    onClick={handleCollectionClick}
-                                                    hasChildren={child.children && child.children.length > 0}
-                                                />
-                                            </Grid>
-                                        ))}
-                                        <Grid size={12} sx={{ my: 2 }}>
-                                            <Divider />
-                                        </Grid>
-                                    </>
-                                )}
-
-                                {/* Display products */}
-                                {dataProducts?.map((product) => (
-                                    <Grid
-                                        key={product.id + product.batch_number}
-                                        size={{ xs: 6, sm: 6, md: 2 }}
-                                        sx={{ cursor: "pointer", }}
-                                    >
-                                        <ProductItem product={product}></ProductItem>
-                                    </Grid>
-                                ))}
-                            </>
-                        )}
-
-                        {/* Collections Grid - Displayed below featured items (Tab 0) when no specific collection is selected */}
-                        {tabValue === 0 && !selectedCollection && (
-                            <>
-                                <Grid size={12} sx={{ mt: 4, mb: 2 }}>
-                                    <Divider textAlign="left">
-                                        <Typography variant="h6" color="text.secondary">
-                                            Collections
-                                        </Typography>
-                                    </Divider>
-                                </Grid>
-                                {all_collections?.map((collection) => (
-                                    <Grid
-                                        key={collection.id}
-                                        size={{ xs: 6, sm: 4, md: 3, lg: 2 }}
-                                        sx={{ p: 1 }}
-                                    >
-                                        <CollectionItem
-                                            collection={collection}
-                                            onClick={handleCollectionClick}
-                                            hasChildren={collection.children && collection.children.length > 0}
-                                        />
-                                    </Grid>
-                                ))}
-                            </>
-                        )}
-
-                        {/* Featured and categories */}
-                        {!return_sale && (
-                            <POSBottomBar
-                                drawerWidth={drawerWidth}
-                                categories={categories}
-                                setProducts={setDataProducts}
-                                setTemplates={setTemplates}
-                                onViewModeChange={handleViewModeChange}
-                                tabValue={tabValue}
-                                onTabChange={setTabValue}
-                            />
-                        )}
-                    </Grid>
-                </Box>
-                <Box
-                    component="nav"
-                    sx={{ width: { sm: drawerWidth }, flexShrink: { sm: 0 } }}
-                >
-                    {/* Mobile Drawer */}
-                    <Drawer
-                        variant="temporary"
-                        open={mobileOpen}
-                        onTransitionEnd={handleDrawerTransitionEnd}
-                        onClose={handleDrawerClose}
-                        ModalProps={{
-                            keepMounted: true, // Better open performance on mobile.
-                        }}
-                        sx={{
-                            display: { xs: "block", sm: "none" },
-                            "& .MuiDrawer-paper": {
-                                boxSizing: "border-box",
-                                width: "100%",
-                            },
-                        }}
-                        anchor="right"
-                    >
-                        <DrawerHeader>
-                            <CartItemsTop customers={customers} />
-                            <IconButton onClick={handleDrawerClose}>
-                                <ChevronLeftIcon />
-                            </IconButton>
-                        </DrawerHeader>
-                        {drawer}
-                    </Drawer>
-
-                    {/* Desktop drawer */}
-                    <Drawer
-                        variant="permanent"
-                        sx={{
-                            display: { xs: "none", sm: "block" },
-                            "& .MuiDrawer-paper": {
-                                boxSizing: "border-box",
-                                width: drawerWidth,
-                            },
-                        }}
-                        open
-                        anchor="right"
-                    >
-                        {drawer}
-                    </Drawer>
-                </Box>
+                            {/* Desktop drawer */}
+                            <Drawer
+                                variant="permanent"
+                                sx={{
+                                    display: { xs: "none", sm: "block" },
+                                    "& .MuiDrawer-paper": {
+                                        boxSizing: "border-box",
+                                        width: drawerWidth,
+                                    },
+                                }}
+                                open
+                                anchor="right"
+                            >
+                                {drawer}
+                            </Drawer>
+                        </Box>
+                    </>
+                )}
             </Box>
 
         </SalesProvider>

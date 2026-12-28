@@ -17,24 +17,42 @@ import axios from "axios";
 import Swal from "sweetalert2";
 import dayjs from "dayjs";
 import { useCurrencyStore } from "@/stores/currencyStore";
+import { usePosMode } from "@/hooks/usePosMode";
+
 export default function DailyCashDialog({
     open,
     setOpen,
     stores,
+    registers = [],
     refreshTransactions,
     auth
 }) {
     const { settings: currencySettings } = useCurrencyStore();
+    const { isClient } = usePosMode();
+
+    const defaultRegisterFor = (storeId) => {
+        const forStore = registers.filter(
+            (register) => String(register.store_id) === String(storeId)
+        );
+
+        return (forStore[0] ?? registers[0])?.id ?? "";
+    };
+
     const initialFormState = {
         amount: 0,
         transaction_date: dayjs().format("YYYY-MM-DD"), // Today's date in 'YYYY-MM-DD' format
         description: "",
         store_id: auth.store_id,
         transaction_type: "deposit", // Added transaction_type
+        register_id: isClient ? "" : defaultRegisterFor(auth.store_id),
     };
 
     const [formState, setFormState] = useState(initialFormState);
     const [loading, setLoading] = useState(false);
+
+    const availableRegisters = registers.filter(
+        (register) => String(register.store_id) === String(formState.store_id)
+    );
 
     // Handle closing of the dialog
     const handleClose = () => {
@@ -44,9 +62,18 @@ export default function DailyCashDialog({
     // Handle changes in the form fields
     const handleFieldChange = (event) => {
         const { name, value } = event.target;
-        setFormState({
-            ...formState,
-            [name]: value,
+
+        setFormState((prevState) => {
+            const nextState = {
+                ...prevState,
+                [name]: value,
+            };
+
+            if (name === "store_id" && !isClient) {
+                nextState.register_id = defaultRegisterFor(value);
+            }
+
+            return nextState;
         });
     };
 
@@ -210,7 +237,7 @@ export default function DailyCashDialog({
                             />
                         </Grid>
 
-                        <Grid size={12}>
+                        <Grid size={{ xs: 12, sm: isClient ? 12 : 6 }}>
                             <TextField
                                 value={formState.store_id}
                                 label="Store"
@@ -230,6 +257,32 @@ export default function DailyCashDialog({
                                 ))}
                             </TextField>
                         </Grid>
+
+                        {!isClient && (
+                            <Grid size={{ xs: 12, sm: 6 }}>
+                                <TextField
+                                    value={formState.register_id}
+                                    label="Counter"
+                                    onChange={handleFieldChange}
+                                    required
+                                    name="register_id"
+                                    select
+                                    fullWidth
+                                >
+                                    {availableRegisters.map((register) => (
+                                        <MenuItem
+                                            key={register.id}
+                                            value={register.id}
+                                        >
+                                            {register.code}
+                                            {register.label
+                                                ? ` — ${register.label}`
+                                                : ""}
+                                        </MenuItem>
+                                    ))}
+                                </TextField>
+                            </Grid>
+                        )}
                     </Grid>
 
                     <Divider sx={{ py: "0.5rem" }}></Divider>

@@ -49,9 +49,18 @@ class Sale extends Model
         'note',        // Note
         'created_by',
         'deleted_by',
+        // The counter the sale is invoiced under. The invoice number carries
+        // the register number anyway; this is the same fact as a column.
+        'register_id',
         'cart_snapshot',
         'sale_time',
         'public_token',
+        // The replication's own bookkeeping: where the sale is on its way
+        // to the master, and what the master said about it.
+        'synced_at',
+        'sync_state',
+        'sync_error',
+        'sync_attempts',
     ];
 
     protected static function boot()
@@ -62,17 +71,41 @@ class Sale extends Model
             if (empty($sale->public_token)) {
                 $sale->public_token = Str::random(40);
             }
+
+            // A sale a counter made waits for the master. The sync page says so,
+            // and says it again when the master refuses it.
+            if (Pos::isClient() && ! empty($sale->sync_id) && empty($sale->sync_state)) {
+                $sale->sync_state = 'pending';
+            }
         });
 
         static::created(function ($sale) {
-            // Only generate invoice number if not already provided (e.g., from mobile/offline sales)
-            if (! empty($sale->invoice_number)) {
-                return;
+            // The counter this sale is invoiced under. A sale that was pushed
+            // from a counter is found through the token of that counter; a sale rung
+            // up here through the counter the cashier picked (or the store's
+            // own). The number on the receipt names the register too, which is
+            // the fallback when the machine cannot tell - an old counter, or a
+            // token of a member of the staff.
+            $register = Pos::resolveRegister($sale->store_id, Pos::registerForCurrentToken())
+                ?? Register::fromInvoiceNumber($sale->invoice_number);
+
+            if ($register) {
+                $sale->register_id = $register->id;
             }
 
-            // Every till invoices under its own register, so two tills never
-            // fight over one number. The register's counter is local-only.
-            $register = Pos::resolveRegister($sale->store_id);
+            // A counter that pushed the sale brings its own invoice number: the
+            // number the customer got on the receipt is the number the books
+            // carry. The counter of the register still moves on, so a later
+            // sale under the same register never hands out the same number.
+            if (! empty($sale->invoice_number)) {
+                if ($register) {
+                    $register->advancePast($sale->invoice_number);
+                }
+
+                $sale->save();
+
+                return;
+            }
 
             if (! $register) {
                 return;
@@ -89,9 +122,9 @@ class Sale extends Model
                     ? $sale->sale_date->year
                     : \Carbon\Carbon::parse($sale->sale_date)->year;
 
-                // {year}/{register_no}/{serial} — e.g. 2026/03/0042
+                // {year}/{register code}/{serial} — e.g. 2026/C1/0042
                 $sale->invoice_number = $year.'/'
-                    .str_pad($register->register_no, 2, '0', STR_PAD_LEFT)
+                    .$register->invoiceCode()
                     .'/'
                     .str_pad($sale_number, 4, '0', STR_PAD_LEFT);
 
@@ -163,6 +196,14 @@ class Sale extends Model
     public function store()
     {
         return $this->belongsTo(Store::class);
+    }
+
+    /**
+     * The counter (a counter, or a store's own) the sale is invoiced under.
+     */
+    public function register()
+    {
+        return $this->belongsTo(Register::class, 'register_id');
     }
 
     public function contact()

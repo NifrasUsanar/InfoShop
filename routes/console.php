@@ -9,3 +9,12 @@ Artisan::command('inspire', function () {
 })->purpose('Display an inspiring quote')->hourly();
 
 Schedule::command('activitylog:clean --days=90')->dailyAt('02:00');
+
+// A counter pulls from its master and pushes its sales up. The command decides
+// by itself when the next round is due, so the interval the counter was
+// configured with is the one that counts.
+Schedule::command('pos:sync')->everyMinute()->withoutOverlapping();
+
+// The journal of the master keeps the changes a counter can still learn about.
+// A counter that was away longer than this pulls the whole table instead.
+Schedule::command('pos:prune-journal --days=30')->dailyAt('03:00');

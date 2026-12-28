@@ -122,6 +122,7 @@ export default function CartItemsTop({ customers }) {
                 onClick={handleTimeSave}
                 color="primary"
                 title="Save time"
+                aria-label="Save time"
               >
                 <CheckIcon />
               </IconButton>
@@ -146,6 +147,7 @@ export default function CartItemsTop({ customers }) {
                 onClick={handleTimeEditClick}
                 color="primary"
                 title="Edit time"
+                aria-label="Edit time"
               >
                 <EditIcon />
               </IconButton>
@@ -155,6 +157,7 @@ export default function CartItemsTop({ customers }) {
                   onClick={handleTimeReset}
                   color="secondary"
                   title="Reset to current time"
+                  aria-label="Reset to current time"
                 >
                   <RefreshIcon />
                 </IconButton>

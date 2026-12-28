@@ -1,9 +1,12 @@
 import React, { useState } from 'react';
 import { Drawer } from '@mui/material';
-import { Banknote, CornerDownLeft, Edit, Eye, MoreVertical, Printer, Trash, X } from 'lucide-react';
+import { Banknote, CornerDownLeft, Edit, Eye, MoreVertical, Printer, X } from 'lucide-react';
+import HighlightOffIcon from '@mui/icons-material/HighlightOff';
 import { Link, router } from '@inertiajs/react';
 import numeral from 'numeral';
 import dayjs from 'dayjs';
+
+import SaleSyncBadge from '@/Components/SaleSyncBadge';
 
 const SalesList = ({ sales, handleRowClick }) => {
     const [drawerOpen, setDrawerOpen] = useState(false);
@@ -17,9 +20,13 @@ const SalesList = ({ sales, handleRowClick }) => {
                         <div className="flex items-start justify-between">
                             <div className="flex flex-col">
                                 <h2 className="text-sm font-semibold text-gray-800">{sale.name}</h2>
-                                <span className={`mt-1 inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${sale.status === 'pending' ? 'bg-yellow-100 text-yellow-800' : sale.status === 'completed' ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-800'}`}>
-                                    {sale.status}
-                                </span>
+                                <div className="mt-1 flex items-center gap-2">
+                                    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${sale.status === 'pending' ? 'bg-yellow-100 text-yellow-800' : sale.status === 'completed' ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-800'}`}>
+                                        {sale.status}
+                                    </span>
+                                    {/* Whether the master has this sale yet. */}
+                                    <SaleSyncBadge sale={sale} />
+                                </div>
                             </div>
                             <div className="flex flex-col items-end text-xs text-gray-500">
                                 <span className="font-semibold text-gray-700">#{sale.invoice_number}</span>
@@ -108,7 +115,7 @@ const SalesList = ({ sales, handleRowClick }) => {
 
                         <li className="py-4 flex">
                             <button onClick={() => handleRowClick(selectedSale, "delete")} className="flex items-center space-x-3 text-red-600 w-full">
-                                <Trash size={20} />
+                                <HighlightOffIcon sx={{ fontSize: 22 }} />
                                 <span>Delete</span>
                             </button>
                         </li>

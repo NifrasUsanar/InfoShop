@@ -15,8 +15,8 @@ import {
     IconButton,
 } from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
-import EditIcon from "@mui/icons-material/Edit";
-import DeleteIcon from "@mui/icons-material/Delete";
+import MasterOnly from "@/Components/MasterOnly";
+import DeleteIcon from "@mui/icons-material/HighlightOff";
 import Swal from "sweetalert2";
 import { useState, useEffect } from "react";
 import ChargeDialog from "./Partials/ChargeDialog";
@@ -43,12 +43,14 @@ export default function ChargesIndex({
             headerName: "Name",
             width: 200,
             renderCell: (params) => (
-                <button
-                    onClick={() => handleEditClick(params.row)}
-                    className="text-blue-600 hover:underline font-semibold bg-none border-none cursor-pointer p-0"
-                >
-                    {params.value}
-                </button>
+                <MasterOnly fallback={<span className="text-blue-600 font-semibold">{params.value}</span>}>
+                    <button
+                        onClick={() => handleEditClick(params.row)}
+                        className="text-blue-600 hover:underline font-semibold bg-none border-none cursor-pointer p-0"
+                    >
+                        {params.value}
+                    </button>
+                </MasterOnly>
             ),
         },
         {
@@ -115,25 +117,20 @@ export default function ChargesIndex({
         {
             field: "actions",
             headerName: "Actions",
-            width: 120,
+            width: 80,
             sortable: false,
             renderCell: (params) => (
                 <Box>
-                    <IconButton
-                        size="small"
-                        onClick={() => handleEditClick(params.row)}
-                        title="Edit"
-                    >
-                        <EditIcon fontSize="small" />
-                    </IconButton>
-                    <IconButton
-                        size="small"
-                        onClick={() => handleDeleteClick(params.row.id)}
-                        title="Delete"
-                        color="error"
-                    >
-                        <DeleteIcon fontSize="small" />
-                    </IconButton>
+                    <MasterOnly>
+                        <IconButton
+                            size="small"
+                            onClick={() => handleDeleteClick(params.row.id)}
+                            title="Delete"
+                            color="error"
+                        >
+                            <DeleteIcon sx={{ fontSize: 22 }} />
+                        </IconButton>
+                    </MasterOnly>
                 </Box>
             ),
         },
@@ -210,14 +207,16 @@ export default function ChargesIndex({
                 size={12}
             >
                 <Grid size={{ xs: 12, sm: "auto" }}>
-                    <Button
-                        variant="contained"
-                        color="primary"
-                        startIcon={<AddIcon />}
-                        onClick={handleCreateClick}
-                    >
-                        Add Charge
-                    </Button>
+                    <MasterOnly>
+                        <Button
+                            variant="contained"
+                            color="primary"
+                            startIcon={<AddIcon />}
+                            onClick={handleCreateClick}
+                        >
+                            Add Charge
+                        </Button>
+                    </MasterOnly>
                 </Grid>
             </Grid>
 

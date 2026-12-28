@@ -12,7 +12,7 @@ import {
 } from "@mui/material";
 import FindReplaceIcon from "@mui/icons-material/FindReplace";
 import AddCircleIcon from '@mui/icons-material/AddCircle';
-import DeleteIcon from '@mui/icons-material/Delete';
+import DeleteIcon from '@mui/icons-material/HighlightOff';
 import dayjs from "dayjs";
 import Swal from "sweetalert2";
 import axios from "axios";
@@ -20,6 +20,7 @@ import numeral from "numeral";
 
 import { DataGrid, GridToolbar } from "@mui/x-data-grid";
 import CustomPagination from "@/Components/CustomPagination";
+import MasterOnly from "@/Components/MasterOnly";
 import ExpenseDialog from "./Partials/ExpenseDialog";
 
 const columns = (handleRowClick) => [
@@ -55,9 +56,11 @@ const columns = (handleRowClick) => [
         width: 150, align: 'right', headerAlign: 'right',
         renderCell: (params) => (
             <>
-                <IconButton sx={{ ml: '0.3rem' }} color="error" onClick={() => handleRowClick(params.row, "delete_expense")}>
-                    <DeleteIcon />
-                </IconButton>
+                <MasterOnly>
+                    <IconButton sx={{ ml: '0.3rem' }} color="error" onClick={() => handleRowClick(params.row, "delete_expense")}>
+                        <DeleteIcon sx={{ fontSize: 22 }} />
+                    </IconButton>
+                </MasterOnly>
             </>
         ),
     },
@@ -198,17 +201,19 @@ export default function Expense({ expenses, stores }) {
                 </Grid>
 
                 <Grid size={{ xs: 8, sm: 2 }}>
-                    <Button
-                        variant="contained"
-                        onClick={() => setExpenseModalOpen(true)}
-                        sx={{ height: "100%" }}
-                        startIcon={<AddCircleIcon />}
-                        size="large"
-                        fullWidth
-                        color="success"
-                    >
-                        ADD EXPENSE
-                    </Button>
+                    <MasterOnly>
+                        <Button
+                            variant="contained"
+                            onClick={() => setExpenseModalOpen(true)}
+                            sx={{ height: 40 }}
+                            startIcon={<AddCircleIcon />}
+                            size="small"
+                            fullWidth
+                            color="success"
+                        >
+                            ADD EXPENSE
+                        </Button>
+                    </MasterOnly>
                 </Grid>
             </Grid>
 

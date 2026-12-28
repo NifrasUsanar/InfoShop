@@ -48,7 +48,11 @@ const QuantityInput = ({ cartItem }) => {
 
   return (
     <div className="quantity">
-      <IconButton onClick={decreaseValue} disabled={quantity <= min}>
+      <IconButton
+        onClick={decreaseValue}
+        disabled={quantity <= min}
+        aria-label={`Decrease quantity of ${cartItem.name}`}
+      >
         <RemoveIcon></RemoveIcon>
       </IconButton>
       <input
@@ -58,10 +62,15 @@ const QuantityInput = ({ cartItem }) => {
         value={inputValue}
         min={min}
         max={max}
+        aria-label={`Quantity of ${cartItem.name}`}
         onChange={handleQuantityChange}
         onFocus={(e) => e.target.select()}
       />
-      <IconButton onClick={increaseValue} disabled={quantity >= max}>
+      <IconButton
+        onClick={increaseValue}
+        disabled={quantity >= max}
+        aria-label={`Increase quantity of ${cartItem.name}`}
+      >
         <AddIcon></AddIcon>
       </IconButton>
     </div>

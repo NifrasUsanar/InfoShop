@@ -20,8 +20,9 @@ use Tests\TestCase;
  * Phase 0 — the correctness guarantees the offline replica depends on:
  *
  *  - a retried checkout never creates a second sale (idempotency);
- *  - a cart that is short on stock is refused (409), never silently clamped;
- *  - every till invoices under its own register, with its own serial.
+ *  - a cart that is short on stock is still booked; the stock goes negative
+ *    and says how much is missing (the shop is never turned away);
+ *  - every counter invoices under its own register, with its own serial.
  */
 class CheckoutTest extends TestCase
 {
@@ -168,30 +169,86 @@ class CheckoutTest extends TestCase
         $this->assertSame(8, (int) $stock->fresh()->quantity);
     }
 
-    public function test_a_cart_that_is_short_on_stock_is_refused(): void
+    public function test_the_amount_received_is_not_counted_twice_with_payments(): void
+    {
+        $store = $this->store();
+        [$product, $batch] = $this->productWithStock($store, 10);
+        $this->contact();
+        $this->actingAsCashier();
+
+        $payload = $this->payload([$this->cartItem($product, $batch, 1)], [
+            'net_total' => 10,
+            'amount_received' => 14,
+            'payment_method' => 'none',
+            'payments' => [['payment_method' => 'Cash', 'amount' => 10]],
+            'created_at' => '2026-12-28T13:06:00+05:30',
+        ]);
+
+        $response = $this->postJson(route('pos.checkout'), $payload);
+
+        $response->assertStatus(201)->assertJson(['status' => 'success']);
+
+        $sale = Sale::first();
+
+        $this->assertNotNull($sale);
+        $this->assertEquals(14, (float) $sale->amount_received);
+        $this->assertEquals(10, (float) $sale->total_amount);
+        $this->assertSame(1, $sale->transactions()->count());
+        $this->assertTrue(
+            $sale->created_at->equalTo(\Illuminate\Support\Carbon::parse('2026-12-28T13:06:00+05:30')),
+            'The sale time of the counter was not kept: '.$sale->created_at
+        );
+    }
+
+    public function test_payments_are_added_up_when_the_request_has_no_amount_received(): void
+    {
+        $store = $this->store();
+        [$product, $batch] = $this->productWithStock($store, 10);
+        $this->contact();
+        $this->actingAsCashier();
+
+        $payload = $this->payload([$this->cartItem($product, $batch, 1)], [
+            'net_total' => 10,
+            'payment_method' => 'none',
+            'payments' => [
+                ['payment_method' => 'Cash', 'amount' => 6],
+                ['payment_method' => 'Card', 'amount' => 4],
+            ],
+        ]);
+
+        unset($payload['amount_received']);
+
+        $this->postJson(route('pos.checkout'), $payload)
+            ->assertStatus(201)
+            ->assertJson(['status' => 'success']);
+
+        $sale = Sale::first();
+
+        $this->assertEquals(10, (float) $sale->amount_received);
+        $this->assertSame(2, $sale->transactions()->count());
+    }
+
+    public function test_a_cart_that_is_short_on_stock_is_still_booked(): void
     {
         $store = $this->store();
         [$product, $batch, $stock] = $this->productWithStock($store, 2);
         $this->contact();
         $this->actingAsCashier();
 
+        // The shop sells what it has, even when the count is short: the
+        // cashier is not turned away, and the stock says how much is missing.
         $response = $this->postJson(route('pos.checkout'), $this->payload([
             $this->cartItem($product, $batch, 5),
         ]));
 
-        $response->assertStatus(409)->assertJson([
-            'code' => 'insufficient_stock',
-            'available' => 2,
-            'requested' => 5,
-        ]);
+        $response->assertStatus(201)->assertJson(['status' => 'success']);
 
-        // Nothing was written and the stock is untouched.
-        $this->assertSame(0, Sale::count());
-        $this->assertSame(0, SaleItem::count());
-        $this->assertSame(2, (int) $stock->fresh()->quantity);
+        $this->assertSame(1, Sale::count());
+        $this->assertSame(1, SaleItem::count());
+        $this->assertSame(-3, (int) $stock->fresh()->quantity);
     }
 
-    public function test_a_cart_with_missing_stock_is_refused(): void
+    public function test_a_cart_without_a_stock_row_gets_one_and_goes_negative(): void
     {
         $store = $this->store();
         [$product, $batch] = $this->productWithStock($store, 2);
@@ -201,9 +258,14 @@ class CheckoutTest extends TestCase
 
         $this->postJson(route('pos.checkout'), $this->payload([
             $this->cartItem($product, $batch, 1),
-        ]))->assertStatus(409)->assertJson(['code' => 'stock_not_found']);
+        ]))->assertStatus(201)->assertJson(['status' => 'success']);
 
-        $this->assertSame(0, Sale::count());
+        $this->assertSame(1, Sale::count());
+
+        $stock = ProductStock::where('batch_id', $batch->id)->where('store_id', $store->id)->first();
+
+        $this->assertNotNull($stock, 'The stock row was not made.');
+        $this->assertSame(-1, (int) $stock->quantity);
     }
 
     public function test_the_invoice_number_carries_the_register_and_its_own_serial(): void
@@ -231,7 +293,7 @@ class CheckoutTest extends TestCase
         $this->assertSame(2, (int) $register->current_serial);
     }
 
-    public function test_a_second_till_numbers_in_its_own_series(): void
+    public function test_a_second_counter_numbers_in_its_own_series(): void
     {
         $store = $this->store();
         [$product, $batch] = $this->productWithStock($store, 100);
@@ -240,16 +302,16 @@ class CheckoutTest extends TestCase
 
         $year = now()->year;
 
-        // Till 1 — the store's own register.
+        // Counter 1 — the store's own register.
         $this->postJson(route('pos.checkout'), $this->payload([
             $this->cartItem($product, $batch, 1),
         ]))->assertStatus(201);
 
-        // Till 2 — its own register, same store.
+        // Counter 2 — its own register, same store.
         Register::create([
             'register_no' => 2,
             'store_id' => $store->id,
-            'label' => 'Till 2',
+            'label' => 'Counter 2',
             'prefix' => 'TS',
             'current_serial' => 0,
         ]);

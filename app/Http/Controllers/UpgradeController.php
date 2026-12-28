@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\DatabaseBackup;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
@@ -38,53 +39,45 @@ class UpgradeController extends Controller
     }
 
     /**
-     * Get database tables information (shared hosting compatible)
+     * Get database tables information (driver-agnostic: MySQL, MariaDB, SQLite)
      */
     public function getDatabaseTables()
     {
         try {
-            // Get all table names using SHOW TABLES (works on shared hosting)
-            $tableNames = DB::select('SHOW TABLES');
-            $database = DB::connection()->getDatabaseName();
-            $tableKey = 'Tables_in_' . $database;
-
+            $schema = DB::connection()->getSchemaBuilder();
             $tables = [];
-            foreach ($tableNames as $table) {
-                $tableName = $table->{$tableKey};
+
+            foreach ($schema->getTables() as $table) {
+                $table = (array) $table;
+                $tableName = $table['name'];
 
                 try {
-                    // Get table info using SHOW TABLE STATUS (more reliable for shared hosting)
-                    $status = DB::select('SHOW TABLE STATUS WHERE Name = ?', [$tableName]);
+                    $columns = $schema->getColumns($tableName);
+                    $keys = $this->columnKeys($schema->getIndexes($tableName));
 
-                    if (!empty($status)) {
-                        $info = $status[0];
+                    // Format column details (same shape the maintenance page reads)
+                    $columnDetails = array_map(function ($col) use ($keys) {
+                        $col = (array) $col;
+                        $nullable = $col['nullable'] ?? false;
 
-                        // Get column information using SHOW COLUMNS
-                        // Use backtick escaping without DB::raw() to avoid Expression conversion error
-                        $columnQuery = "SHOW COLUMNS FROM `" . str_replace('`', '``', $tableName) . "`";
-                        $columns = DB::select($columnQuery);
-
-                        // Format column details
-                        $columnDetails = array_map(function($col) {
-                            return [
-                                'name' => $col->Field,
-                                'type' => $col->Type,
-                                'null' => $col->Null === 'YES' ? true : false,
-                                'key' => $col->Key ?? '',
-                                'default' => $col->Default,
-                                'extra' => $col->Extra ?? ''
-                            ];
-                        }, $columns);
-
-                        $tables[] = [
-                            'name' => $tableName,
-                            'rows' => isset($info->Rows) ? (int)$info->Rows : 0,
-                            'columns' => count($columns),
-                            'columnDetails' => $columnDetails,
-                            'collation' => isset($info->Collation) ? $info->Collation : 'N/A',
-                            'engine' => isset($info->Engine) ? $info->Engine : 'N/A'
+                        return [
+                            'name' => $col['name'],
+                            'type' => $col['type'] ?? ($col['type_name'] ?? ''),
+                            'null' => $nullable === true || $nullable === 1 || $nullable === '1' || $nullable === 'YES',
+                            'key' => $keys[$col['name']] ?? '',
+                            'default' => $col['default'] ?? null,
+                            'extra' => is_string($col['extra'] ?? null) ? $col['extra'] : '',
                         ];
-                    }
+                    }, $columns);
+
+                    $tables[] = [
+                        'name' => $tableName,
+                        'rows' => DB::table($tableName)->count(),
+                        'columns' => count($columns),
+                        'columnDetails' => $columnDetails,
+                        'collation' => $table['collation'] ?? 'N/A',
+                        'engine' => $table['engine'] ?? 'N/A',
+                    ];
                 } catch (\Exception $tableError) {
                     // Skip tables that can't be accessed
                     Log::warning("Could not read table info for: {$tableName} - " . $tableError->getMessage());
@@ -102,6 +95,40 @@ class UpgradeController extends Controller
             Log::error('Failed to get database tables: ' . $e->getMessage());
             return response()->json(['error' => 'Failed to load database tables. Ensure you have proper database permissions.'], 500);
         }
+    }
+
+    /**
+     * Maps each indexed column to the key label the maintenance page shows
+     * (PRI / UNI / MUL), the way `SHOW COLUMNS` labels MySQL columns.
+     *
+     * @param  array<int, mixed>  $indexes
+     * @return array<string, string>
+     */
+    protected function columnKeys(array $indexes): array
+    {
+        $keys = [];
+        $rank = ['' => 0, 'MUL' => 1, 'UNI' => 2, 'PRI' => 3];
+
+        foreach ($indexes as $index) {
+            $index = (array) $index;
+            $columns = (array) ($index['columns'] ?? []);
+
+            $label = ! empty($index['primary'])
+                ? 'PRI'
+                : (! empty($index['unique']) ? 'UNI' : 'MUL');
+
+            foreach ($columns as $column) {
+                $column = (string) $column;
+                $current = $keys[$column] ?? '';
+
+                // A column keeps the strongest label when several indexes cover it.
+                if ($rank[$label] > $rank[$current]) {
+                    $keys[$column] = $label;
+                }
+            }
+        }
+
+        return $keys;
     }
 
     /**
@@ -237,17 +264,26 @@ class UpgradeController extends Controller
     public function backupDatabase()
     {
         try {
-            $database = env('DB_DATABASE');
-            $user = env('DB_USERNAME');
-            $password = env('DB_PASSWORD');
-            $host = env('DB_HOST');
-            $port = env('DB_PORT', '3306');
-
             // Create backups directory if not exists
             $backupDir = storage_path('app/backups');
             if (!File::exists($backupDir)) {
                 File::makeDirectory($backupDir, 0755, true);
             }
+
+            // SQLite is a file: the backup is a copy of it. Restore = stop the
+            // app and put the file back.
+            if (DatabaseBackup::isSqlite()) {
+                $backupPath = $backupDir . '/db_' . date('Y-m-d_His') . '.sqlite';
+                DatabaseBackup::copySqliteTo($backupPath);
+
+                return response()->download($backupPath)->deleteFileAfterSend(true);
+            }
+
+            $database = env('DB_DATABASE');
+            $user = env('DB_USERNAME');
+            $password = env('DB_PASSWORD');
+            $host = env('DB_HOST');
+            $port = env('DB_PORT', '3306');
 
             $backupPath = $backupDir . '/db_' . date('Y-m-d_His') . '.sql';
 

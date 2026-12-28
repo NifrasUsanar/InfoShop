@@ -138,16 +138,16 @@ const InventoryLog = ({ inventory_log, stores }) => {
                         label="Search..."
                         name="search_query"
                         placeholder="Start typing..."
+                        size="small"
                         fullWidth
                     />
                 </Grid>
                 <Grid size={{ xs: 4, sm: 1 }}>
                     <Button
                         variant="contained"
-                        sx={{ height: "100%" }}
-                        size="large"
+                        sx={{ height: 40 }}
+                        size="small"
                         fullWidth
-
                     >
                         <FindReplaceIcon />
                     </Button>

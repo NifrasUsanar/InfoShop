@@ -18,7 +18,7 @@ import {
 } from "@mui/material";
 import FindReplaceIcon from "@mui/icons-material/FindReplace";
 import AddCircleIcon from '@mui/icons-material/AddCircle';
-import DeleteIcon from '@mui/icons-material/Delete';
+import DeleteIcon from '@mui/icons-material/HighlightOff';
 import dayjs from "dayjs";
 import Swal from "sweetalert2";
 import axios from "axios";
@@ -162,9 +162,9 @@ const InventoryPurchase = ({ inventory_items, stores }) => {
                 <Grid size={{ xs: 4, sm: 6, md: 3 }}>
                     <Button
                         variant="contained"
-                        sx={{ height: "100%" }}
+                        sx={{ height: 40 }}
                         startIcon={<AddCircleIcon />}
-                        size="large"
+                        size="small"
                         fullWidth
                         color="success"
                         onClick={() => {
@@ -204,7 +204,7 @@ const InventoryPurchase = ({ inventory_items, stores }) => {
                                                 handleChange(index, 'item', newValue)
                                             }
                                             renderInput={(params) => (
-                                                <TextField {...params} size="large" fullWidth />
+                                                <TextField {...params} size="small" fullWidth />
                                             )}
                                         />
 
@@ -212,7 +212,7 @@ const InventoryPurchase = ({ inventory_items, stores }) => {
                                     <TableCell width={200}>
                                         <TextField
                                             fullWidth
-                                            size="large"
+                                            size="small"
                                             type="number"
                                             required
                                             placeholder="Unit Cost"
@@ -225,7 +225,7 @@ const InventoryPurchase = ({ inventory_items, stores }) => {
                                     >
                                         <TextField
                                             fullWidth
-                                            size="large"
+                                            size="small"
                                             type="number"
                                             placeholder="Quantity"
                                             value={row.quantity}
@@ -249,7 +249,7 @@ const InventoryPurchase = ({ inventory_items, stores }) => {
                                     <TableCell>
                                         {rows.length > 1 && (
                                             <IconButton onClick={() => handleRemove(index)}>
-                                                <DeleteIcon color="error" />
+                                                <DeleteIcon color="error" sx={{ fontSize: 22 }} />
                                             </IconButton>
                                         )}
                                     </TableCell>

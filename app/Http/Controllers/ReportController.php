@@ -5,8 +5,11 @@ namespace App\Http\Controllers;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use App\Models\CashLog;
+use App\Models\Register;
 use App\Models\Store;
+use App\Helpers\Pos;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Carbon\Carbon;
 use App\Models\Sale;
 use App\Models\Purchase;
@@ -45,21 +48,27 @@ class ReportController extends Controller
                 'cash_logs.source',
                 'contacts.name',
                 'transactions.sales_id',
+                'sales.invoice_number',
+                DB::raw('COALESCE(cash_registers.code, sale_registers.code) as register_code'),
+                DB::raw('COALESCE(cash_registers.register_no, sale_registers.register_no) as register_no'),
                 DB::raw('CASE WHEN cash_logs.amount > 0 THEN cash_logs.amount ELSE 0 END AS cash_in'),
                 DB::raw('CASE WHEN cash_logs.amount < 0 THEN ABS(cash_logs.amount) ELSE 0 END AS cash_out'),
-                DB::raw('
+                DB::raw("
                     CASE 
-                        WHEN cash_logs.source = "sales" THEN transactions.transaction_type 
-                        WHEN cash_logs.source = "purchases" THEN purchase_transactions.transaction_type 
+                        WHEN cash_logs.source = 'sales' THEN transactions.transaction_type 
+                        WHEN cash_logs.source = 'purchases' THEN purchase_transactions.transaction_type 
                         ELSE NULL 
                     END AS transaction_type
-                ')
+                ")
             )
             ->leftJoin('contacts', 'cash_logs.contact_id', '=', 'contacts.id')
             ->leftJoin('transactions', function ($join) {
                 $join->on('cash_logs.reference_id', '=', 'transactions.id')
                     ->where('cash_logs.source', '=', 'sales');
             })
+            ->leftJoin('sales', 'transactions.sales_id', '=', 'sales.id')
+            ->leftJoin('registers as sale_registers', 'sales.register_id', '=', 'sale_registers.id')
+            ->leftJoin('registers as cash_registers', 'cash_logs.register_id', '=', 'cash_registers.id')
             ->leftJoin('purchase_transactions', function ($join) {
                 $join->on('cash_logs.reference_id', '=', 'purchase_transactions.id')
                     ->where('cash_logs.source', '=', 'purchases');
@@ -82,10 +91,29 @@ class ReportController extends Controller
 
 
         $cashLogs = $cashLogs->get();
+
+        $registers = Register::query()
+            ->where(function ($query) use ($stores) {
+                $query->whereIn('store_id', $stores->pluck('id'))
+                    ->orWhereNull('store_id');
+            })
+            ->where('status', 'active')
+            ->orderBy('register_no')
+            ->get()
+            ->map(fn (Register $register) => [
+                'id' => $register->id,
+                'register_no' => (int) $register->register_no,
+                'code' => $register->invoiceCode(),
+                'label' => $register->label,
+                'store_id' => $register->store_id,
+            ])
+            ->values();
+
         return Inertia::render('Report/DailyCashReport', [
             'stores' => $stores,
             'logs' => $cashLogs,
             'users' => $users,
+            'registers' => $registers,
             'pageLabel' => 'Daily Cash Report',
         ]);
     }
@@ -99,11 +127,30 @@ class ReportController extends Controller
             'transaction_type' => 'required|in:deposit,withdrawal,open_cashier,close_cashier',
             'description' => 'nullable|string|max:255',
             'store_id' => 'required|exists:stores,id',
+            'register_id' => ['nullable', 'integer', 'exists:registers,id'],
         ]);
 
         $amount = $request->amount;
         $description = $request->description;
         $source = $request->transaction_type;
+
+        $register = null;
+
+        if ($request->filled('register_id')) {
+            $register = Register::find($request->integer('register_id'));
+
+            if ($register
+                && $register->store_id !== null
+                && (int) $register->store_id !== (int) $request->input('store_id')) {
+                throw ValidationException::withMessages([
+                    'register_id' => 'The counter belongs to another store.',
+                ]);
+            }
+        }
+
+        if (! $register) {
+            $register = Pos::resolveRegister((int) $request->input('store_id'));
+        }
 
         if ($request->transaction_type === 'deposit') {
             $amount = abs($amount);
@@ -124,11 +171,12 @@ class ReportController extends Controller
         }
         // Create a new Transaction instance
         $cashLog = new CashLog();
-        $cashLog->description = $request->description;
+        $cashLog->description = $description;
         $cashLog->amount = $amount;
         $cashLog->transaction_date = $request->transaction_date;
         $cashLog->transaction_type = $actualTransactionType;
         $cashLog->store_id = $request->store_id;
+        $cashLog->register_id = $register?->id;
         $cashLog->source = $source;
         // Save the transaction
         $cashLog->save();

@@ -120,7 +120,7 @@ const columns = (handleRowClick) => [
             </Link>
                 
                 <IconButton sx={{ ml: '0.3rem' }} color="error" onClick={() => handleRowClick(params.row, "delete_employee")}>
-                    <DeleteIcon />
+                    <DeleteIcon sx={{ fontSize: 22 }} />
                 </IconButton>
             </>
         ),
@@ -237,6 +237,7 @@ export default function Employee({ employees, stores, }) {
                         placeholder="Start typing..."
                         value={searchTerms.search_query}
                         onChange={handleSearchChange}
+                        size="small"
                         fullWidth
                     />
                 </Grid>
@@ -246,6 +247,7 @@ export default function Employee({ employees, stores, }) {
                         name="start_date"
                         placeholder="Start Date"
                         fullWidth
+                        size="small"
                         type="date"
                         slotProps={{
                             inputLabel: {
@@ -263,6 +265,7 @@ export default function Employee({ employees, stores, }) {
                         name="end_date"
                         placeholder="End Date"
                         fullWidth
+                        size="small"
                         type="date"
                         slotProps={{
                             inputLabel: {
@@ -278,9 +281,9 @@ export default function Employee({ employees, stores, }) {
                     <Button
                         variant="contained"
                         onClick={() => handleEmployeeClickOpen()}
-                        sx={{ height: "100%" }}
+                        sx={{ height: 40 }}
                         startIcon={<AddCircleIcon />}
-                        size="large"
+                        size="small"
                         fullWidth
                         color="success"
                     >

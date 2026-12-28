@@ -45,7 +45,8 @@ class DevDatabaseController extends Controller
             }
 
             if ($action === 'columns') {
-                $columns = DB::select('DESCRIBE ' . $table);
+                // The schema builder works on every driver (MySQL, MariaDB, SQLite).
+                $columns = DB::connection()->getSchemaBuilder()->getColumns($table);
                 return response()->json(['columns' => $columns]);
             }
 

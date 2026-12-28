@@ -187,7 +187,13 @@ export default function FilterModal({ fields = [], filters = {}, handleFilterCha
                         sx={{
                             border: '1px solid #ccc',
                             borderRadius: '4px',
-                            padding: '8px',
+                            width: 40,
+                            height: 40,
+                            padding: 0,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            boxSizing: 'border-box',
                         }}
                     >
                         <TuneIcon />

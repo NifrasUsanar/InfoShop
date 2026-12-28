@@ -438,7 +438,7 @@ export default function PaymentsCheckoutDialog({
                                     {/* Action Button to delete payment */}
                                     <TableCell align="center">
                                         <IconButton edge="end" color="error" onClick={() => deletePayment(index)}>
-                                            <HighlightOffIcon />
+                                            <HighlightOffIcon sx={{ fontSize: 22 }} />
                                         </IconButton>
                                     </TableCell>
                                 </TableRow>

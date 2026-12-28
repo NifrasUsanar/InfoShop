@@ -42,8 +42,8 @@ class Store extends Model
         parent::boot();
 
         static::created(function ($store) {
-            // Every store owns a register — that is the till it invoices under
-            // until a till of its own is registered against it.
+            // Every store owns a register - that is the counter it invoices under
+            // until a counter of its own is registered against it.
             Register::createForStore($store);
         });
     }

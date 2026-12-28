@@ -312,7 +312,7 @@ export default function Index({ logs, subjectTypes, logNames, events, filters, f
                             onChange={(e) => handleFilterChange("date_to", e.target.value)}
                         />
 
-                        <Button size="small" onClick={handleClearFilters}>
+                        <Button size="small" sx={{ height: 40 }} onClick={handleClearFilters}>
                             Clear
                         </Button>
 
@@ -323,6 +323,8 @@ export default function Index({ logs, subjectTypes, logNames, events, filters, f
                                 <Button
                                     variant="outlined"
                                     color="warning"
+                                    size="small"
+                                    sx={{ height: 40 }}
                                     startIcon={<DeleteSweepIcon />}
                                     onClick={() => setPruneOpen(true)}
                                 >

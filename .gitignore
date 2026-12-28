@@ -22,3 +22,6 @@ yarn-error.log
 /.vscode
 /.zed
 update.zip
+
+# EnvKit — never commit .env backups (they contain secrets)
+.env.bkp*

@@ -6,6 +6,7 @@ use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
 use App\Models\User;
 use App\Models\Store;
+use App\Models\Register;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\PermissionRegistrar;
@@ -14,17 +15,32 @@ class DatabaseSeeder extends Seeder
 {
     public function run(): void
     {
+        // The demo books are a master's books, whichever machine happens to
+        // seed them: a fresh counter's database is created while POS_MODE is
+        // "client", and the client-mode hooks (the guest customer's id, the
+        // waiting flags of contacts and sales) must not shape the seed data.
+        // A counter clears the demo books it inherited with pos:prepare-counter.
+        config(['pos.mode' => 'master']);
+
         // Reset Spatie permission cache before seeding so stale data doesn't interfere
         app()[PermissionRegistrar::class]->forgetCachedPermissions();
 
         // ── Store ────────────────────────────────────────────────────────────
-        Store::create([
+        $store = Store::create([
             'name'                => 'InfoShop Demo',
             'address'             => '42 Galle Road, Colombo 03, Sri Lanka',
             'contact_number'      => '0112345678',
             'sale_prefix'         => 'IS',
             'current_sale_number' => 0,
         ]);
+
+        // The master's own register carries the M prefix so it is easy to
+        // tell apart from the counters' codes in invoices and reports.
+        Register::where('store_id', $store->id)
+            ->whereNull('sync_uuid')
+            ->orderBy('register_no')
+            ->first()
+            ?->update(['code' => 'M01']);
 
         // ── Permissions ──────────────────────────────────────────────────────
         $permissions = [

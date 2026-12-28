@@ -7,6 +7,7 @@ use Inertia\Inertia;
 use App\Models\Employee;
 use App\Models\User;
 use App\Models\Store;
+use App\Support\Sql;
 
 class EmployeeController extends Controller
 {
@@ -20,7 +21,7 @@ class EmployeeController extends Controller
         }
 
         if (!empty($filters['search_query'])) {
-            $query->where('name', 'like', "%{$filters['search_query']}%");
+            Sql::whereLike($query, 'name', $filters['search_query']);
         }
 
         $results = $query->paginate(100);

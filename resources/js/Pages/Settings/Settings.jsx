@@ -16,6 +16,7 @@ import {
     FormControlLabel,
     Card,
     Paper,
+    Alert,
 } from "@mui/material";
 
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
@@ -31,6 +32,7 @@ import TelegramSetting from "./Partials/TelegramSetting";
 import LoyaltyPointsSetting from "./Partials/LoyaltyPointsSetting";
 import CurrencySetting from "./Partials/CurrencySetting";
 import BarcodeTemplateEditor from "./Partials/BarcodeTemplateEditor";
+import MasterOnly from "@/Components/MasterOnly";
 
 const VisuallyHiddenInput = styled("input")({
     clip: "rect(0 0 0 0)",
@@ -247,6 +249,12 @@ export default function Setting({ settings }) {
         <AuthenticatedLayout>
             <Head title="Settings" />
             <Box component="div">
+                <MasterOnly fallback={
+                    <Alert severity="info">
+                        These settings belong to the master. This counter shows them,
+                        but it cannot change them.
+                    </Alert>
+                }>
                 <Box
                     sx={{
                         flexGrow: 1,
@@ -669,6 +677,7 @@ export default function Setting({ settings }) {
                 <TabPanel value={tabValue} index={'loyalty'}>
                     <LoyaltyPointsSetting handleSubmit={handleSubmit} settingFormData={settingFormData} handleChange={handleChange} setSettingFormData={setSettingFormData} settings={settings} />
                 </TabPanel>
+                </MasterOnly>
             </Box>
         </AuthenticatedLayout>
     );

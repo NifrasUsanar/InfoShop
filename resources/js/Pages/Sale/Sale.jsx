@@ -2,7 +2,7 @@ import * as React from "react";
 import { useState, useEffect } from "react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, Link, router } from "@inertiajs/react";
-import { Button, Box, IconButton, TextField, MenuItem, Tooltip, Chip, Grid } from "@mui/material";
+import { Button, Box, IconButton, TextField, MenuItem, Tooltip, Chip, Grid, Menu, ListItemIcon, ListItemText } from "@mui/material";
 import { DataGrid } from "@mui/x-data-grid";
 import Select2 from "react-select";
 import dayjs from "dayjs";
@@ -13,15 +13,18 @@ import PrintIcon from "@mui/icons-material/Print";
 import KeyboardReturnIcon from '@mui/icons-material/KeyboardReturn';
 import HighlightOffIcon from '@mui/icons-material/HighlightOff';
 import EditIcon from "@mui/icons-material/Edit";
+import MoreVertIcon from "@mui/icons-material/MoreVert";
 import AddPaymentDialog from "@/Components/AddPaymentDialog";
 import ViewDetailsDialog from "@/Components/ViewDetailsDialog";
 import CustomPagination from "@/Components/CustomPagination";
+import SaleSyncBadge from "@/Components/SaleSyncBadge";
+import { usePosMode } from "@/hooks/usePosMode";
 
 import { useTheme } from "@mui/material/styles";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import SalesList from "./Partials/SalesList";
 
-const columns = (handleRowClick, formatCurrency) => [
+const columns = (handleRowClick, formatCurrency, isClient, openActionMenu) => [
     {
         field: "id",
         headerName: "ID",
@@ -93,6 +96,19 @@ const columns = (handleRowClick, formatCurrency) => [
     },
     { field: 'profit_amount', headerName: 'Profit', width: 120 },
     { field: "status", headerName: "Status", width: 100 },
+    // On a counter: whether the master has this sale yet. A master owns its
+    // sales, so there is nothing to say there.
+    ...(isClient
+        ? [
+              {
+                  field: "sync_state",
+                  headerName: "Master",
+                  width: 140,
+                  sortable: false,
+                  renderCell: (params) => <SaleSyncBadge sale={params.row} />,
+              },
+          ]
+        : []),
     {
         field: "sale_date",
         headerName: "Date",
@@ -101,34 +117,19 @@ const columns = (handleRowClick, formatCurrency) => [
     {
         field: "action",
         headerName: "Actions",
-        width: 180,
+        width: 90,
+        sortable: false,
+        filterable: false,
         renderCell: (params) => (
-            <>
-                <Link href={"/receipt/" + params.row.id}>
-                    <IconButton color="primary">
-                        <PrintIcon />
-                    </IconButton>
-                </Link>
-                {params.row.sale_type !== "return" ? (
-                    <Link href={`/pos/${params.row.id}/return`}>
-                        <IconButton color="primary">
-                            <KeyboardReturnIcon />
-                        </IconButton>
-                    </Link>
-                ) : (
-                    <IconButton disabled color="primary">
-                        <KeyboardReturnIcon />
-                    </IconButton>
-                )}
-                <IconButton color="warning" onClick={() => handleRowClick(params.row, "edit")}>
-                    <EditIcon />
+            <Tooltip title="Options">
+                <IconButton
+                    color="primary"
+                    aria-label="Sale actions"
+                    onClick={(event) => openActionMenu(event.currentTarget, params.row)}
+                >
+                    <MoreVertIcon />
                 </IconButton>
-                {dayjs(params.row.created_at).subtract(7, 'day') && (
-                    <IconButton color="error" onClick={() => handleRowClick(params.row, "delete")}>
-                        <HighlightOffIcon />
-                    </IconButton>
-                )}
-            </>
+            </Tooltip>
         ),
     },
 ];
@@ -137,6 +138,7 @@ export default function Sale({ sales, contacts }) {
     const formatCurrency = useCurrencyFormatter();
     const theme = useTheme();
     const isMobile = useMediaQuery(theme.breakpoints.down("sm"));
+    const { isClient } = usePosMode();
     const [selectedTransaction, setSelectedTransaction] = useState(null);
     const [paymentModalOpen, setPaymentModalOpen] = useState(false);
     const [viewDetailsModalOpen, setViewDetailsModalOpen] = useState(false);
@@ -144,6 +146,18 @@ export default function Sale({ sales, contacts }) {
     const [amountLimit, setAmountLimit] = useState(0);
     const [dataSales, setDataSales] = useState(sales);
     const [initialized, setInitialized] = useState(false); //To avoid re fetch data on page load
+    const [actionMenuAnchor, setActionMenuAnchor] = useState(null);
+    const [actionSale, setActionSale] = useState(null);
+
+    const openActionMenu = (anchor, sale) => {
+        setActionMenuAnchor(anchor);
+        setActionSale(sale);
+    };
+
+    const closeActionMenu = () => {
+        setActionMenuAnchor(null);
+        setActionSale(null);
+    };
 
     const [searchTerms, setSearchTerms] = useState({
         start_date: '',
@@ -260,7 +274,17 @@ export default function Sale({ sales, contacts }) {
                         className="w-full"
                         placeholder="Select a contact..."
                         styles={{
-                            control: (baseStyles, state) => ({
+                            control: (baseStyles) => ({
+                                ...baseStyles,
+                                minHeight: "40px",
+                                height: "40px",
+                            }),
+                            valueContainer: (baseStyles) => ({
+                                ...baseStyles,
+                                paddingTop: 0,
+                                paddingBottom: 0,
+                            }),
+                            indicatorsContainer: (baseStyles) => ({
                                 ...baseStyles,
                                 height: "40px",
                             }),
@@ -350,7 +374,7 @@ export default function Sale({ sales, contacts }) {
                 >
                     <DataGrid
                         rows={dataSales.data}
-                        columns={columns(handleRowClick, formatCurrency)}
+                        columns={columns(handleRowClick, formatCurrency, isClient, openActionMenu)}
                         initialState={{
                             columns: {
                                 columnVisibilityModel: {
@@ -391,6 +415,67 @@ export default function Sale({ sales, contacts }) {
                 type={"sale"}
                 selectedTransaction={selectedTransaction?.id}
             />
+
+            <Menu
+                anchorEl={actionMenuAnchor}
+                open={Boolean(actionMenuAnchor)}
+                onClose={closeActionMenu}
+            >
+                {actionSale && [
+                    <MenuItem
+                        key="print"
+                        component={Link}
+                        href={"/receipt/" + actionSale.id}
+                        onClick={closeActionMenu}
+                    >
+                        <ListItemIcon><PrintIcon sx={{ fontSize: 22, color: "primary.main" }} /></ListItemIcon>
+                        <ListItemText>Print Receipt</ListItemText>
+                    </MenuItem>,
+                    actionSale.sale_type !== "return" ? (
+                        <MenuItem
+                            key="return"
+                            component={Link}
+                            href={`/pos/${actionSale.id}/return`}
+                            onClick={closeActionMenu}
+                        >
+                            <ListItemIcon><KeyboardReturnIcon sx={{ fontSize: 22, color: "info.main" }} /></ListItemIcon>
+                            <ListItemText>Return Sale</ListItemText>
+                        </MenuItem>
+                    ) : (
+                        <MenuItem key="return" disabled>
+                            <ListItemIcon><KeyboardReturnIcon sx={{ fontSize: 22, color: "info.main" }} /></ListItemIcon>
+                            <ListItemText>Return Sale</ListItemText>
+                        </MenuItem>
+                    ),
+                    <MenuItem
+                        key="edit"
+                        onClick={() => {
+                            const sale = actionSale;
+                            closeActionMenu();
+                            handleRowClick(sale, "edit");
+                        }}
+                    >
+                        <ListItemIcon><EditIcon sx={{ fontSize: 22, color: "warning.main" }} /></ListItemIcon>
+                        <ListItemText>Edit Sale</ListItemText>
+                    </MenuItem>,
+                    dayjs(actionSale.created_at).subtract(7, 'day') ? (
+                        <MenuItem
+                            key="delete"
+                            onClick={() => {
+                                const sale = actionSale;
+                                closeActionMenu();
+                                handleRowClick(sale, "delete");
+                            }}
+                            sx={{ color: "error.main" }}
+                        >
+                            <ListItemIcon sx={{ color: "error.main" }}>
+                                <HighlightOffIcon sx={{ fontSize: 22 }} />
+                            </ListItemIcon>
+                            <ListItemText>Delete Sale</ListItemText>
+                        </MenuItem>
+                    ) : null,
+                ]}
+            </Menu>
         </AuthenticatedLayout>
     );
 }

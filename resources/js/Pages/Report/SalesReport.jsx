@@ -184,7 +184,8 @@ export default function SalesReport({ stores, report }) {
                     <Button
                         variant="contained"
                         onClick={() => refreshReport(window.location.pathname)}
-                        size="large"
+                        size="small"
+                        sx={{ height: 40 }}
                         fullWidth
                     >
                         <FindReplaceIcon />

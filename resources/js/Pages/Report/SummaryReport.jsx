@@ -58,6 +58,7 @@ export default function SalesReport({ stores, report }) {
                         label="Store"
                         name="store"
                         fullWidth
+                        size="small"
                         select
                         slotProps={{
                             inputLabel: {
@@ -83,6 +84,7 @@ export default function SalesReport({ stores, report }) {
                         name="start_date"
                         placeholder="Start Date"
                         fullWidth
+                        size="small"
                         type="date"
                         slotProps={{
                             inputLabel: {
@@ -101,6 +103,7 @@ export default function SalesReport({ stores, report }) {
                         name="end_date"
                         placeholder="End Date"
                         fullWidth
+                        size="small"
                         type="date"
                         slotProps={{
                             inputLabel: {
@@ -116,8 +119,8 @@ export default function SalesReport({ stores, report }) {
                     <Button
                         variant="contained"
                         onClick={() => refreshReport(window.location.pathname)}
-                        sx={{ height: "100%" }}
-                        size="large"
+                        sx={{ height: 40 }}
+                        size="small"
                         fullWidth
                     >
                         <FindReplaceIcon />

@@ -1,0 +1,2384 @@
+<?php
+
+namespace App\Services\Pos;
+
+use App\Helpers\Pos;
+use App\Models\Contact;
+use App\Models\Product;
+use App\Models\Register;
+use App\Models\Sale;
+use App\Support\DatabaseBackup;
+use Carbon\Carbon;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
+
+/**
+ * The replication between a counter and its master.
+ *
+ * The counter keeps its own copy of the shop's data and pushes its own sales up.
+ * Pulling happens first (the counter needs the products it is about to sell),
+ * pushing second (the master needs to know what was sold).
+ *
+ * Nothing here throws: a counter that cannot reach its master keeps selling and
+ * tries again later.
+ */
+class ClientSyncService
+{
+    /**
+     * The tables the counter mirrors, in the order they have to arrive in: a row
+     * that points at another row may only be written once that row is there.
+     */
+    private const PULL_ORDER = [
+        'stores',
+        'settings',
+        'charges',
+        'collections',
+        'products',
+        'contacts',
+        'batches',
+        'stocks',
+        'collection_product',
+        'registers',
+        'users',
+        'roles',
+        'permissions',
+        'role_has_permissions',
+        'model_has_roles',
+    ];
+
+    /**
+     * The tables that come through the change feed.
+     *
+     * These are the big ones. The first round pulls them whole, so the counter
+     * has everything; the rounds after that take only the changes, which is
+     * what keeps a shop with thousands of products from rewriting them every
+     * few minutes.
+     */
+    private const FEED_TABLES = ['products', 'contacts', 'batches', 'stocks', 'collections', 'collection_product'];
+
+    /**
+     * How many pages of the change feed one round takes.
+     *
+     * A counter that fell behind a large import catches up over a few rounds
+     * without holding the sync request open for minutes. The watermark moves
+     * after every page, so the next round picks up where this one stopped.
+     */
+    private const FEED_PAGES_PER_ROUND = 10;
+
+    /**
+     * How the columns of the master are written into the local tables.
+     *
+     * The key is the column of the local table, the value the key the master
+     * sends it under. The conflict key is the unique key the local table
+     * knows the row by.
+     */
+    private const COLUMNS = [
+        'stores' => [
+            'conflict' => ['id'],
+            'columns' => [
+                'id' => 'id', 'name' => 'name', 'address' => 'address',
+                'contact_number' => 'contact_number', 'sale_prefix' => 'sale_prefix',
+                'current_sale_number' => 'current_sale_number',
+            ],
+        ],
+        'settings' => [
+            'conflict' => ['meta_key'],
+            'columns' => [
+                'id' => 'id', 'meta_key' => 'meta_key', 'meta_value' => 'meta_value',
+                'store_id' => 'store_id',
+            ],
+        ],
+        'charges' => [
+            'conflict' => ['name'],
+            'columns' => [
+                'id' => 'id', 'name' => 'name', 'charge_type' => 'charge_type',
+                'rate_value' => 'rate_value', 'rate_type' => 'rate_type',
+                'description' => 'description', 'is_active' => 'is_active',
+                'is_default' => 'is_default',
+            ],
+        ],
+        'collections' => [
+            'conflict' => ['id'],
+            'columns' => [
+                'id' => 'id', 'collection_type' => 'collection_type', 'name' => 'name',
+                'slug' => 'slug', 'description' => 'description', 'parent_id' => 'parent_id',
+            ],
+        ],
+        'products' => [
+            'conflict' => ['id'],
+            'columns' => [
+                'id' => 'id', 'name' => 'name', 'description' => 'description',
+                'sku' => 'sku', 'barcode' => 'barcode',
+                // The url of the master points at the master's own storage;
+                // the counter keeps the path and serves it from its own disk.
+                'image_url' => 'image_path',
+                'unit' => 'unit', 'brand_id' => 'brand_id', 'category_id' => 'category_id',
+                'product_type' => 'product_type', 'quantity' => 'quantity',
+                'alert_quantity' => 'alert_quantity', 'is_stock_managed' => 'is_stock_managed',
+                'is_active' => 'is_active', 'is_featured' => 'is_featured',
+                'discount' => 'discount', 'meta_data' => 'meta_data',
+                // The attachment stays with the master: the counter keeps the
+                // picture in its own storage and points at it by path.
+            ],
+        ],
+        'contacts' => [
+            'conflict' => ['id'],
+            'columns' => [
+                'id' => 'id', 'name' => 'name', 'email' => 'email', 'phone' => 'phone',
+                'whatsapp' => 'whatsapp', 'address' => 'address', 'balance' => 'balance',
+                'loyalty_points' => 'loyalty_points', 'type' => 'type', 'sync_id' => 'sync_id',
+            ],
+        ],
+        'batches' => [
+            'conflict' => ['id'],
+            'table' => 'product_batches',
+            'columns' => [
+                // The master sends the id of the batch under "batch_id": the
+                // counter keeps it as the id of its own row.
+                'id' => 'batch_id', 'product_id' => 'product_id', 'contact_id' => 'contact_id',
+                'batch_number' => 'batch_number', 'expiry_date' => 'expiry_date',
+                'cost' => 'cost', 'price' => 'price', 'discount' => 'discount',
+                'discount_percentage' => 'discount_percentage', 'is_active' => 'is_active',
+                'is_featured' => 'is_featured',
+            ],
+        ],
+        'stocks' => [
+            'conflict' => ['id'],
+            'table' => 'product_stocks',
+            'columns' => [
+                'id' => 'id', 'batch_id' => 'batch_id', 'product_id' => 'product_id',
+                'store_id' => 'store_id', 'quantity' => 'quantity',
+            ],
+        ],
+        'collection_product' => [
+            'conflict' => ['collection_id', 'product_id'],
+            'columns' => [
+                'id' => 'id', 'collection_id' => 'collection_id', 'product_id' => 'product_id',
+            ],
+        ],
+        'registers' => [
+            'conflict' => ['register_no'],
+            'columns' => [
+                'id' => 'id', 'register_no' => 'register_no', 'code' => 'code',
+                'store_id' => 'store_id', 'label' => 'label', 'prefix' => 'prefix',
+                // The counter is the counter's own: the counter counts in its own
+                // sequence and never counts back. The master's copy is a
+                // shadow of where that sequence stands, so it is a floor and
+                // not a replacement - see storeRegisters().
+                'status' => 'status', 'sync_uuid' => 'sync_uuid',
+            ],
+        ],
+        'users' => [
+            'conflict' => ['id'],
+            'columns' => [
+                'id' => 'id', 'name' => 'name', 'user_name' => 'user_name', 'email' => 'email',
+                'password' => 'password', 'store_id' => 'store_id', 'user_role' => 'user_role',
+                'is_active' => 'is_active',
+            ],
+        ],
+        'roles' => [
+            'conflict' => ['id'],
+            'columns' => [
+                'id' => 'id', 'name' => 'name', 'guard_name' => 'guard_name',
+            ],
+        ],
+        'permissions' => [
+            'conflict' => ['id'],
+            'columns' => [
+                'id' => 'id', 'name' => 'name', 'guard_name' => 'guard_name',
+            ],
+        ],
+        'role_has_permissions' => [
+            'conflict' => ['permission_id', 'role_id'],
+            'columns' => [
+                'permission_id' => 'permission_id', 'role_id' => 'role_id',
+            ],
+        ],
+        'model_has_roles' => [
+            'conflict' => ['model_id', 'role_id', 'model_type'],
+            'columns' => [
+                'role_id' => 'role_id', 'model_id' => 'model_id', 'model_type' => 'model_type',
+            ],
+        ],
+    ];
+
+    /**
+     * The columns that carry a date.
+     */
+    private const DATES = ['created_at', 'updated_at', 'expiry_date'];
+
+    /**
+     * How far the counter's clock may be from the master's before it is worth a
+     * warning, in seconds.
+     */
+    private const CLOCK_SKEW_SECONDS = 120;
+
+    /**
+     * Was the clock of the master already looked at in this run? A round
+     * pulls and pushes in the same process, and one look is enough.
+     */
+    private bool $clockChecked = false;
+
+    /**
+     * The rows the current pull brought from the master.
+     *
+     * `$pulledKeys` holds the conflict key of every table (the key the table
+     * is written by), `$pulledIds` the ids of the rows. A fresh resync uses
+     * them to find the rows the master no longer has.
+     *
+     * @var array<string, array<string, true>>
+     */
+    private array $pulledKeys = [];
+
+    /** @var array<string, array<string, true>> */
+    private array $pulledIds = [];
+
+    /**
+     * The columns that carry a json value.
+     */
+    private const JSONS = ['meta_data', 'meta_value'];
+
+    /**
+     * The last time each table changed on either side of the replication.
+     */
+    private const SYNC_TABLES_CACHE = 'pos.sync_tables';
+
+    public function __construct(private readonly MasterClient $master)
+    {
+    }
+
+    /**
+     * Pull the master's data into the counter.
+     *
+     * @return array<string, mixed>
+     */
+    public function pull(): array
+    {
+        $result = [
+            'ok' => false,
+            'tables' => [],
+            'counts' => [],
+            'error' => null,
+        ];
+
+        if (! $this->master->isConfigured()) {
+            $result['error'] = 'This counter is not registered with a master yet.';
+
+            return $result;
+        }
+
+        $this->checkTheClock();
+
+        // What this round brings from the master (a resync reads it after the
+        // pull to know which local rows the master no longer has).
+        $this->pulledKeys = [];
+        $this->pulledIds = [];
+
+        // The first round pulls everything. The rounds after it take the
+        // big tables from the change feed and pull the small ones whole.
+        $watermark = Cache::get('pos.sync_watermark');
+
+        $useFeed = $watermark !== null;
+
+        // Every round starts with a clean slate: the stock the master writes
+        // in this round is the stock that may be adjusted.
+        $this->writtenStockBatches = [];
+
+        foreach (self::PULL_ORDER as $table) {
+            if ($useFeed && in_array($table, self::FEED_TABLES, true)) {
+                // The change feed brings these later on, in the order the
+                // rows depend on each other.
+                $result['tables'][$table] = 'changes';
+
+                continue;
+            }
+
+            if ($this->pullTable($table, $result) === null) {
+                // The master cannot be reached.
+                return $result;
+            }
+        }
+
+        // The change feed comes after the tables it points at, so a row
+        // never lands before the row it belongs to.
+        if ($useFeed) {
+            $feed = $this->pullChanges((int) $watermark);
+
+            if ($feed === null || ! empty($feed['behind'])) {
+                // The master has no feed, or the counter fell behind it: the
+                // big tables come whole.
+                foreach (self::FEED_TABLES as $table) {
+                    $this->pullTable($table, $result);
+                }
+            } else {
+                foreach ($feed['counts'] as $table => $count) {
+                    $result['counts'][$table] = ($result['counts'][$table] ?? 0) + $count;
+                    $result['tables'][$table] = 'changes';
+                }
+            }
+
+            if ($feed !== null) {
+                Cache::put('pos.sync_watermark', $feed['watermark'], now()->addDays(365));
+            }
+        } else {
+            // The first round: the counter stands at the newest entry of the
+            // journal, because everything before it is already in the local
+            // tables. An empty journal is a place too (zero): the next round
+            // can take the feed instead of pulling the tables whole again.
+            $current = $this->currentWatermark();
+
+            if ($current !== null) {
+                Cache::put('pos.sync_watermark', $current, now()->addDays(365));
+            }
+        }
+
+        // The master does not know yet what this counter sold, so the stock it
+        // sent does not have those sales taken off yet.
+        $this->takeOffPendingSales();
+
+        // The pictures of the master: the ones that changed and the ones the
+        // counter is missing.
+        $this->syncFiles();
+
+        $result['ok'] = true;
+
+        Cache::put('pos.last_pull', now()->toIso8601String(), now()->addDays(30));
+        Cache::put('pos.last_error', null, now()->addDays(7));
+
+        $this->ensureOwnRegister();
+
+        $this->rememberPulledTables($result);
+
+        return $result;
+    }
+
+    /**
+     * Push what the counter created to the master.
+     *
+     * @return array<string, mixed>
+     */
+    public function push(): array
+    {
+        $result = [
+            'ok' => false,
+            'contacts' => ['pushed' => 0, 'errors' => []],
+            'cash_logs' => ['pushed' => 0, 'errors' => []],
+            'sales' => ['pushed' => 0, 'errors' => []],
+            'error' => null,
+        ];
+
+        if (! $this->master->isConfigured()) {
+            $result['error'] = 'This counter is not registered with a master yet.';
+
+            return $result;
+        }
+
+        $this->checkTheClock();
+
+        // The contacts go first: a sale may point at a customer the master
+        // has not heard of yet.
+        $result['contacts'] = $this->pushContacts();
+
+        // The cash movements a counter made while the master was away.
+        $result['cash_logs'] = $this->pushCashLogs();
+
+        // A sale whose customer did not make it to the master waits: the
+        // master would not know the customer.
+        $result['sales'] = $this->pushSales();
+
+        $result['ok'] = $result['error'] === null;
+
+        $this->rememberPushedTables([
+            'contacts' => (int) ($result['contacts']['pushed'] ?? 0),
+            'cash_logs' => (int) ($result['cash_logs']['pushed'] ?? 0),
+            'sales' => (int) ($result['sales']['pushed'] ?? 0),
+        ]);
+
+        Cache::put('pos.last_push', now()->toIso8601String(), now()->addDays(30));
+
+        return $result;
+    }
+
+    /**
+     * Push the contacts that are waiting for the master, and nothing else.
+     *
+     * A customer the cashier created or changed goes up at once, without
+     * waiting for the next round: the shop should not have to wait to see a
+     * customer it has just taken.
+     *
+     * @return array<string, mixed>
+     */
+    public function pushWaitingContacts(): array
+    {
+        $result = [
+            'ok' => false,
+            'contacts' => ['pushed' => 0, 'errors' => []],
+            'error' => null,
+        ];
+
+        if (! $this->master->isConfigured()) {
+            $result['error'] = 'This counter is not registered with a master yet.';
+
+            return $result;
+        }
+
+        $result['contacts'] = $this->pushContacts();
+        $result['ok'] = true;
+
+        if (($result['contacts']['pushed'] ?? 0) > 0) {
+            $this->rememberTableUpdate('push', 'contacts', (int) $result['contacts']['pushed']);
+        }
+
+        Cache::put('pos.last_push', now()->toIso8601String(), now()->addDays(30));
+
+        return $result;
+    }
+
+    /**
+     * The tables that changed in the most recent rounds, newest first.
+     *
+     * @return array<int, array{table: string, direction: string, rows: int, at: string}>
+     */
+    public function recentTables(): array
+    {
+        $entries = Cache::get(self::SYNC_TABLES_CACHE, []);
+
+        if (! is_array($entries)) {
+            return [];
+        }
+
+        // The staff and permission tables are the master's bookkeeping, not
+        // shop data the counter needs to watch on the sync page.
+        $hidden = ['users', 'roles', 'permissions', 'role_has_permissions', 'model_has_roles'];
+
+        $entries = array_values(array_filter(
+            $entries,
+            fn ($entry) => ! in_array($entry['table'] ?? '', $hidden, true)
+        ));
+
+        usort($entries, fn ($a, $b) => strcmp((string) ($b['at'] ?? ''), (string) ($a['at'] ?? '')));
+
+        return $entries;
+    }
+
+    /**
+     * Remember the tables the pull actually changed.
+     *
+     * @param  array<string, mixed>  $result
+     */
+    private function rememberPulledTables(array $result): void
+    {
+        $counts = (array) ($result['counts'] ?? []);
+        $tables = (array) ($result['tables'] ?? []);
+        $at = now()->toIso8601String();
+
+        foreach ($tables as $table => $state) {
+            $rows = (int) ($counts[$table] ?? 0);
+
+            if ($rows <= 0 || (is_string($state) && str_starts_with($state, 'failed'))) {
+                continue;
+            }
+
+            $this->rememberTableUpdate('pull', (string) $table, $rows, $at);
+        }
+    }
+
+    /**
+     * Remember the tables the push sent.
+     *
+     * @param  array<string, int>  $pushed
+     */
+    private function rememberPushedTables(array $pushed): void
+    {
+        $at = now()->toIso8601String();
+
+        foreach ($pushed as $table => $rows) {
+            if ($rows > 0) {
+                $this->rememberTableUpdate('push', (string) $table, (int) $rows, $at);
+            }
+        }
+    }
+
+    private function rememberTableUpdate(string $direction, string $table, int $rows, ?string $at = null): void
+    {
+        $entries = Cache::get(self::SYNC_TABLES_CACHE, []);
+
+        if (! is_array($entries)) {
+            $entries = [];
+        }
+
+        $entries[$direction.':'.$table] = [
+            'table' => $table,
+            'direction' => $direction,
+            'rows' => $rows,
+            'at' => $at ?? now()->toIso8601String(),
+        ];
+
+        Cache::put(self::SYNC_TABLES_CACHE, $entries, now()->addDays(30));
+    }
+
+    /**
+     * Pull and push in one go.
+     *
+     * @return array<string, mixed>
+     */
+    public function sync(): array
+    {
+        $pull = $this->pull();
+
+        $push = $pull['ok'] ? $this->push() : ['ok' => false, 'error' => $pull['error']];
+
+        $this->rememberRound($pull, $push);
+
+        return ['pull' => $pull, 'push' => $push];
+    }
+
+    /**
+     * Download the master's data from scratch after sending what the counter made.
+     *
+     * The counter's own work must reach the master first: a sale the master has
+     * never heard of may not disappear in a resync. When nothing is waiting,
+     * the local database is backed up, every table the counter mirrors is
+     * pulled whole and the rows the master no longer has are removed the same
+     * way the change feed removes them (soft delete where the table has it).
+     * Sales, receipts, local staff and the counter's own register stay.
+     *
+     * @return array<string, mixed>
+     */
+    public function resync(): array
+    {
+        $result = [
+            'ok' => false,
+            'error' => null,
+            'pushed' => null,
+            'pull' => null,
+            'backup' => null,
+            'removed' => [],
+            'revived' => [],
+        ];
+
+        if (! Pos::isClient()) {
+            $result['error'] = 'This installation is a master - it has no master to resync with.';
+
+            return $result;
+        }
+
+        if (! $this->master->isConfigured()) {
+            $result['error'] = 'This counter is not registered with a master yet.';
+
+            return $result;
+        }
+
+        $lock = Cache::lock('pos.resync_lock', 900);
+
+        if (! $lock->get()) {
+            $result['error'] = 'A fresh resync is already running.';
+
+            return $result;
+        }
+
+        try {
+            // 1. Everything the counter made goes up first.
+            $push = $this->pushEverything();
+            $result['pushed'] = $push;
+
+            if (! empty($push['error'])) {
+                $result['error'] = (string) $push['error'];
+
+                return $result;
+            }
+
+            $waiting = $this->waitingForTheMaster();
+
+            if (array_sum($waiting) > 0) {
+                $result['error'] = sprintf(
+                    'The resync did not run because some local work has not reached the master yet (sales waiting: %d, refused sales: %d, customers: %d, cash movements: %d). Solve those first; nothing was erased.',
+                    $waiting['sales'],
+                    $waiting['refused'],
+                    $waiting['contacts'],
+                    $waiting['cash_logs']
+                );
+
+                return $result;
+            }
+
+            // 2. A backup before anything is touched.
+            try {
+                $result['backup'] = $this->backupBeforeResync();
+            } catch (\Throwable $e) {
+                $result['error'] = 'The local database could not be backed up, so nothing was changed: ' . $e->getMessage();
+
+                return $result;
+            }
+
+            // 3. Without a watermark the pull takes every table whole.
+            Cache::forget('pos.sync_watermark');
+
+            $pull = $this->pull();
+            $result['pull'] = $pull;
+
+            if (! $pull['ok']) {
+                $result['error'] = $pull['error'] ?? 'The master could not be reached.';
+
+                return $result;
+            }
+
+            $failedTables = [];
+
+            foreach ((array) ($pull['tables'] ?? []) as $table => $state) {
+                if (is_string($state) && str_starts_with($state, 'failed')) {
+                    $failedTables[] = (string) $table;
+                }
+            }
+
+            if ($failedTables !== []) {
+                $result['error'] = 'Some tables could not be pulled (' . implode(', ', $failedTables) . '), so the local rows were left as they are.';
+
+                return $result;
+            }
+
+            // 4. Remove the rows the master no longer has, the way the change
+            // feed removes them.
+            $reconciled = $this->reconcileWithMaster();
+            $result['removed'] = $reconciled['removed'];
+            $result['revived'] = $reconciled['revived'];
+
+            $this->rememberRound($pull, $push);
+
+            $result['ok'] = true;
+
+            return $result;
+        } catch (\Throwable $e) {
+            Log::error('Pos resync failed', ['error' => $e->getMessage()]);
+
+            $result['error'] = 'The fresh resync failed: ' . $e->getMessage();
+
+            return $result;
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
+     * Push until nothing more is waiting (a round takes a batch at a time).
+     *
+     * @return array<string, mixed>
+     */
+    private function pushEverything(): array
+    {
+        $last = [
+            'ok' => false,
+            'error' => null,
+            'contacts' => ['pushed' => 0, 'errors' => []],
+            'cash_logs' => ['pushed' => 0, 'errors' => []],
+            'sales' => ['pushed' => 0, 'errors' => []],
+        ];
+
+        for ($round = 0; $round < 20; $round++) {
+            $last = $this->push();
+
+            $pushed = (int) ($last['contacts']['pushed'] ?? 0)
+                + (int) ($last['cash_logs']['pushed'] ?? 0)
+                + (int) ($last['sales']['pushed'] ?? 0);
+
+            if (! empty($last['error']) || $pushed === 0) {
+                break;
+            }
+        }
+
+        return $last;
+    }
+
+    /**
+     * What the counter made and the master has not taken yet.
+     *
+     * @return array{sales: int, refused: int, contacts: int, cash_logs: int}
+     */
+    private function waitingForTheMaster(): array
+    {
+        return [
+            'sales' => Sale::whereNotNull('sync_id')
+                ->whereNull('synced_at')
+                ->where(function ($query) {
+                    $query->whereNull('sync_state')->orWhere('sync_state', '!=', 'failed');
+                })
+                ->count(),
+            'refused' => Sale::where('sync_state', 'failed')->count(),
+            'contacts' => Contact::whereNull('synced_at')->count(),
+            'cash_logs' => \App\Models\CashLog::whereNotNull('sync_id')
+                ->whereNull('synced_at')
+                ->where(function ($query) {
+                    $query->whereNull('source')->orWhere('source', '!=', 'sales');
+                })
+                ->count(),
+        ];
+    }
+
+    /**
+     * Copies the local database next to the other backups before a resync.
+     */
+    private function backupBeforeResync(): ?string
+    {
+        $directory = storage_path('app/private/backups');
+
+        if (! is_dir($directory)) {
+            @mkdir($directory, 0755, true);
+        }
+
+        $stamp = now()->format('Y-m-d_His');
+
+        if (DatabaseBackup::isSqlite()) {
+            if (DatabaseBackup::sqlitePath() === null) {
+                // An in-memory database (the test run) has no file to copy.
+                return null;
+            }
+
+            $path = $directory . DIRECTORY_SEPARATOR . 'pre-resync-' . $stamp . '.sqlite';
+
+            return DatabaseBackup::copySqliteTo($path);
+        }
+
+        $path = $directory . DIRECTORY_SEPARATOR . 'pre-resync-' . $stamp . '.sql';
+
+        if (@file_put_contents($path, DatabaseBackup::dumpSql()) === false) {
+            throw new \RuntimeException('The SQL backup could not be written to ' . $path);
+        }
+
+        return $path;
+    }
+
+    /**
+     * Removes the master-owned rows the master no longer has.
+     *
+     * Soft-deletable tables get a soft delete (so the rows stay for the local
+     * sales that point at them) and the rows the master sent are revived.
+     * Staff the counter keeps for itself, the counter's own customers, its
+     * register and its sales are never touched.
+     *
+     * @return array{removed: array<string, int>, revived: array<string, int>}
+     */
+    private function reconcileWithMaster(): array
+    {
+        $removed = [];
+        $revived = [];
+        $now = now()->format('Y-m-d H:i:s');
+
+        $ids = function (string $table): array {
+            return array_map('intval', array_keys($this->pulledIds[$table] ?? []));
+        };
+
+        $keys = function (string $table): array {
+            return array_keys($this->pulledKeys[$table] ?? []);
+        };
+
+        DB::transaction(function () use ($ids, $keys, $now, &$removed, &$revived) {
+            foreach ([
+                'products' => 'products',
+                'batches' => 'product_batches',
+                'stocks' => 'product_stocks',
+            ] as $source => $table) {
+                $rows = $ids($source);
+                $query = DB::table($table)->whereNull('deleted_at');
+
+                if ($source === 'stocks' && Pos::storeId() !== null) {
+                    $query->where('store_id', Pos::storeId());
+                }
+
+                if ($rows !== []) {
+                    $query->whereNotIn('id', $rows);
+                }
+
+                $removed[$table] = $query->update(['deleted_at' => $now]);
+
+                if ($rows !== []) {
+                    $revived[$table] = DB::table($table)
+                        ->whereNotNull('deleted_at')
+                        ->whereIn('id', $rows)
+                        ->update(['deleted_at' => null]);
+                }
+            }
+
+            // The master's own customers that vanished are soft-deleted; the
+            // counter's own carry a sync id and stay.
+            $contactIds = $ids('contacts');
+            $query = DB::table('contacts')->whereNull('deleted_at')->whereNull('sync_id');
+
+            if ($contactIds !== []) {
+                $query->whereNotIn('id', $contactIds);
+            }
+
+            $removed['contacts'] = $query->update(['deleted_at' => $now]);
+
+            if ($contactIds !== []) {
+                $revived['contacts'] = DB::table('contacts')
+                    ->whereNotNull('deleted_at')
+                    ->whereIn('id', $contactIds)
+                    ->update(['deleted_at' => null]);
+            }
+
+            // The staff that came from the master; the local admin stays.
+            $userIds = $ids('users');
+            $query = DB::table('users')->whereNull('deleted_at')->where(function ($query) {
+                $query->whereNull('source')->orWhere('source', '!=', 'local');
+            });
+
+            if ($userIds !== []) {
+                $query->whereNotIn('id', $userIds);
+            }
+
+            $removed['users'] = $query->update(['deleted_at' => $now]);
+
+            if ($userIds !== []) {
+                $revived['users'] = DB::table('users')
+                    ->whereNotNull('deleted_at')
+                    ->whereIn('id', $userIds)
+                    ->update(['deleted_at' => null]);
+            }
+
+            // Settings: the master's keys are the settings of the store.
+            $metaKeys = $keys('settings');
+            $query = DB::table('settings');
+            $storeId = Pos::storeId();
+
+            if ($storeId !== null) {
+                $query->where(function ($query) use ($storeId) {
+                    $query->where('store_id', $storeId)->orWhereNull('store_id');
+                });
+            }
+
+            if ($metaKeys !== []) {
+                $query->whereNotIn('meta_key', $metaKeys);
+            }
+
+            $removed['settings'] = $query->delete();
+
+            // Collection links: only what the master still has.
+            $masterLinks = $this->pulledKeys['collection_product'] ?? [];
+            $removedLinks = 0;
+
+            foreach (DB::table('collection_product')->get(['id', 'collection_id', 'product_id']) as $link) {
+                if (! isset($masterLinks[(int) $link->collection_id . '|' . (int) $link->product_id])) {
+                    DB::table('collection_product')->where('id', $link->id)->delete();
+                    $removedLinks++;
+                }
+            }
+
+            $collectionIds = $ids('collections');
+            $query = DB::table('collections');
+
+            if ($collectionIds !== []) {
+                $query->whereNotIn('id', $collectionIds);
+            }
+
+            $removed['collections'] = $query->delete();
+            $removed['collection_product'] = $removedLinks;
+        });
+
+        return ['removed' => $removed, 'revived' => $revived];
+    }
+
+    /**
+     * Notes a row the current pull brought from the master.
+     *
+     * @param  array<int, string>  $conflict  the columns the table is keyed by
+     * @param  array<string, mixed>  $values  the row as it is written locally
+     */
+    private function rememberPulledRow(string $table, array $conflict, array $values): void
+    {
+        if (isset($values['id'])) {
+            $this->pulledIds[$table][(string) (int) $values['id']] = true;
+        }
+
+        $parts = [];
+
+        foreach ($conflict as $column) {
+            $parts[] = (string) ($values[$column] ?? '');
+        }
+
+        $this->pulledKeys[$table][implode('|', $parts)] = true;
+    }
+
+    /**
+     * Keep the last rounds, so the sync page can show what happened.
+     *
+     * A counter is unattended most of the day: the log is how an administrator
+     * reads the story of the replication afterwards.
+     */
+    private function rememberRound(array $pull, array $push): void
+    {
+        $pulled = 0;
+
+        foreach ((array) ($pull['counts'] ?? []) as $count) {
+            $pulled += (int) $count;
+        }
+
+        $rounds = $this->rounds();
+
+        $rounds[] = [
+            'at' => now()->toIso8601String(),
+            'pulled' => $pulled,
+            'pushed' => (int) ($push['sales']['pushed'] ?? 0)
+                + (int) ($push['contacts']['pushed'] ?? 0)
+                + (int) ($push['cash_logs']['pushed'] ?? 0),
+            'ok' => (bool) ($pull['ok'] ?? false) && (bool) ($push['ok'] ?? false),
+            'error' => $pull['error'] ?? $push['error'] ?? null,
+        ];
+
+        // The newest round first, and only the last twenty.
+        $rounds = array_reverse(array_slice($rounds, -20));
+
+        Cache::put('pos.sync_rounds', $rounds, now()->addDays(30));
+    }
+
+    /**
+     * The rounds of the replication, newest first.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function rounds(): array
+    {
+        return Cache::get('pos.sync_rounds', []) ?: [];
+    }
+
+    /**
+     * Put the sales the master refused back in the queue.
+     *
+     * A refused sale is not lost - it is on the counter, it has an invoice
+     * number and it has been sold. The administrator decides whether it
+     * deserves another try.
+     */
+    public function retryFailed(): int
+    {
+        $failed = Sale::where('sync_state', 'failed')->get();
+
+        foreach ($failed as $sale) {
+            $sale->update([
+                'sync_state' => 'pending',
+                'sync_error' => null,
+            ]);
+        }
+
+        return $failed->count();
+    }
+
+    /**
+     * Compares the clock of this counter with the clock of its master.
+     *
+     * Two things have to be the same on both machines: the timezone (or the
+     * same sale lands on a different day in the reports) and the time (or
+     * the sale is booked before it happened). Neither is fatal - the shop
+     * keeps selling - so the difference is written down and shown on the
+     * sync page.
+     */
+    private function checkTheClock(): void
+    {
+        if ($this->clockChecked) {
+            return;
+        }
+
+        $this->clockChecked = true;
+
+        $clock = $this->master->clock();
+
+        // An older master says nothing about its clock: there is nothing to
+        // compare with.
+        if ($clock['timezone'] === null) {
+            return;
+        }
+
+        Cache::put('pos.master_timezone', $clock['timezone'], now()->addDays(30));
+        Cache::put('pos.clock_skew_seconds', $clock['offset_seconds'], now()->addDays(30));
+
+        if ($clock['timezone'] !== Pos::timezone()) {
+            Log::warning('Pos sync: the timezone of this counter differs from the master', [
+                'till' => Pos::timezone(),
+                'master' => $clock['timezone'],
+            ]);
+        }
+
+        $skew = $clock['offset_seconds'];
+
+        if ($skew !== null && abs($skew) > self::CLOCK_SKEW_SECONDS) {
+            Log::warning('Pos sync: the clock of this counter is off', [
+                'seconds' => $skew,
+                'master_time' => $clock['server_time'],
+            ]);
+        }
+    }
+
+    /**
+     * What the sync page shows.
+     *
+     * @return array<string, mixed>
+     */
+    public function status(): array
+    {
+        return [
+            'mode' => Pos::mode(),
+            'master_url' => Pos::masterUrl(),
+            'configured' => Pos::isConfigured(),
+            'client_id' => Pos::clientId(),
+            'register_no' => Pos::registerNo(),
+            'store_id' => Pos::storeId(),
+            'last_pull' => Cache::get('pos.last_pull'),
+            'last_push' => Cache::get('pos.last_push'),
+            'last_error' => Cache::get('pos.last_error'),
+            // The clock of the shop: what this counter runs in, what the master
+            // runs in, and how far the two clocks are apart.
+            'timezone' => Pos::timezone(),
+            'master_timezone' => Cache::get('pos.master_timezone'),
+            'clock_skew_seconds' => Cache::get('pos.clock_skew_seconds'),
+            'pending_sales' => Sale::whereNull('synced_at')->whereNotNull('sync_id')
+                // The refused ones are counted on their own - they are not
+                // waiting for the master, they are waiting for the
+                // administrator.
+                ->where(function ($query) {
+                    $query->whereNull('sync_state')->orWhere('sync_state', '!=', 'failed');
+                })
+                ->count(),
+            'pending_contacts' => Contact::whereNull('synced_at')->count(),
+            'pending_cash_logs' => \App\Models\CashLog::whereNotNull('sync_id')
+                ->whereNull('synced_at')
+                ->where(function ($query) {
+                    $query->whereNull('source')->orWhere('source', '!=', 'sales');
+                })
+                ->count(),
+            'failed_sales' => Sale::where('sync_state', 'failed')->count(),
+            'watermark' => Cache::get('pos.sync_watermark'),
+            'rounds' => $this->rounds(),
+        ];
+    }
+
+    /**
+     * Pull one table whole.
+     *
+     * @param  array<string, mixed>  $result
+     * @return int|null the number of rows written, null when the master could
+     *                  not be reached
+     */
+    private function pullTable(string $table, array &$result): ?int
+    {
+        try {
+            $rows = $this->master->table($table, $this->queryFor($table));
+        } catch (MasterUnreachableException $e) {
+            $result['error'] = $e->getMessage();
+
+            Cache::put('pos.last_error', $result['error'], now()->addDays(7));
+
+            return null;
+        }
+
+        try {
+            $rows = $this->rowsTheTillCanHold($table, $rows);
+            $written = $this->store($table, $rows);
+        } catch (\Throwable $e) {
+            // One broken table must not stop the rest: the counter sells with
+            // what it already has.
+            Log::error('Pos sync: a table could not be written', [
+                'table' => $table,
+                'error' => $e->getMessage(),
+            ]);
+
+            $result['tables'][$table] = 'failed: '.$e->getMessage();
+
+            return 0;
+        }
+
+        $result['tables'][$table] = 'ok';
+        $result['counts'][$table] = $written;
+
+        // The pictures of the products travel with the products: a counter
+        // that cannot show a picture sells a product nobody recognises.
+        if ($table === 'products') {
+            $this->fetchImages($rows);
+        }
+
+        return $written;
+    }
+
+    /**
+     * The query that goes with a table.
+     *
+     * @param  array<string, mixed>  $query
+     * @return array<string, mixed>
+     */
+    private function queryFor(string $table): array
+    {
+        if ($table === 'stocks') {
+            return ['store_id' => Pos::storeId()];
+        }
+
+        if ($table === 'registers') {
+            // The counter only needs the counter it invoices under.
+            return ['register_no' => Pos::registerNo()];
+        }
+
+        if ($table === 'settings') {
+            return ['store_id' => Pos::storeId()];
+        }
+
+        return [];
+    }
+
+    /**
+     * Write the rows of the master into the local tables.
+     *
+     * @param  array<int, array<string, mixed>>  $rows
+     */
+    private function store(string $table, array $rows): int
+    {
+        if ($rows === []) {
+            return 0;
+        }
+
+        $spec = self::COLUMNS[$table];
+
+        $target = $spec['table'] ?? $table;
+
+        if ($table === 'contacts') {
+            return $this->storeContacts($rows);
+        }
+
+        if ($table === 'registers') {
+            return $this->storeRegisters($rows);
+        }
+
+        if ($table === 'role_has_permissions') {
+            return $this->storeRoleHasPermissions($rows);
+        }
+
+        $now = now()->format('Y-m-d H:i:s');
+
+        // Some tables are pivots without a time of their own.
+        $hasTimestamps = Schema::hasColumns($target, ['created_at', 'updated_at']);
+
+        $payload = [];
+
+        // The rows the counter owns are the counter's own: the replication never
+        // writes over them.
+        $own = $table === 'users' ? $this->localUsers() : [];
+
+        foreach ($rows as $row) {
+            $values = [];
+
+            foreach ($spec['columns'] as $column => $source) {
+                if (! array_key_exists($source, $row)) {
+                    continue;
+                }
+
+                $value = $row[$source];
+
+                if (in_array($column, self::DATES, true)) {
+                    $value = $this->date($value);
+                } elseif (in_array($column, self::JSONS, true) && is_array($value)) {
+                    $value = json_encode($value);
+                } elseif (is_string($value) && is_numeric($value) && ($column === 'id' || str_ends_with($column, '_id'))) {
+                    // The master sends the ids as numbers, but a json answer
+                    // may carry them as text.
+                    $value = (int) $value;
+                }
+
+                $values[$column] = $value;
+            }
+
+            if ($values === []) {
+                // The row holds none of the columns this table has: there is
+                // nothing to write.
+                continue;
+            }
+
+            $this->rememberPulledRow($table, $spec['conflict'], $values);
+
+            if (isset($own[$values['id'] ?? 0])) {
+                continue;
+            }
+
+            if ($hasTimestamps) {
+                $values['created_at'] = $values['created_at'] ?? $now;
+                $values['updated_at'] = $values['updated_at'] ?? $now;
+            }
+
+            // A row the master still has is alive on the counter, even when a
+            // change feed delete had soft-deleted it here before.
+            if (Schema::hasColumn($target, 'deleted_at')) {
+                $values['deleted_at'] = null;
+            }
+
+            $payload[] = $values;
+        }
+
+        if ($payload === []) {
+            return 0;
+        }
+
+        if ($table === 'stocks') {
+            foreach ($payload as $values) {
+                $this->rememberStockBatch($values);
+            }
+        }
+
+        $update = array_values(array_diff(array_keys($payload[0]), $spec['conflict']));
+
+        // A row whose every column is part of its own key has nothing to
+        // update: it either is there or it is not. Such a row is written
+        // when it is missing and left alone when it is there, so a second
+        // pull of the same rows does not stumble over its own first pull.
+        if ($update === []) {
+            DB::table($target)->insertOrIgnore($payload);
+
+            return count($payload);
+        }
+
+        DB::table($target)->upsert($payload, $spec['conflict'], $update);
+
+        return count($payload);
+    }
+
+    /**
+     * Replace the role permissions with the master's picture.
+     *
+     * A permission taken away on the master has to disappear on the counter
+     * too, so the whole pivot is rewritten from the master instead of upserted.
+     *
+     * @param  array<int, array<string, mixed>>  $rows
+     */
+    private function storeRoleHasPermissions(array $rows): int
+    {
+        $payload = [];
+
+        foreach ($rows as $row) {
+            if (empty($row['role_id']) || empty($row['permission_id'])) {
+                continue;
+            }
+
+            $payload[] = [
+                'permission_id' => (int) $row['permission_id'],
+                'role_id' => (int) $row['role_id'],
+            ];
+        }
+
+        DB::table('role_has_permissions')->delete();
+
+        if ($payload !== []) {
+            DB::table('role_has_permissions')->insert($payload);
+        }
+
+        return count($payload);
+    }
+
+    /**
+     * Get the pictures of the products from the master.
+     *
+     * A picture that is already on the counter is left alone: the counter keeps
+     * working while the master is away.
+     *
+     * @param  array<int, array<string, mixed>>  $rows
+     */
+    private function fetchImages(array $rows): void
+    {
+        foreach ($rows as $row) {
+            $path = $row['image_path'] ?? null;
+
+            if (! $path) {
+                continue;
+            }
+
+            if (Storage::disk('public')->exists($path)) {
+                continue;
+            }
+
+            $url = $this->master->assetUrl($row['image_url'] ?? $path);
+
+            if (! $url) {
+                continue;
+            }
+
+            try {
+                $response = Http::timeout(30)->withOptions(Pos::httpOptions())->get($url);
+
+                if ($response->successful()) {
+                    Storage::disk('public')->put($path, $response->body());
+                }
+            } catch (\Throwable $e) {
+                // A missing picture is not a reason to stop the sync.
+                Log::warning('Pos sync: a picture could not be fetched', [
+                    'path' => $path,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        }
+    }
+
+    /**
+     * Take the changes the master made since the entry the counter last applied.
+     *
+     * The watermark is the id of the journal entry, so the counter and the
+     * master never have to agree on a clock.
+     *
+     * @return array<string, mixed>|null null when the master has no feed
+     */
+    private function pullChanges(int $since): ?array
+    {
+        $counts = [];
+        $next = $since;
+
+        for ($page = 0; $page < self::FEED_PAGES_PER_ROUND; $page++) {
+            try {
+                $answer = $this->master->changes($next);
+            } catch (MasterUnreachableException $e) {
+                Log::warning('Pos sync: the change feed could not be read', [
+                    'since' => $next,
+                    'error' => $e->getMessage(),
+                ]);
+
+                return $page === 0 ? null : ['counts' => $counts, 'watermark' => $next];
+            }
+
+            $changes = $answer['changes'] ?? (is_array($answer['data'] ?? null) ? $answer['data'] : []);
+
+            if (! is_array($changes)) {
+                $changes = [];
+            }
+
+            // A master that does not know the feed answers without a journal:
+            // the counter falls back to pulling the tables whole.
+            if (! array_key_exists('current', $answer)) {
+                return $page === 0 ? null : ['counts' => $counts, 'watermark' => $next];
+            }
+
+            $current = (int) ($answer['current'] ?? 0);
+
+            // The journal keeps the changes for a month. A counter that stood
+            // before the oldest entry that is left has missed changes, so it
+            // pulls everything again instead of learning half of it.
+            if ($page === 0) {
+                $oldest = (int) ($answer['oldest'] ?? 0);
+
+                if ($oldest > 0 && $since < $oldest - 1) {
+                    Log::info('Pos sync: the counter fell behind the journal and pulls everything again', [
+                        'since' => $since,
+                        'oldest' => $oldest,
+                    ]);
+
+                    return [
+                        'counts' => [],
+                        'watermark' => $current,
+                        'behind' => true,
+                    ];
+                }
+            }
+
+            foreach ($changes as $change) {
+                $id = (int) ($change['id'] ?? 0);
+
+                if ($id > $next) {
+                    $next = $id;
+                }
+
+                $table = $change['table_name'] ?? null;
+
+                if (! in_array($table, self::FEED_TABLES, true)) {
+                    continue;
+                }
+
+                try {
+                    $written = $this->applyChange($change);
+                } catch (\Throwable $e) {
+                    Log::error('Pos sync: a change could not be applied', [
+                        'table' => $table,
+                        'row_id' => $change['row_id'] ?? null,
+                        'error' => $e->getMessage(),
+                    ]);
+
+                    continue;
+                }
+
+                if ($written > 0) {
+                    $counts[$table] = ($counts[$table] ?? 0) + $written;
+                }
+            }
+
+            // Nothing came back: the counter stands where the master stands.
+            if ($changes === []) {
+                $next = max($next, $current);
+                break;
+            }
+
+            $hasMore = (bool) ($answer['has_more'] ?? false);
+
+            if (! $hasMore || $next <= $since || $next >= $current) {
+                break;
+            }
+        }
+
+        // Nothing changed at all: the counter stands where it stands.
+        if ($next === $since) {
+            $next = max($since, 0);
+        }
+
+        return ['counts' => $counts, 'watermark' => $next];
+    }
+
+    /**
+     * The newest entry of the journal of the master.
+     */
+    private function currentWatermark(): ?int
+    {
+        try {
+            $answer = $this->master->changes(0);
+        } catch (MasterUnreachableException $e) {
+            return null;
+        }
+
+        if (! array_key_exists('current', $answer)) {
+            return null;
+        }
+
+        return (int) ($answer['current'] ?? 0);
+    }
+
+    /**
+     * Write one change of the master into the local tables.
+     *
+     * The payload of a change is the row as the master holds it, so the
+     * counter writes the columns it knows - the same names, the same values.
+     *
+     * @param  array<string, mixed>  $change
+     */
+    private function applyChange(array $change): int
+    {
+        $table = $change['table_name'];
+        $rowId = (int) ($change['row_id'] ?? 0);
+
+        if ($rowId <= 0) {
+            return 0;
+        }
+
+        if (($change['op'] ?? 'upsert') === 'delete') {
+            $this->removeRow($table, $rowId);
+
+            return 1;
+        }
+
+        $payload = $change['payload'] ?? null;
+
+        if (! is_array($payload) || $payload === []) {
+            return 0;
+        }
+
+        // A customer the counter created itself keeps its own id.
+        if ($table === 'contacts') {
+            return $this->storeContacts([$payload]);
+        }
+
+        // A register is matched by its number and never by the master's id -
+        // the same rule a whole pull follows.
+        if ($table === 'registers') {
+            return $this->storeRegisters([$payload]);
+        }
+
+        return $this->writeRow($table, $rowId, $payload);
+    }
+
+    /**
+     * Write a row of the master into the local table.
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    private function writeRow(string $table, int $rowId, array $payload): int
+    {
+        $spec = self::COLUMNS[$table];
+
+        $target = $spec['table'] ?? $table;
+
+        // Only the columns the counter really has.
+        $columns = Schema::getColumnListing($target);
+
+        $values = array_intersect_key($payload, array_flip($columns));
+
+        // The attachments stay with the master: the counter keeps the picture in
+        // its own storage and points at it by path.
+        unset($values['attachment_id']);
+
+        $values['id'] = $rowId;
+
+        // A counter only holds the stock of its own store.
+        if ($table === 'stocks' && (int) ($values['store_id'] ?? 0) !== (int) Pos::storeId()) {
+            return 0;
+        }
+
+        if ($values === []) {
+            return 0;
+        }
+
+        DB::table($target)->upsert(
+            [$values],
+            ['id'],
+            array_values(array_diff(array_keys($values), ['id']))
+        );
+
+        $this->rememberStockBatch($values);
+
+        return 1;
+    }
+
+    /**
+     * Note that the master wrote the stock of a batch in this round.
+     *
+     * Only a batch the master wrote may have its number adjusted: the
+     * number of a batch the master did not send is the number the counter
+     * already holds, with the counter's own sales taken off.
+     *
+     * @param  array<string, mixed>  $values
+     */
+    private function rememberStockBatch(array $values): void
+    {
+        $batchId = (int) ($values['batch_id'] ?? 0);
+
+        if ($batchId > 0) {
+            $this->writtenStockBatches[$batchId] = true;
+        }
+    }
+
+    /**
+     * The members of the staff the counter keeps for itself.
+     *
+     * The local admin is the counter's own: the replication never writes over
+     * it, however the master numbers its own staff.
+     *
+     * @return array<int, true>
+     */
+    private function localUsers(): array
+    {
+        return DB::table('users')
+            ->where('source', 'local')
+            ->pluck('id')
+            ->mapWithKeys(fn ($id) => [(int) $id => true])
+            ->all();
+    }
+
+    /**
+     * Take a row of the master away from the counter.
+     *
+     * A table that keeps its rows after a delete gets a soft delete, the
+     * others lose the row.
+     */
+    private function removeRow(string $table, int $rowId): void
+    {
+        $target = self::COLUMNS[$table]['table'] ?? $table;
+
+        // The links of a collection go with it. The master drops them by the
+        // cascade of its foreign key; the counter has to do it itself.
+        if ($table === 'collections') {
+            DB::table('collection_product')->where('collection_id', $rowId)->delete();
+        }
+
+        if (Schema::hasColumn($target, 'deleted_at')) {
+            DB::table($target)->where('id', $rowId)->update(['deleted_at' => now()]);
+
+            return;
+        }
+
+        DB::table($target)->where('id', $rowId)->delete();
+    }
+
+    /**
+     * The pictures of the master.
+     *
+     * The master keeps the list of the pictures it has. The counter fetches the
+     * ones it does not have yet and the ones that changed, and gives the ones
+     * the master does not keep any more back.
+     */
+    private function syncFiles(): void
+    {
+        try {
+            $files = $this->master->files();
+        } catch (MasterUnreachableException $e) {
+            // The pictures are not worth a broken round: the counter sells with
+            // the pictures it already has.
+            return;
+        }
+
+        $known = Cache::get('pos.sync_files', []);
+        $current = [];
+
+        foreach ($files as $file) {
+            $path = $file['path'] ?? null;
+
+            if (! $path) {
+                continue;
+            }
+
+            $current[] = $path;
+
+            $size = $file['size'] ?? null;
+
+            if (Storage::disk('public')->exists($path)) {
+                $local = Storage::disk('public')->size($path);
+
+                if ($size === null || (int) $local === (int) $size) {
+                    // The counter has this picture.
+                    continue;
+                }
+            }
+
+            $response = $this->master->file($path);
+
+            if ($response === null || ! $response->successful()) {
+                continue;
+            }
+
+            try {
+                Storage::disk('public')->put($path, $response->body());
+            } catch (\Throwable $e) {
+                Log::warning('Pos sync: a picture could not be stored', [
+                    'path' => $path,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        }
+
+        // The pictures the master does not keep any more.
+        foreach ($known as $path) {
+            if (! is_string($path) || in_array($path, $current, true)) {
+                continue;
+            }
+
+            try {
+                Storage::disk('public')->delete($path);
+            } catch (\Throwable $e) {
+                Log::warning('Pos sync: a picture could not be given back', [
+                    'path' => $path,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        }
+
+        Cache::put('pos.sync_files', $current, now()->addDays(365));
+    }
+
+    /**
+     * The rows the counter can hold.
+     *
+     * A stock can point at a batch the master does not send any more (a
+     * batch that was put away keeps its leftover stock on the master). The
+     * counter cannot hold such a row - it has no batch to point at - and the
+     * master would not sell it either.
+     *
+     * @param  array<int, array<string, mixed>>  $rows
+     * @return array<int, array<string, mixed>>
+     */
+    private function rowsTheTillCanHold(string $table, array $rows): array
+    {
+        if ($table === 'batches') {
+            $productIds = array_filter(array_column($rows, 'product_id'));
+
+            $known = $productIds === []
+                ? []
+                : Product::whereIn('id', $productIds)->pluck('id')->all();
+
+            return array_values(array_filter($rows, fn ($row) => in_array($row['product_id'] ?? null, $known, true)));
+        }
+
+        if ($table === 'stocks') {
+            $batchIds = array_filter(array_column($rows, 'batch_id'));
+
+            $known = $batchIds === []
+                ? []
+                : DB::table('product_batches')->whereIn('id', $batchIds)->pluck('id')->all();
+
+            return array_values(array_filter($rows, fn ($row) => in_array($row['batch_id'] ?? null, $known, true)));
+        }
+
+        return $rows;
+    }
+
+    /**
+     * The batches whose stock the master wrote in this round.
+     *
+     * The stock of a batch is only rewritten when the master sends that row.
+     * A round that does not touch a batch must not touch its number either -
+     * the counter has already taken its own sales off that number.
+     *
+     * @var array<int, true>
+     */
+    private array $writtenStockBatches = [];
+
+    /**
+     * Take the sales that have not reached the master yet off the stock.
+     *
+     * The master sends the stock as it knows it. The sales of this counter that
+     * are still on their way are not part of that number yet, so they are
+     * taken off here: the counter must not sell what the master has already
+     * promised to somebody else.
+     *
+     * Only the batches the master wrote in this round are adjusted: the
+     * number of a batch the master did not send is the number the counter
+     * already holds, with its own sales taken off. Taking them off a second
+     * time would count the same sale twice, and again in the round after.
+     */
+    private function takeOffPendingSales(): void
+    {
+        if ($this->writtenStockBatches === []) {
+            return;
+        }
+
+        $saleIds = Sale::whereNull('synced_at')
+            ->whereNotNull('sync_id')
+            ->pluck('id');
+
+        if ($saleIds->isEmpty()) {
+            return;
+        }
+
+        $items = DB::table('sale_items')
+            ->whereIn('sale_id', $saleIds)
+            ->whereNotNull('batch_id')
+            ->get(['product_id', 'batch_id', 'quantity', 'free_quantity']);
+
+        if ($items->isEmpty()) {
+            return;
+        }
+
+        $productIds = $items->pluck('product_id')->filter()->unique()->all();
+
+        $managed = $productIds === []
+            ? []
+            : Product::whereIn('id', $productIds)->pluck('is_stock_managed', 'id')->all();
+
+        $pending = [];
+
+        foreach ($items as $item) {
+            if (! (int) ($managed[$item->product_id] ?? 1)) {
+                continue;
+            }
+
+            $quantity = (float) $item->quantity + (float) ($item->free_quantity ?? 0);
+
+            if ($quantity <= 0) {
+                continue;
+            }
+
+            $pending[$item->batch_id] = ($pending[$item->batch_id] ?? 0) + $quantity;
+        }
+
+        foreach ($pending as $batchId => $quantity) {
+            if (! isset($this->writtenStockBatches[$batchId])) {
+                continue;
+            }
+
+            $stock = DB::table('product_stocks')
+                ->where('batch_id', $batchId)
+                ->where('store_id', Pos::storeId())
+                ->first();
+
+            if (! $stock) {
+                continue;
+            }
+
+            DB::table('product_stocks')
+                ->where('id', $stock->id)
+                ->update(['quantity' => max(0, (float) $stock->quantity - $quantity)]);
+        }
+    }
+
+    /**
+     * Write the contacts of the master into the local table.
+     *
+     * A contact the counter created itself keeps its own id: the master knows
+     * it under another one, and the sale that points at it has to keep
+     * pointing at the right customer. Such a contact is recognised by its
+     * sync id.
+     *
+     * @param  array<int, array<string, mixed>>  $rows
+     */
+    private function storeContacts(array $rows): int
+    {
+        $own = Contact::whereNotNull('sync_id')->pluck('id', 'sync_id');
+
+        $now = now()->format('Y-m-d H:i:s');
+
+        $written = 0;
+
+        foreach ($rows as $row) {
+            $syncId = $row['sync_id'] ?? null;
+
+            $values = [
+                'name' => $row['name'] ?? 'Customer',
+                'email' => $row['email'] ?? null,
+                'phone' => $row['phone'] ?? null,
+                'whatsapp' => $row['whatsapp'] ?? null,
+                'address' => $row['address'] ?? null,
+                'type' => in_array($row['type'] ?? null, ['customer', 'vendor'], true) ? $row['type'] : 'customer',
+                'loyalty_points' => $row['loyalty_points'] ?? null,
+                'updated_at' => $this->date($row['updated_at'] ?? null) ?? $now,
+                'deleted_at' => null,
+            ];
+
+            if ($syncId && $own->has($syncId)) {
+                // The counter's own customer: everything but the balance belongs
+                // to the master, the balance is the counter's own bookkeeping
+                // until the sales have gone up.
+                //
+                // A change the counter has not pushed yet is left alone: the
+                // cashier's work stands until the master has taken it.
+                $localId = $own->get($syncId);
+                $this->rememberPulledRow('contacts', ['id'], ['id' => (int) $localId]);
+
+                $local = Contact::find($localId);
+
+                if ($local && $local->synced_at === null) {
+                    continue;
+                }
+
+                Contact::where('id', $localId)->update($values);
+
+                $written++;
+
+                continue;
+            }
+
+            $this->rememberPulledRow('contacts', ['id'], ['id' => (int) $row['id']]);
+
+            $values['balance'] = (float) ($row['balance'] ?? 0);
+            $values['sync_id'] = $syncId;
+            $values['created_at'] = $now;
+
+            // A customer the master keeps and the counter never touched: the
+            // master has it, so there is nothing to push.
+            $values['synced_at'] = $now;
+
+            DB::table('contacts')->upsert(
+                [$values + ['id' => (int) $row['id']]],
+                ['id'],
+                array_values(array_diff(array_keys($values), ['id']))
+            );
+
+            $written++;
+        }
+
+        return $written;
+    }
+
+    /**
+     * Write the master's counter into the local table.
+     *
+     * The counter is the counter's own: the counter counts in its own sequence and
+     * never counts back - a number it has handed out is gone for good. The
+     * master's copy of that counter is a shadow of where the sequence stands,
+     * so it is a floor and not a replacement: the counter keeps its own number
+     * when it is ahead, and takes the master's when it is behind.
+     *
+     * A counter that was reinstalled has lost its counter - its disk was wiped
+     * and the numbers it handed out are gone with it. The master still knows
+     * how far the sequence went, so the counter picks the count up there and
+     * carries on instead of handing out a number the master already holds.
+     *
+     * Only the counter's own counter is written: the counters of the other counters
+     * are none of its business, and the master's row ids would fight with the
+     * ids the counter keeps for itself.
+     *
+     * @param  array<int, array<string, mixed>>  $rows
+     */
+    private function storeRegisters(array $rows): int
+    {
+        $registerNo = Pos::registerNo();
+
+        if ($registerNo === null) {
+            return 0;
+        }
+
+        $now = now()->format('Y-m-d H:i:s');
+
+        foreach ($rows as $row) {
+            if ((int) ($row['register_no'] ?? 0) !== $registerNo) {
+                continue;
+            }
+
+            $local = Register::query()->where('register_no', $registerNo)->first();
+
+            // The counter's own count wins; the master's is the floor it rests
+            // on, so a pull never counts the sequence back.
+            $counter = (int) ($row['current_serial'] ?? 0);
+
+            if ($local) {
+                $counter = max($counter, (int) $local->current_serial);
+            }
+
+            $syncUuid = $row['sync_uuid'] ?? null;
+            $syncUuid = is_string($syncUuid) && trim($syncUuid) !== '' ? trim($syncUuid) : null;
+
+            // A register row left behind by an earlier pairing may still carry
+            // this counter's uuid. Only the register the counter invoices under
+            // owns it; the other rows keep their history but let the id go.
+            if ($syncUuid !== null) {
+                DB::table('registers')
+                    ->where('register_no', '!=', $registerNo)
+                    ->where('sync_uuid', $syncUuid)
+                    ->update(['sync_uuid' => null, 'updated_at' => $now]);
+            }
+
+            $values = [
+                'code' => $row['code'] ?? null,
+                'store_id' => $row['store_id'] ?? null,
+                'label' => $row['label'] ?? null,
+                'prefix' => $row['prefix'] ?? null,
+                'status' => $row['status'] ?? 'active',
+                'sync_uuid' => $syncUuid,
+                'current_serial' => $counter,
+                'updated_at' => $now,
+            ];
+
+            // The primary key of the master means nothing on the counter: the
+            // rows are matched by the register number, and the id the counter
+            // already gave its row stays. Writing the master's id would let
+            // MySQL update another local register (or clash with its uuid).
+            if ($local) {
+                DB::table('registers')->where('id', $local->id)->update($values);
+
+                return 1;
+            }
+
+            DB::table('registers')->insert($values + [
+                'register_no' => $registerNo,
+                'created_at' => $now,
+            ]);
+
+            return 1;
+        }
+
+        return 0;
+    }
+
+    /**
+     * Push the contacts the counter created or changed to the master.
+     *
+     * A contact the counter created waits for the master like a sale does, and
+     * so does a contact the counter changed: the master has to hear about the
+     * change, or its copy of the customer is a lie.
+     *
+     * @return array<string, mixed>
+     */
+    private function pushContacts(): array
+    {
+        $result = ['pushed' => 0, 'errors' => []];
+
+        // Every contact the master has not taken yet.
+        $contacts = Contact::whereNull('synced_at')->limit(100)->get();
+
+        if ($contacts->isEmpty()) {
+            return $result;
+        }
+
+        $payload = [];
+
+        foreach ($contacts as $contact) {
+            // A customer the counter took over from the master gets a sync id of
+            // its own, so the master can recognise it from now on.
+            if (empty($contact->sync_id)) {
+                $contact->sync_id = (string) \Illuminate\Support\Str::uuid();
+                $contact->saveQuietly();
+            }
+
+            $payload[] = [
+                'sync_id' => $contact->sync_id,
+                // The id the master knows this contact by. A customer the counter
+                // made itself has none yet - the master has never heard of
+                // it, so it creates it.
+                'contact_id' => $this->masterContactIdFor($contact),
+                'name' => $contact->name,
+                'email' => $contact->email,
+                'phone' => $contact->phone,
+                'whatsapp' => $contact->whatsapp,
+                'address' => $contact->address,
+                'type' => $contact->type,
+                // The member of the staff who took the customer down.
+                'created_by' => $contact->created_by,
+            ];
+        }
+
+        try {
+            $answer = $this->master->pushContacts($payload);
+        } catch (MasterUnreachableException $e) {
+            $result['errors'][] = ['error' => $e->getMessage()];
+
+            return $result;
+        }
+
+        foreach ($answer['synced'] ?? [] as $synced) {
+            $contact = Contact::where('sync_id', $synced['sync_id'] ?? null)->first();
+
+            if ($contact && ! empty($synced['contact_id'])) {
+                $contact->master_id = (int) $synced['contact_id'];
+                $contact->synced_at = now();
+                $contact->save();
+
+                $result['pushed']++;
+            }
+        }
+
+        foreach ($answer['errors'] ?? [] as $error) {
+            $result['errors'][] = $error;
+        }
+
+        return $result;
+    }
+
+    /**
+     * The id the master knows a contact under, or null when the master has
+     * never heard of it.
+     *
+     * A customer the counter created itself has an id of its own until the
+     * master has it, so the master names it - and the counter remembers the id
+     * in master_id. A customer the counter took over from the master keeps the
+     * master's id, because the counter mirrors the ids of the master - even
+     * when the counter has changed it and the change is still on its way up.
+     */
+    private function masterContactIdFor(Contact $contact): ?int
+    {
+        if ($contact->master_id) {
+            return (int) $contact->master_id;
+        }
+
+        if ((int) $contact->id < Pos::localIdBase()) {
+            return (int) $contact->id;
+        }
+
+        return null;
+    }
+
+    /**
+     * Push the cash movements the counter made while the master was away.
+     *
+     * The cash a counter takes for a sale is not pushed: the master books the
+     * sale and writes the cash movement down itself. The movements that
+     * belong to no sale - a cash drop, a handover - only exist on the counter
+     * until they go up.
+     *
+     * @return array<string, mixed>
+     */
+    private function pushCashLogs(): array
+    {
+        $result = ['pushed' => 0, 'errors' => []];
+
+        $logs = \App\Models\CashLog::with('register')
+            ->whereNotNull('sync_id')
+            ->whereNull('synced_at')
+            ->where(function ($query) {
+                $query->whereNull('source')->orWhere('source', '!=', 'sales');
+            })
+            ->limit(100)
+            ->get();
+
+        if ($logs->isEmpty()) {
+            return $result;
+        }
+
+        $payload = $logs->map(function (\App\Models\CashLog $log) {
+            $register = $log->register;
+
+            return [
+                'sync_id' => $log->sync_id,
+                'transaction_date' => $log->transaction_date,
+                'transaction_type' => $log->transaction_type,
+                'contact_id' => $log->contact_id,
+                'amount' => (float) ($log->amount ?? 0),
+                'source' => $log->source,
+                'description' => $log->description,
+                'store_id' => $log->store_id,
+                'register_no' => $register?->register_no ?? \App\Helpers\Pos::registerNo(),
+                'register_code' => $register?->invoiceCode(),
+                'created_by' => $log->created_by,
+            ];
+        })->all();
+
+        try {
+            $answer = $this->master->pushCashLogs($payload);
+        } catch (MasterUnreachableException $e) {
+            $result['errors'][] = ['error' => $e->getMessage()];
+
+            return $result;
+        }
+
+        foreach ($answer['synced'] ?? [] as $synced) {
+            $log = \App\Models\CashLog::where('sync_id', $synced['sync_id'] ?? null)->first();
+
+            if ($log) {
+                $log->synced_at = now();
+                $log->save();
+
+                $result['pushed']++;
+            }
+        }
+
+        foreach ($answer['errors'] ?? [] as $error) {
+            $result['errors'][] = $error;
+        }
+
+        return $result;
+    }
+
+    /**
+     * Push the sales the counter made.
+     *
+     * @return array<string, mixed>
+     */
+    private function pushSales(): array
+    {
+        $result = ['pushed' => 0, 'errors' => []];
+
+        $sales = Sale::whereNull('synced_at')
+            ->whereNotNull('sync_id')
+            ->orderBy('id')
+            ->limit(50)
+            ->get();
+
+        if ($sales->isEmpty()) {
+            return $result;
+        }
+
+        $payload = [];
+        $waiting = [];
+
+        foreach ($sales as $sale) {
+            $contactId = $this->masterContactId($sale->contact_id);
+
+            if ($sale->contact_id && $contactId === null) {
+                // The customer of this sale has not reached the master yet.
+                $waiting[] = ['sync_id' => $sale->sync_id, 'error' => 'The customer is not on the master yet.'];
+
+                continue;
+            }
+
+            // A return needs the sale it returns: the master has to know that
+            // sale before it can book the return against it. A sale the counter
+            // made itself goes up first (the rounds push in id order, so it is
+            // ahead of the return anyway); one the master made is already
+            // there, because the counter mirrors the master's ids.
+            if ($sale->sale_type === 'return' && $sale->reference_id) {
+                $original = Sale::find($sale->reference_id);
+
+                if ($original && $original->sync_id && $original->synced_at === null) {
+                    $waiting[] = [
+                        'sync_id' => $sale->sync_id,
+                        'error' => 'The sale it returns is not on the master yet.',
+                    ];
+
+                    continue;
+                }
+            }
+
+            $payload[] = $this->salePayload($sale, $contactId);
+        }
+
+        if ($payload === []) {
+            $result['errors'] = $waiting;
+
+            return $result;
+        }
+
+        try {
+            $answer = $this->master->pushSales($payload, Pos::storeId());
+        } catch (MasterUnreachableException $e) {
+            $result['errors'] = array_merge($waiting, [['error' => $e->getMessage()]]);
+
+            return $result;
+        }
+
+        $synced = [];
+
+        foreach ($answer['synced'] ?? [] as $row) {
+            $synced[$row['sync_id'] ?? ''] = $row;
+        }
+
+        foreach ($sales as $sale) {
+            $row = $synced[$sale->sync_id] ?? null;
+
+            if (! $row) {
+                continue;
+            }
+
+            $sale->synced_at = now();
+            $sale->sync_state = 'synced';
+            $sale->sync_error = null;
+
+            // The master may have numbered the sale differently; the counter
+            // shows what the books carry.
+            if (! empty($row['invoice_number'])) {
+                $sale->invoice_number = $row['invoice_number'];
+            }
+
+            $sale->save();
+
+            $result['pushed']++;
+        }
+
+        foreach ($answer['errors'] ?? [] as $error) {
+            $result['errors'][] = $error;
+
+            // The master refused this sale: the counter says why, instead of
+            // trying again and again without a word.
+            $failed = Sale::where('sync_id', $error['sync_id'] ?? null)->first();
+
+            if ($failed) {
+                $failed->sync_state = 'failed';
+                $failed->sync_error = $error['error'] ?? 'The master did not take the sale.';
+                $failed->sync_attempts = (int) $failed->sync_attempts + 1;
+                $failed->save();
+            }
+        }
+
+        $result['errors'] = array_merge($result['errors'], $waiting);
+
+        return $result;
+    }
+
+    /**
+     * The payload of a sale, in the shape the master expects.
+     *
+     * @return array<string, mixed>
+     */
+    private function salePayload(Sale $sale, ?int $masterContactId): array
+    {
+        $items = $sale->saleItems()->where(function ($query) {
+            $query->where('item_type', '!=', 'charge')->orWhereNull('item_type');
+        })->get();
+
+        $charges = $sale->saleItems()->where('item_type', 'charge')->get();
+
+        $transactions = $sale->transactions()->get();
+
+        // What the counter knows about the products. The master has the last
+        // word on them, but a counter that knows better should say so.
+        $productIds = $items->pluck('product_id')->filter()->unique()->all();
+
+        $managed = $productIds === []
+            ? []
+            : Product::whereIn('id', $productIds)->pluck('is_stock_managed', 'id')->all();
+
+        // A return points at the sale it returns. The counter knows that sale by
+        // its own id - and, when the sale was the counter's own, by its sync id,
+        // which is how the master finds the sale it booked from that push.
+        $isReturn = $sale->sale_type === 'return';
+        $original = $isReturn && $sale->reference_id ? Sale::find($sale->reference_id) : null;
+
+        return [
+            'sync_id' => $sale->sync_id,
+            'invoice_number' => $sale->invoice_number,
+            'contact_id' => $masterContactId,
+            'sale_date' => $sale->sale_date,
+            'sale_time' => $sale->sale_time,
+            // The moment the counter made the sale. The master keeps it, so
+            // the receipt and the reports show when the sale happened rather
+            // than when the round happened to reach the master.
+            'created_at' => $sale->created_at?->toIso8601String(),
+            'net_total' => (float) $sale->total_amount,
+            'discount' => (float) ($sale->discount ?? 0),
+            'total_charge_amount' => (float) ($sale->total_charge_amount ?? 0),
+            'amount_received' => (float) ($sale->amount_received ?? 0),
+            'profit_amount' => (float) ($sale->profit_amount ?? 0),
+            'payment_status' => $sale->payment_status,
+            'note' => $sale->note,
+            'created_by' => $sale->created_by,
+            // What the sale is, and for a return which sale it returns.
+            'sale_type' => $isReturn ? 'return' : 'sale',
+            'return_sale' => $isReturn,
+            'return_sale_id' => $isReturn ? (int) $sale->reference_id : null,
+            'return_sync_id' => $original?->sync_id,
+            'cartItems' => $items->map(fn ($item) => [
+                'id' => $item->product_id,
+                'batch_id' => $item->batch_id,
+                'quantity' => (float) $item->quantity,
+                'price' => (float) $item->unit_price,
+                'cost' => (float) ($item->unit_cost ?? 0),
+                'discount' => (float) ($item->discount ?? 0),
+                'flat_discount' => (float) ($item->flat_discount ?? 0),
+                'is_stock_managed' => (int) ($managed[$item->product_id] ?? ($item->is_free ? 0 : 1)),
+                'free_quantity' => (float) ($item->free_quantity ?? 0),
+                'is_free' => (bool) ($item->is_free ?? false),
+            ])->all(),
+            'charges' => $charges->map(fn ($item) => [
+                'id' => $item->charge_id,
+                'name' => $item->description,
+                'charge_type' => $item->charge_type,
+                'rate_value' => (float) ($item->rate_value ?? 0),
+                'rate_type' => $item->rate_type,
+            ])->all(),
+            'payments' => $transactions->map(fn ($transaction) => [
+                'payment_method' => $transaction->payment_method,
+                'amount' => (float) $transaction->amount,
+            ])->all(),
+        ];
+    }
+
+    /**
+     * The id the master knows a customer under.
+     */
+    private function masterContactId($localId): ?int
+    {
+        if (! $localId) {
+            return null;
+        }
+
+        $contact = Contact::find($localId);
+
+        if (! $contact) {
+            return null;
+        }
+
+        return $this->masterContactIdFor($contact);
+    }
+
+    /**
+     * The register this counter invoices under.
+     *
+     * The master hands it out when the counter registers; a counter that has it
+     * but no row of its own (a fresh install) gets one here, so the invoice
+     * numbers keep running.
+     */
+    public function ensureOwnRegister(): void
+    {
+        $registerNo = Pos::registerNo();
+
+        if ($registerNo === null) {
+            return;
+        }
+
+        $register = \App\Models\Register::where('register_no', $registerNo)->first();
+
+        if ($register) {
+            return;
+        }
+
+        \App\Models\Register::create([
+            'register_no' => $registerNo,
+            'code' => str_pad((string) $registerNo, 2, '0', STR_PAD_LEFT),
+            'store_id' => Pos::storeId(),
+            'label' => 'Counter '.$registerNo,
+            'prefix' => null,
+            'current_serial' => 0,
+            'status' => 'active',
+            'sync_uuid' => Pos::clientId(),
+        ]);
+    }
+
+    /**
+     * A date of the master as the database wants it.
+     */
+    private function date($value): ?string
+    {
+        if (! $value) {
+            return null;
+        }
+
+        try {
+            return Carbon::parse($value)->format('Y-m-d H:i:s');
+        } catch (\Throwable $e) {
+            return null;
+        }
+    }
+}

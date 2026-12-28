@@ -17,7 +17,9 @@ class DemoSaleSeeder extends Seeder
     public function run(): void
     {
         $customers = Contact::where('type', 'customer')->get();
-        $guest     = Contact::find(1);
+        // The guest is the seeded walk-in customer (id 1). Fall back to its
+        // name in case a database was seeded with another guest id.
+        $guest     = Contact::find(1) ?? Contact::where('name', 'Guest')->first();
 
         // Load products with their default batch
         $products = Product::with(['batches' => function ($q) {
@@ -106,6 +108,8 @@ class DemoSaleSeeder extends Seeder
             [$contactIdx, $productIndexes, $payMethod, $daysAgo, $timeStr] = $plan;
 
             $contact   = $contactIdx !== null ? ($customers[$contactIdx] ?? $guest) : $guest;
+            if (! $contact) continue;
+
             $saleDate  = Carbon::now()->subDays($daysAgo)->toDateString();
 
             $cartItems = [];

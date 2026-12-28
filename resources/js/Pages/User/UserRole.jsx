@@ -9,18 +9,21 @@ import Typography from '@mui/material/Typography';
 
 import { DataGrid, GridToolbar} from '@mui/x-data-grid';
 import UserRoleDialog from './UserRoleDialog';
+import MasterOnly from '@/Components/MasterOnly';
 
   const columns = (handleEdit) => [
     { field: 'id', headerName: 'ID', width: 100 },
     { field: 'name', headerName: 'Profile Name', width: 200,
       renderCell: (params) => (
-        <Button
-          onClick={() => handleEdit(params.row)}
-          variant="text"
-          sx={{fontWeight:'bold'}}
-        >
-          {params.value}
-        </Button>
+        <MasterOnly fallback={<p style={{fontWeight:'bold'}}>{params.value}</p>}>
+          <Button
+            onClick={() => handleEdit(params.row)}
+            variant="text"
+            sx={{fontWeight:'bold'}}
+          >
+            {params.value}
+          </Button>
+        </MasterOnly>
       ),
     },
     { field: 'permissions_list', headerName: 'User Name', width: 500 },
@@ -53,7 +56,9 @@ import UserRoleDialog from './UserRoleDialog';
             <Head title="User Roles" />
                 <Grid container spacing={2} sx={{ alignItems: 'center', justifyContent: 'end' }}>
                     <Grid size={{xs:12, sm:4, md:3}}>
-                        <Button fullWidth variant="contained" startIcon={<AddIcon />} onClick={handleClickOpen}>Add Role</Button>
+                        <MasterOnly>
+                            <Button fullWidth variant="contained" startIcon={<AddIcon />} onClick={handleClickOpen}>Add Role</Button>
+                        </MasterOnly>
                     </Grid>
                 </Grid>
 

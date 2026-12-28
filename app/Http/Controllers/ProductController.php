@@ -18,6 +18,8 @@ use App\Models\Setting;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
 use App\Models\Attachment;
+use App\Services\Replica\CollectionProducts;
+use App\Support\Sql;
 
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Auth;
@@ -88,8 +90,8 @@ class ProductController extends Controller
         // Apply search query if provided
         if (!empty($filters['search_query'])) {
             $query->where(function ($query) use ($filters) {
-                $query->where('products.barcode', 'LIKE', '%' . $filters['search_query'] . '%')
-                    ->orWhere('products.name', 'LIKE', '%' . $filters['search_query'] . '%');
+                Sql::whereLike($query, 'products.barcode', $filters['search_query']);
+                Sql::whereLike($query, 'products.name', $filters['search_query'], 'or');
             });
         }
 
@@ -97,10 +99,10 @@ class ProductController extends Controller
         if (isset($filters['sortBy']) && !empty($filters['sortBy'])) {
             switch ($filters['sortBy']) {
                 case 'name_asc':
-                    $query->orderBy('products.name', 'asc');
+                    Sql::orderByCi($query, 'products.name', 'asc');
                     break;
                 case 'name_desc':
-                    $query->orderBy('products.name', 'desc');
+                    Sql::orderByCi($query, 'products.name', 'desc');
                     break;
                 case 'quantity_low':
                     $query->orderBy('product_stocks.quantity', 'asc');
@@ -305,7 +307,7 @@ class ProductController extends Controller
 
         // Sync collections for the new product
         if ($request->has('collection_ids') && is_array($request->collection_ids)) {
-            $product->collections()->sync($request->collection_ids);
+            app(CollectionProducts::class)->sync($product, $request->collection_ids);
         }
 
         return redirect()->route('products.index')->with('success', 'Product created successfully!');
@@ -407,7 +409,7 @@ class ProductController extends Controller
 
             // Sync collections for the updated product
             if ($request->has('collection_ids')) {
-                $product->collections()->sync($request->collection_ids ?? []);
+                app(CollectionProducts::class)->sync($product, $request->collection_ids ?? []);
             }
 
             DB::commit();
@@ -452,9 +454,9 @@ class ProductController extends Controller
             ->leftJoin('collections', 'products.category_id', '=', 'collections.id')
             ->where('product_batches.is_active', 1)
             ->where(function ($query) use ($search_query) {
-                $query->where('barcode', 'like', $search_query . '%')
-                    ->orWhere('sku', 'like', '%' . $search_query . '%')
-                    ->orWhere('products.name', 'like', '%' . $search_query . '%');
+                Sql::whereLike($query, 'products.barcode', $search_query, 'and', prefix: true);
+                Sql::whereLike($query, 'products.sku', $search_query, 'or');
+                Sql::whereLike($query, 'products.name', $search_query, 'or');
             });
 
         // it means, If it is a sale

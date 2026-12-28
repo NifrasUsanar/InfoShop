@@ -2,51 +2,44 @@
 
 namespace App\Console\Commands;
 
+use App\Support\DatabaseBackup;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 
 class BackupDatabase extends Command
 {
     protected $signature = 'backup:database';
-    protected $description = 'Backup database to a SQL file';
+
+    protected $description = 'Backup database to a SQL file (MySQL/MariaDB) or a copy of the .sqlite file';
 
     public function handle()
     {
-        $dbName = env('DB_DATABASE');
-        $user = env('DB_USERNAME');
-        $password = env('DB_PASSWORD');
-        $host = env('DB_HOST');
+        $fileName = 'backups/db-backup-' . date('Y-m-d_H-i-s');
 
-        $tables = DB::select('SHOW TABLES');
-
-        $sql = '';
-        $tableKey = 'Tables_in_' . $dbName;
-
-        foreach ($tables as $table) {
-            $tableName = $table->$tableKey;
-
-            // Drop table statement
-            $sql .= "DROP TABLE IF EXISTS `$tableName`;\n";
-
-            // Create table statement
-            $createTable = DB::select("SHOW CREATE TABLE `$tableName`");
-            $sql .= $createTable[0]->{'Create Table'} . ";\n\n";
-
-            // Insert data
-            $rows = DB::table($tableName)->get();
-            foreach ($rows as $row) {
-                $row = (array) $row;
-                $columns = implode('`,`', array_keys($row));
-                $values = implode("','", array_map(fn($v) => addslashes($v), $row));
-                $sql .= "INSERT INTO `$tableName` (`$columns`) VALUES ('$values');\n";
+        if (DatabaseBackup::isSqlite()) {
+            $fileName .= '.sqlite';
+            $tmp = tempnam(sys_get_temp_dir(), 'infoshop-backup-');
+            try {
+                DatabaseBackup::copySqliteTo($tmp);
+                $stream = fopen($tmp, 'r');
+                Storage::disk('local')->put($fileName, $stream);
+                if (is_resource($stream)) {
+                    fclose($stream);
+                }
+            } finally {
+                @unlink($tmp);
             }
-            $sql .= "\n\n";
+
+            $this->info("SQLite database backed up to storage/app/{$fileName}");
+
+            return self::SUCCESS;
         }
 
-        $fileName = 'backups/db-backup-' . date('Y-m-d_H-i-s') . '.sql';
-        Storage::disk('local')->put($fileName, $sql);
+        $fileName .= '.sql';
+        Storage::disk('local')->put($fileName, DatabaseBackup::dumpSql());
 
-        $this->info("Database backup saved to storage/app/$fileName");
+        $this->info("Database backup saved to storage/app/{$fileName}");
+
+        return self::SUCCESS;
     }
 }

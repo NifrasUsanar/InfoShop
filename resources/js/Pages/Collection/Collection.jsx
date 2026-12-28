@@ -9,7 +9,8 @@ import AddIcon from '@mui/icons-material/Add';
 import { DataGrid } from '@mui/x-data-grid';
 
 import FormDialog from './Partial/FormDialog';
-import { X } from 'lucide-react';
+import MasterOnly from '@/Components/MasterOnly';
+import DeleteIcon from '@mui/icons-material/HighlightOff';
 import axios from 'axios';
 import Swal from 'sweetalert2';
 
@@ -17,9 +18,11 @@ const columns = (handleAction) => [
   {
     field: 'name', headerName: 'Name', width: 200,
     renderCell: (params) => (
-      <p className='cursor-pointer font-bold' onClick={() => handleAction(params.row, 'edit')}>
-        {params.value}
-      </p>
+      <MasterOnly fallback={<p className='font-bold'>{params.value}</p>}>
+        <p className='cursor-pointer font-bold' onClick={() => handleAction(params.row, 'edit')}>
+          {params.value}
+        </p>
+      </MasterOnly>
     )
   },
   { field: 'collection_type', headerName: 'Collection Type', width: 150 },
@@ -41,9 +44,11 @@ const columns = (handleAction) => [
     width: 150,
     renderCell: (params) => (
       <>
-        <IconButton onClick={() => handleAction(params.row, 'delete')} color='error' variant="filled">
-          <X />
-        </IconButton>
+        <MasterOnly>
+          <IconButton onClick={() => handleAction(params.row, 'delete')} color='error' variant="filled">
+            <DeleteIcon sx={{ fontSize: 22 }} />
+          </IconButton>
+        </MasterOnly>
       </>
     ),
   },
@@ -110,9 +115,11 @@ export default function Collection({ collections }) {
 
       <Grid container spacing={2} sx={{ alignItems: "center", width: '100%' }}>
         <Grid size={12} container sx={{ justifyContent: "end" }}>
-          <Button variant="contained" startIcon={<AddIcon />} onClick={handleClickOpen}>
-            Add Collection
-          </Button>
+          <MasterOnly>
+            <Button variant="contained" startIcon={<AddIcon />} onClick={handleClickOpen}>
+              Add Collection
+            </Button>
+          </MasterOnly>
         </Grid>
 
         <Box className="py-6 w-full" sx={{ display: 'grid', gridTemplateColumns: '1fr' }}>

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\ProductBatch;
+use App\Support\Sql;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use App\Models\QuantityAdjustment;
@@ -107,8 +108,8 @@ class QuantityController extends Controller
                 'sale_items.created_at',
                 'products.name',
                 DB::raw('0 as previous_quantity'),
-                DB::raw("CAST(-sale_items.quantity AS DECIMAL(10,2)) as adjusted_quantity"),
-                DB::raw("CONCAT('Sale #', sales.invoice_number) as reason"),
+                DB::raw('CAST(-sale_items.quantity AS DECIMAL(10,2)) as adjusted_quantity'),
+                Sql::as(Sql::concat("'Sale #'", 'sales.invoice_number'), 'reason'),
                 DB::raw("'sale' as type")
             )
             ->get();

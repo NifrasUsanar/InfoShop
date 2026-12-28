@@ -1,6 +1,17 @@
 import axios from "axios";
 import { useEffect, useState } from "react";
-import { Archive, Download, Loader2, RefreshCw, Trash2, UploadCloud } from "lucide-react";
+import {
+    Archive,
+    Check,
+    Copy,
+    Download,
+    KeyRound,
+    Loader2,
+    RefreshCw,
+    ShieldOff,
+    Trash2,
+    UploadCloud,
+} from "lucide-react";
 
 export default function BackupFilesTab() {
     const [files, setFiles] = useState([]);
@@ -9,9 +20,109 @@ export default function BackupFilesTab() {
     const [deleting, setDeleting] = useState(null);
     const [runningBackup, setRunningBackup] = useState(false);
 
+    const [automation, setAutomation] = useState(null);
+    const [automationLoading, setAutomationLoading] = useState(true);
+    const [automationBusy, setAutomationBusy] = useState(false);
+    const [automationError, setAutomationError] = useState(null);
+    const [copied, setCopied] = useState(false);
+
     useEffect(() => {
         fetchFiles();
+        fetchAutomation();
     }, []);
+
+    const fetchAutomation = async () => {
+        try {
+            const response = await axios.get("/api/backups/automation-token");
+            setAutomation(response.data || null);
+        } catch (err) {
+            // Only an administrator of a master manages the automation token.
+            // For everyone else the section stays hidden.
+            if (err.response?.status !== 403 && err.response?.status !== 404) {
+                console.error("Backup automation status error:", err);
+            }
+            setAutomation(null);
+        } finally {
+            setAutomationLoading(false);
+        }
+    };
+
+    const generateToken = async () => {
+        if (automationBusy) return;
+        if (
+            automation?.enabled &&
+            !confirm("Generate a new backup token? The old cron URL stops working immediately.")
+        ) {
+            return;
+        }
+
+        setAutomationBusy(true);
+        setAutomationError(null);
+        setCopied(false);
+
+        try {
+            const response = await axios.post("/api/backups/automation-token");
+            setAutomation(response.data || null);
+        } catch (err) {
+            setAutomationError(
+                err.response?.data?.message || "The backup token could not be generated."
+            );
+        } finally {
+            setAutomationBusy(false);
+        }
+    };
+
+    const revokeToken = async () => {
+        if (automationBusy) return;
+        if (!confirm("Revoke the backup token? The cron URL stops working immediately.")) {
+            return;
+        }
+
+        setAutomationBusy(true);
+        setAutomationError(null);
+        setCopied(false);
+
+        try {
+            const response = await axios.delete("/api/backups/automation-token");
+            setAutomation(response.data || null);
+        } catch (err) {
+            setAutomationError(err.response?.data?.message || "The backup token could not be revoked.");
+        } finally {
+            setAutomationBusy(false);
+        }
+    };
+
+    const copyAutomationUrl = async () => {
+        const url = automation?.url;
+        if (!url) return;
+
+        const done = () => {
+            setCopied(true);
+            setTimeout(() => setCopied(false), 2000);
+        };
+
+        try {
+            if (navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(url);
+                done();
+                return;
+            }
+        } catch (err) {
+            // Fall through to the older clipboard path.
+        }
+
+        const field = document.createElement("textarea");
+        field.value = url;
+        document.body.appendChild(field);
+        field.select();
+        try {
+            document.execCommand("copy");
+            done();
+        } catch (err) {
+            setAutomationError("The URL could not be copied. Select it and copy manually.");
+        }
+        document.body.removeChild(field);
+    };
 
     const fetchFiles = async () => {
         setLoading(true);
@@ -85,6 +196,94 @@ export default function BackupFilesTab() {
 
     return (
         <div className="space-y-6">
+            {!automationLoading && automation && (
+                <div className="bg-white border border-gray-200 rounded-lg p-4 space-y-4">
+                    <div className="flex items-start gap-3">
+                        <KeyRound className="w-5 h-5 text-blue-600 flex-shrink-0 mt-0.5" />
+                        <div>
+                            <p className="text-sm font-semibold text-gray-900">Scheduled backups (cron)</p>
+                            <p className="text-xs text-gray-600 mt-1">
+                                Paste this URL into cron.org (or any scheduler) to create a backup every day
+                                without signing in. Keep it private - anyone with the URL can trigger a backup.
+                            </p>
+                        </div>
+                    </div>
+
+                    {automation.enabled ? (
+                        <div className="space-y-3">
+                            <div className="flex flex-col sm:flex-row gap-2">
+                                <input
+                                    type="text"
+                                    readOnly
+                                    value={automation.url}
+                                    onFocus={(event) => event.target.select()}
+                                    aria-label="Scheduled backup URL"
+                                    className="flex-1 min-w-0 rounded-lg border border-gray-300 bg-gray-50 px-3 py-2 font-mono text-xs text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                />
+                                <button
+                                    type="button"
+                                    onClick={copyAutomationUrl}
+                                    className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg font-semibold text-sm flex items-center justify-center gap-2"
+                                >
+                                    {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                                    {copied ? "Copied" : "Copy URL"}
+                                </button>
+                            </div>
+
+                            <div className="flex flex-wrap gap-2">
+                                <button
+                                    type="button"
+                                    onClick={generateToken}
+                                    disabled={automationBusy}
+                                    className="bg-amber-600 hover:bg-amber-700 disabled:bg-gray-400 text-white px-4 py-2 rounded-lg font-semibold text-sm flex items-center justify-center gap-2"
+                                >
+                                    {automationBusy ? (
+                                        <Loader2 className="w-4 h-4 animate-spin" />
+                                    ) : (
+                                        <RefreshCw className="w-4 h-4" />
+                                    )}
+                                    Regenerate token
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={revokeToken}
+                                    disabled={automationBusy}
+                                    className="bg-red-600 hover:bg-red-700 disabled:bg-gray-400 text-white px-4 py-2 rounded-lg font-semibold text-sm flex items-center justify-center gap-2"
+                                >
+                                    <ShieldOff className="w-4 h-4" />
+                                    Revoke
+                                </button>
+                            </div>
+                        </div>
+                    ) : (
+                        <div className="flex flex-wrap items-center gap-3">
+                            <span className="text-sm text-gray-600">
+                                No automation token yet — scheduled backups are off.
+                            </span>
+                            <button
+                                type="button"
+                                onClick={generateToken}
+                                disabled={automationBusy}
+                                className="bg-blue-600 hover:bg-blue-700 disabled:bg-gray-400 text-white px-4 py-2 rounded-lg font-semibold text-sm flex items-center justify-center gap-2"
+                            >
+                                {automationBusy ? (
+                                    <Loader2 className="w-4 h-4 animate-spin" />
+                                ) : (
+                                    <KeyRound className="w-4 h-4" />
+                                )}
+                                Generate token
+                            </button>
+                        </div>
+                    )}
+
+                    {automationError && (
+                        <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-700">
+                            {automationError}
+                        </div>
+                    )}
+                </div>
+            )}
+
             <div className="bg-teal-50 border border-teal-200 rounded-lg p-4 flex items-start gap-3">
                 <Archive className="w-5 h-5 text-teal-600 flex-shrink-0 mt-0.5" />
                 <div>

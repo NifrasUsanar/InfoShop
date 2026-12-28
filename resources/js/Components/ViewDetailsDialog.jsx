@@ -193,7 +193,7 @@ export default function ViewDetailsDialog({
                                             <TableCell align="left">
                                                 {!payment.parent_id && payment.payment_method !== 'Credit' && (
                                                     <IconButton onClick={() => handleDeletePayment(payment.id)} edge="start" color="error" aria-label="delete">
-                                                        <HighlightOffIcon />
+                                                        <HighlightOffIcon sx={{ fontSize: 22 }} />
                                                     </IconButton>
                                                 )}
                                             </TableCell>

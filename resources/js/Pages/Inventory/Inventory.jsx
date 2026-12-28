@@ -13,7 +13,7 @@ import {
 import FindReplaceIcon from "@mui/icons-material/FindReplace";
 import AddCircleIcon from '@mui/icons-material/AddCircle';
 import HistoryIcon from '@mui/icons-material/History';
-import DeleteIcon from '@mui/icons-material/Delete';
+import DeleteIcon from '@mui/icons-material/HighlightOff';
 import dayjs from "dayjs";
 import Swal from "sweetalert2";
 import axios from "axios";
@@ -51,7 +51,7 @@ const columns = (handleRowClick) => [
                     color="error"
                     onClick={() => { handleRowClick(params.row, "delete_inventory_item") }}
                 >
-                    <DeleteIcon />
+                    <DeleteIcon sx={{ fontSize: 22 }} />
                 </IconButton>
             </Grid>
         ]
@@ -134,9 +134,9 @@ const Inventory = ({ inventory_items, stores }) => {
                 <Grid size={{ xs: 12, sm: 3 }}>
                     <Button
                         variant="contained"
-                        sx={{ height: "100%" }}
+                        sx={{ height: 40 }}
                         startIcon={<AddCircleIcon />}
-                        size="large"
+                        size="small"
                         fullWidth
                         color="success"
                         onClick={() => {
@@ -150,9 +150,9 @@ const Inventory = ({ inventory_items, stores }) => {
                 <Grid size={{ xs: 12, sm: 2 }}>
                     <Button
                         variant="contained"
-                        sx={{ height: "100%" }}
+                        sx={{ height: 40 }}
                         startIcon={<AddCircleIcon />}
-                        size="large"
+                        size="small"
                         fullWidth
                         color="success"
                         onClick={() => { router.get('/inventory-purchase') }}
@@ -163,9 +163,9 @@ const Inventory = ({ inventory_items, stores }) => {
                 <Grid size={{ xs: 8, sm: 2 }}>
                     <Button
                         variant="contained"
-                        sx={{ height: "100%" }}
+                        sx={{ height: 40 }}
                         startIcon={<HistoryIcon />}
-                        size="large"
+                        size="small"
                         fullWidth
                         color="primary"
                         onClick={() => { router.get('/inventory-logs') }}

@@ -25,6 +25,8 @@ import BatchModal from "./Partials/BatchModal";
 import QuantityModal from "./Partials/QuantityModal";
 import CustomPagination from "@/Components/CustomPagination";
 import FilterModal from "@/Components/FilterModal";
+import MasterOnly from "@/Components/MasterOnly";
+import { usePosMode } from "@/hooks/usePosMode";
 import { useState } from "react";
 import numeral from "numeral";
 import { useEffect } from "react";
@@ -79,13 +81,17 @@ const productColumns = (handleProductEdit, onToggleFeatured, onToggleActive, loa
         headerName: "Product Name",
         width: 200,
         renderCell: (params) => (
-            <Link
-                underline="hover"
-                className="hover:underline"
-                href={"/products/" + params.row.id + "/edit"}
+            <MasterOnly
+                fallback={<p className="font-bold">{params.value}</p>}
             >
-                <p className="font-bold">{params.value}</p>
-            </Link>
+                <Link
+                    underline="hover"
+                    className="hover:underline"
+                    href={"/products/" + params.row.id + "/edit"}
+                >
+                    <p className="font-bold">{params.value}</p>
+                </Link>
+            </MasterOnly>
         ),
     },
     {
@@ -99,18 +105,20 @@ const productColumns = (handleProductEdit, onToggleFeatured, onToggleActive, loa
         headerName: "Batch",
         width: 120,
         renderCell: (params) => (
-            <Button
-                onClick={() => handleProductEdit(params.row, "batch")}
-                variant="text"
-                fullWidth
-                sx={{
-                    textAlign: "left",
-                    fontWeight: "bold",
-                    justifyContent: "flex-start",
-                }}
-            >
-                {params.value}
-            </Button>
+            <MasterOnly fallback={params.value}>
+                <Button
+                    onClick={() => handleProductEdit(params.row, "batch")}
+                    variant="text"
+                    fullWidth
+                    sx={{
+                        textAlign: "left",
+                        fontWeight: "bold",
+                        justifyContent: "flex-start",
+                    }}
+                >
+                    {params.value}
+                </Button>
+            </MasterOnly>
         ),
     },
     {
@@ -198,28 +206,32 @@ const productColumns = (handleProductEdit, onToggleFeatured, onToggleActive, loa
                         <QrCode2Icon color="primary" />
                     </Link> */}
                     <Link href={`/product/${params.row.batch_id}/barcode-v2`}>
-                        <Barcode size={24} stroke="#1976d2" />
+                        <Barcode size={22} stroke="#1976d2" />
                     </Link>
                     <Link href={`/quantity/${params.row.stock_id}/log`}>
-                        <HistoryIcon color="primary" />
+                        <HistoryIcon color="primary" sx={{ fontSize: 22 }} />
                     </Link>
                     {params.row.is_active === 1 && (
-                        <IconButton
-                            size="small"
-                            onClick={() => onToggleActive(params.row.batch_id)}
-                            sx={{ cursor: 'pointer' }}
-                        >
-                            <ArchiveX size={24} stroke="#d32f2f" />
-                        </IconButton>
+                        <MasterOnly>
+                            <IconButton
+                                size="small"
+                                onClick={() => onToggleActive(params.row.batch_id)}
+                                sx={{ cursor: 'pointer' }}
+                            >
+                                <ArchiveX size={22} stroke="#d32f2f" />
+                            </IconButton>
+                        </MasterOnly>
                     )}
                     {params.row.is_active === 0 && (
-                        <IconButton
-                            size="small"
-                            onClick={() => onToggleActive(params.row.batch_id)}
-                            sx={{ cursor: 'pointer' }}
-                        >
-                            <ArchiveRestore size={24} stroke="#4caf50" />
-                        </IconButton>
+                        <MasterOnly>
+                            <IconButton
+                                size="small"
+                                onClick={() => onToggleActive(params.row.batch_id)}
+                                sx={{ cursor: 'pointer' }}
+                            >
+                                <ArchiveRestore size={22} stroke="#4caf50" />
+                            </IconButton>
+                        </MasterOnly>
                     )}
                 </Box>
             );
@@ -232,19 +244,21 @@ const productColumns = (handleProductEdit, onToggleFeatured, onToggleActive, loa
         renderCell: (params) => {
             const isLoading = loadingBatchId === params.row.batch_id;
             return (
-                <IconButton
-                    size="small"
-                    disabled={isLoading}
-                    onClick={() => !isLoading && onToggleFeatured(params.row.batch_id, params.value === 1)}
-                >
-                    {isLoading ? (
-                        <CircularProgress size={24} />
-                    ) : params.value === 1 ? (
-                        <StarIcon color="primary" />
-                    ) : (
-                        <StarBorderIcon color="primary" />
-                    )}
-                </IconButton>
+                <MasterOnly fallback={params.value === 1 ? <StarIcon color="primary" /> : <StarBorderIcon color="primary" />}>
+                    <IconButton
+                        size="small"
+                        disabled={isLoading}
+                        onClick={() => !isLoading && onToggleFeatured(params.row.batch_id, params.value === 1)}
+                    >
+                        {isLoading ? (
+                            <CircularProgress size={24} />
+                        ) : params.value === 1 ? (
+                            <StarIcon color="primary" />
+                        ) : (
+                            <StarBorderIcon color="primary" />
+                        )}
+                    </IconButton>
+                </MasterOnly>
             );
         },
     },
@@ -254,6 +268,7 @@ export default function Product({ products, stores, contacts }) {
     const theme = useTheme();
     const isMobile = useMediaQuery(theme.breakpoints.down("sm"));
     const auth = usePage().props.auth.user;
+    const { isClient } = usePosMode();
     const [batchModalOpen, setBatchModalOpen] = useState(false);
     const [quantityModalOpen, setQuantityModalOpen] = useState(false);
     const [selectedBatch, setSelectedBatch] = useState(null);
@@ -281,6 +296,12 @@ export default function Product({ products, stores, contacts }) {
 
     const handleProductEdit = (batchRow, type) => {
         if (type === "batch") {
+            // The batch belongs to the master: a client may look at the
+            // product, but not change its batch.
+            if (isClient) {
+                return;
+            }
+
             // Find the parent product object from the flattened batch row
             const parentProduct = dataProducts.data.find(p => p.id === batchRow.id);
             setSelectedBatch(batchRow);
@@ -551,18 +572,20 @@ export default function Product({ products, stores, contacts }) {
                     </Grid>
 
                     <Grid size={{ xs: 12, sm: 2, md: 2 }}>
-                        <Link href="/products/create">
-                            <Button
-                                size="small"
-                                variant="contained"
-                                color="success"
-                                startIcon={<AddIcon />}
-                                fullWidth
-                                sx={{ minWidth: { xs: '100px', sm: '100px' } }}
-                            >
-                                Add Product
-                            </Button>
-                        </Link>
+                        <MasterOnly>
+                            <Link href="/products/create">
+                                <Button
+                                    size="small"
+                                    variant="contained"
+                                    color="success"
+                                    startIcon={<AddIcon />}
+                                    fullWidth
+                                    sx={{ height: 40, minWidth: { xs: '100px', sm: '100px' } }}
+                                >
+                                    Add Product
+                                </Button>
+                            </Link>
+                        </MasterOnly>
                     </Grid>
                 </Grid>
 

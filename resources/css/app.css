@@ -64,6 +64,24 @@ input[type=number] {
   z-index: 999 !important;
 }
 
+/*
+ * A grid cell is a block box of the height of the row. Plain text in it only
+ * looks centred, because the line-height of the cell is the height of the
+ * row - but a block of its own content (a Chip, a Stack, a Typography) starts
+ * at the top of the cell instead of in the middle of it.
+ *
+ * Letting a cell that holds such content lay it out as a centred row puts
+ * every column of a row on the same line, in every table of the app. The
+ * cells that hold plain text keep the way they are, so that the ellipsis of
+ * a long value still works.
+ */
+.MuiDataGrid-cell:has(> div),
+.MuiDataGrid-cell:has(> p) {
+  display: flex;
+  align-items: center;
+  line-height: inherit;
+}
+
 /* Optional: hide scrollbars completely */
 #receipt-items-table::-webkit-scrollbar {
     display: none;         /* Chrome, Safari */

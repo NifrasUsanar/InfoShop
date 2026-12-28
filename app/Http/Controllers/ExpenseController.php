@@ -6,6 +6,7 @@ use Illuminate\Http\Request;
 use Inertia\Inertia;
 use App\Models\Expense;
 use App\Models\Store;
+use App\Support\Sql;
 
 class ExpenseController extends Controller
 {
@@ -18,7 +19,7 @@ class ExpenseController extends Controller
         }
 
         if (!empty($filters['search_query'])) {
-            $query->where('description', 'like', "%{$filters['search_query']}%");
+            Sql::whereLike($query, 'description', $filters['search_query']);
         }
 
         $results = $query->paginate(25);

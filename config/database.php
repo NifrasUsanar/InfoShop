@@ -37,9 +37,14 @@ return [
             'database' => env('DB_DATABASE', database_path('database.sqlite')),
             'prefix' => '',
             'foreign_key_constraints' => env('DB_FOREIGN_KEYS', true),
-            'busy_timeout' => null,
-            'journal_mode' => null,
-            'synchronous' => null,
+            // A shop on SQLite has one writer. The busy timeout makes the
+            // others wait for it instead of failing at once, the write-ahead
+            // log keeps the readers going while a sale is written, and
+            // NORMAL synchronous is the usual speed/durability trade-off for
+            // a point of sale (the WAL keeps the data safe enough).
+            'busy_timeout' => env('DB_BUSY_TIMEOUT', 5000),
+            'journal_mode' => env('DB_JOURNAL_MODE', 'WAL'),
+            'synchronous' => env('DB_SYNCHRONOUS', 'NORMAL'),
         ],
 
         'mysql' => [

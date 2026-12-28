@@ -67,7 +67,7 @@ const columns = (handleRowClick) => [
                     </IconButton>
                 </Link>
                 <IconButton sx={{ ml: '0.3rem' }} color="error" onClick={() => handleRowClick(params.row, "delete_quotation")}>
-                    <DeleteIcon />
+                    <DeleteIcon sx={{ fontSize: 22 }} />
                 </IconButton>
             </>
         ),
@@ -168,6 +168,7 @@ export default function Quotation({ quotations }) {
                     <TextField
                         label="Search..."
                         placeholder="Start typing..."
+                        size="small"
                         fullWidth
                     />
                 </Grid>
@@ -175,9 +176,9 @@ export default function Quotation({ quotations }) {
                     <Button
                         variant="contained"
                         onClick={() => router.visit("/pos")}
-                        sx={{ height: "100%" }}
+                        sx={{ height: 40 }}
                         startIcon={<AddCircleIcon />}
-                        size="large"
+                        size="small"
                         fullWidth
                         color="success"
                     >

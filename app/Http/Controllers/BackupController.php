@@ -2,20 +2,17 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Setting;
+use App\Support\BackupArchive;
 use Carbon\Carbon;
-use FilesystemIterator;
-use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
-use RecursiveDirectoryIterator;
-use RecursiveIteratorIterator;
-use ZipArchive;
 
 class BackupController extends Controller
 {
-    private const MAX_BACKUPS = 100;
     public function download(string $file)
     {
         $fileName = $this->sanitizeBackupName($file);
@@ -39,15 +36,85 @@ class BackupController extends Controller
     {
         $this->guardAutomationToken($request);
 
-        [$storagePath, $zipFileName] = $this->generateAndStoreBackup();
+        $lock = Cache::lock('backups.automation', 1800);
 
-        return response()->json([
-            'success' => true,
-            'filename' => $zipFileName,
-            'path' => $storagePath,
-            'download_url' => route('backups.download', ['file' => $zipFileName], false),
-            'generated_at' => now()->toIso8601String(),
+        if (! $lock->get()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'A backup is already running.',
+            ], 409);
+        }
+
+        try {
+            [$storagePath, $zipFileName] = $this->generateAndStoreBackup();
+
+            return response()->json([
+                'success' => true,
+                'filename' => $zipFileName,
+                'path' => $storagePath,
+                'download_url' => route('backups.download', ['file' => $zipFileName], false),
+                'generated_at' => now()->toIso8601String(),
+            ]);
+        } catch (\Throwable $e) {
+            Log::error('Automated backup failed', ['error' => $e->getMessage()]);
+
+            return response()->json([
+                'success' => false,
+                'message' => 'The backup could not be created.',
+            ], 500);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
+     * The backup automation state for the admin panel.
+     */
+    public function automationToken()
+    {
+        return response()->json($this->automationState());
+    }
+
+    /**
+     * Generates a fresh backup token. The previous URL stops working at once.
+     */
+    public function generateAutomationToken()
+    {
+        $token = bin2hex(random_bytes(32));
+
+        Setting::setBackupToken($token);
+
+        return response()->json($this->automationState() + [
+            'message' => 'A new backup token was generated.',
         ]);
+    }
+
+    /**
+     * Disables the automated backup URL.
+     */
+    public function revokeAutomationToken()
+    {
+        Setting::setBackupToken(null);
+
+        return response()->json($this->automationState() + [
+            'message' => 'The backup token was revoked.',
+        ]);
+    }
+
+    /**
+     * @return array{enabled: bool, token: ?string, url: ?string}
+     */
+    protected function automationState(): array
+    {
+        $token = Setting::getBackupToken();
+
+        return [
+            'enabled' => $token !== null,
+            'token' => $token,
+            'url' => $token !== null
+                ? url('/automation/backup/run') . '?token=' . rawurlencode($token)
+                : null,
+        ];
     }
 
     public function listBackups()
@@ -95,7 +162,7 @@ class BackupController extends Controller
 
     protected function guardAutomationToken(Request $request): void
     {
-        $expected = (string) env('INFOSHOP_TOKEN');
+        $expected = Setting::getBackupToken();
         $provided = (string) ($request->header('X-Infoshop-Token') ?? $request->query('token'));
 
         if (empty($expected) || empty($provided) || ! hash_equals($expected, $provided)) {
@@ -105,94 +172,19 @@ class BackupController extends Controller
 
     /**
      * Generate a database backup ZIP and return [temporary_path, filename].
+     *
+     * MySQL/MariaDB gets the SQL dump it always had; SQLite gets a copy of
+     * the database file itself (the documented restore path) after the
+     * write-ahead log has been merged. Uploads ride along in both cases.
      */
     protected function createBackupZip(): array
     {
-        $dbName = env('DB_DATABASE');
-        $tables = DB::select('SHOW TABLES');
-        $tableKey = 'Tables_in_' . $dbName;
-
-        $sql = '';
-
-        foreach ($tables as $table) {
-            $tableName = $table->$tableKey;
-
-            $sql .= "DROP TABLE IF EXISTS `{$tableName}`;\n";
-
-            $createTable = DB::select("SHOW CREATE TABLE `{$tableName}`");
-            $sql .= $createTable[0]->{'Create Table'} . ";\n\n";
-
-            $rows = DB::table($tableName)->get();
-            foreach ($rows as $row) {
-                $row = (array) $row;
-                $columns = implode('`,`', array_keys($row));
-                $values = implode("','", array_map(static fn ($value) => addslashes($value), $row));
-                $sql .= "INSERT INTO `{$tableName}` (`{$columns}`) VALUES ('{$values}');\n";
-            }
-            $sql .= "\n\n";
-        }
-
-        $timestamp = date('Y-m-d_H-i-s');
-        $zipFileName = 'infoshop-backup-' . $timestamp . '.zip';
-        $tmpZipPath = storage_path(Str::random(16) . '.zip');
-        $sqlFileName = 'database-' . $timestamp . '.sql';
-
-        $zip = new ZipArchive();
-        if ($zip->open($tmpZipPath, ZipArchive::CREATE) !== true) {
-            abort(500, 'Unable to create backup archive.');
-        }
-
-        $zip->addFromString($sqlFileName, $sql);
-
-        $uploadsPath = storage_path('app/public/uploads');
-        if (is_dir($uploadsPath)) {
-            $this->addDirectoryToZip($zip, $uploadsPath, 'uploads');
-        }
-
-        $zip->close();
-
-        return [$tmpZipPath, $zipFileName];
+        return BackupArchive::create();
     }
 
     protected function generateAndStoreBackup(): array
     {
-        [$tmpZipPath, $zipFileName] = $this->createBackupZip();
-        $storagePath = $this->storeBackupFile($tmpZipPath, $zipFileName);
-
-        return [$storagePath, $zipFileName];
-    }
-
-    protected function storeBackupFile(string $tmpZipPath, string $zipFileName): string
-    {
-        $disk = Storage::disk('local');
-        $disk->makeDirectory('backups');
-        $storagePath = "backups/{$zipFileName}";
-
-        $stream = fopen($tmpZipPath, 'r');
-        $disk->put($storagePath, $stream);
-        if (is_resource($stream)) {
-            fclose($stream);
-        }
-        @unlink($tmpZipPath);
-
-        $this->enforceBackupLimit($disk);
-
-        return $storagePath;
-    }
-
-    protected function enforceBackupLimit(FilesystemAdapter $disk): void
-    {
-        $files = collect($disk->files('backups'))
-            ->filter(fn ($path) => Str::endsWith($path, '.zip'))
-            ->sortBy(fn ($path) => $disk->lastModified($path))
-            ->values();
-
-        while ($files->count() > self::MAX_BACKUPS) {
-            $oldest = $files->shift();
-            if ($oldest) {
-                $disk->delete($oldest);
-            }
-        }
+        return BackupArchive::createAndStore();
     }
 
     protected function absoluteStoragePath(string $relativePath): string
@@ -228,38 +220,4 @@ class BackupController extends Controller
         return round($bytes, 2) . ' PB';
     }
 
-    protected function addDirectoryToZip(ZipArchive $zip, string $directory, string $basePath): void
-    {
-        $normalizedBase = trim(str_replace('\\', '/', $basePath), '/');
-        if ($normalizedBase !== '' && $zip->locateName($normalizedBase . '/') === false) {
-            $zip->addEmptyDir($normalizedBase);
-        }
-
-        $iterator = new RecursiveIteratorIterator(
-            new RecursiveDirectoryIterator($directory, FilesystemIterator::SKIP_DOTS),
-            RecursiveIteratorIterator::SELF_FIRST
-        );
-
-        foreach ($iterator as $fileInfo) {
-            if ($iterator->getDepth() === 0 && $fileInfo->isDir()) {
-                continue;
-            }
-
-            $subPath = str_replace('\\', '/', $iterator->getSubPathName());
-            if ($subPath === '') {
-                $subPath = $fileInfo->getFilename();
-            }
-
-            $zipPath = $normalizedBase === '' ? $subPath : $normalizedBase . '/' . $subPath;
-
-            if ($fileInfo->isDir()) {
-                if ($zip->locateName($zipPath . '/') === false) {
-                    $zip->addEmptyDir($zipPath);
-                }
-                continue;
-            }
-
-            $zip->addFile($fileInfo->getPathname(), $zipPath);
-        }
-    }
 }

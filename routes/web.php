@@ -11,6 +11,9 @@ use App\Http\Controllers\ProductController;
 use App\Http\Controllers\StoreController;
 use App\Http\Controllers\CollectionController;
 use App\Http\Controllers\POSController;
+use App\Http\Controllers\PosSyncController;
+use App\Http\Controllers\ClientController;
+use App\Http\Controllers\SyncStatusController;
 use App\Http\Controllers\ContactController;
 use App\Http\Controllers\SaleController;
 use App\Http\Controllers\PurchaseController;
@@ -55,8 +58,8 @@ Route::get('/pending-sales-receipt/{key}', [SaleController::class, 'pendingSales
 
 Route::get('/version', [UpgradeController::class, 'checkVersion']);
 
-// Automated Backup Endpoint for external schedulers
-// http://localhost:8000/automation/backup/run?token=[xxxxxxxxxxxxxxxxxxxx] | token is defined in .env as INFOSHOP_TOKEN
+// Automated Backup Endpoint for external schedulers (cron.org, cron).
+// The token is generated in Maintenance -> Backup Files on the master.
 Route::match(['get', 'post'], '/automation/backup/run', [BackupController::class, 'automation'])
     ->middleware('throttle:5,1')
     ->name('automation.backup');
@@ -78,23 +81,13 @@ Route::middleware(['auth'])->group(function () {
     Route::post('/change-store', [StoreController::class, 'changeSelectedStore'])->name('change.store');
 
     Route::get('/collections', [CollectionController::class, 'index'])->name('collection');
-    Route::post('/collection', [CollectionController::class, 'store']);
-    Route::post('/collection/{id}', [CollectionController::class, 'update']);
-    Route::delete('/collections/{id}', [CollectionController::class, 'destroy']);
-    Route::post('/collections/quick-create', [CollectionController::class, 'quickCreate'])->name('collections.quick-create');
 
     Route::get('/products', [ProductController::class, 'index'])->name('products.index');
     Route::get('/products/create', [ProductController::class, 'create'])->name('products.create');
     Route::get('/products/{id}/edit', [ProductController::class, 'find'])->name('products.find');
-    Route::post('/products', [ProductController::class, 'store'])->name('products.store');
-    Route::post('/products/{id}', [ProductController::class, 'update'])->name('products.update');
     Route::get('/products/search', [ProductController::class, 'searchProduct'])->name('products.search');
-    Route::post('/storebatch', [ProductController::class, 'storeNewBatch'])->name('products.newbatch');
+    // A lookup, not a write: it only reports whether a batch already exists.
     Route::post('/checkBatch', [ProductController::class, 'checkBatch'])->name('products.checkbatch');
-    Route::post('/productbatch/{id}', [ProductController::class, 'updateBatch'])->name('products.updatebatch');
-    Route::post('/productbatch/{batch_id}/toggle-featured', [ProductController::class, 'toggleFeatured'])->name('products.toggle-featured');
-    Route::post('/productbatch/{batch_id}/toggle-active', [ProductController::class, 'toggleActive'])->name('products.toggle-active');
-    Route::delete('/productbatch/{batch_id}', [ProductController::class, 'deleteBatch'])->name('products.delete-batch');
     Route::get('/getproducts/{store_id}', [ProductController::class, 'getProductsResponse'])->name('products.getproducts');
     Route::get('/product/{batch_id}/barcode', [ProductController::class, 'getBarcode'])->name('products.barcode');
     Route::get('/product/{batch_id}/barcode-v2', [ProductController::class, 'barcodeV2'])->name('products.barcode-v2');
@@ -104,10 +97,43 @@ Route::middleware(['auth'])->group(function () {
     Route::get('/pos/{sale_id}/return', [POSController::class, 'returnIndex'])->name('pos.return');
     Route::post('/pos/checkout', [POSController::class, 'checkout'])->name('pos.checkout');
     Route::post('/pos/filter', [POSController::class, 'getProductsByFilter']);
+    Route::post('/pos/register', [POSController::class, 'switchRegister'])->name('pos.register');
     Route::get('/pos/{id}/edit', [POSController::class, 'editSale'])->name('pos.edit');
+
+    // The counter's view on the replication: what is still waiting, and a sync
+    // the cashier starts by hand.
+    Route::get('/pos-sync/status', [PosSyncController::class, 'status'])->name('pos-sync.status');
+    Route::post('/pos-sync/sync', [PosSyncController::class, 'sync'])->name('pos-sync.sync');
+
+    // The master's page of its counters. Master only: a counter has no counters.
+    Route::middleware(['pos.master', 'pos.till-admin'])->group(function () {
+        Route::get('/clients', [ClientController::class, 'index'])->name('clients.index');
+        Route::post('/clients', [ClientController::class, 'store'])->name('clients.store');
+        Route::post('/clients/shop-url', [ClientController::class, 'saveShopUrl'])->name('clients.shop-url');
+        Route::post('/clients/{id}/rotate', [ClientController::class, 'rotate'])->name('clients.rotate');
+        Route::post('/clients/{id}/revoke', [ClientController::class, 'revoke'])->name('clients.revoke');
+        Route::post('/clients/{id}/restore', [ClientController::class, 'restore'])->name('clients.restore');
+        Route::post('/clients/{id}/rename', [ClientController::class, 'rename'])->name('clients.rename');
+    });
+
+    // The backup automation token is an administrator's secret: only an admin
+    // may see, generate or revoke it. Both the master and a counter run their
+    // own backup, so this is not master-only.
+    Route::middleware(['pos.till-admin'])->group(function () {
+        Route::get('/api/backups/automation-token', [BackupController::class, 'automationToken'])->name('backups.automation-token');
+        Route::post('/api/backups/automation-token', [BackupController::class, 'generateAutomationToken'])->name('backups.automation-token.generate');
+        Route::delete('/api/backups/automation-token', [BackupController::class, 'revokeAutomationToken'])->name('backups.automation-token.revoke');
+    });
+
+    // The counter's own page on the replication: what is waiting, what the
+    // master refused, and what the rounds did.
+    Route::get('/sync', [SyncStatusController::class, 'index'])->name('sync.index');
+    Route::post('/sync/retry', [SyncStatusController::class, 'retry'])->name('sync.retry');
 
     Route::get('/customers', [ContactController::class, 'index'])->defaults('type', 'customer')->name('customers.index');
     Route::get('/vendors', [ContactController::class, 'index'])->defaults('type', 'vendor')->name('vendors.index');
+    // A counter creates its own contacts - a walk-in customer of a sale - and
+    // they go up to the master with the sale.
     Route::post('/contact', [ContactController::class, 'store'])->name('contacts.store');
     Route::post('/contact/{id}', [ContactController::class, 'update'])->name('contacts.update');
     Route::delete('/contact/{id}', [ContactController::class, 'destroy'])->name('contacts.destroy');
@@ -120,7 +146,6 @@ Route::middleware(['auth'])->group(function () {
 
     Route::get('/purchases', [PurchaseController::class, 'index'])->name('purchases.index');
     Route::get('/purchase/create', [PurchaseController::class, 'create'])->name('purchases.create');
-    Route::post('/purchase/store', [PurchaseController::class, 'store'])->name('purchases.store');
 
     Route::post('/quantity/store', [QuantityController::class, 'store'])->name('quantity.store');
     Route::get('/quantity/{stock_id}/log', [QuantityController::class, 'getAdjustmentsLog']);
@@ -134,29 +159,20 @@ Route::middleware(['auth'])->group(function () {
     Route::post('/getorderdetails/{type}', [ReportController::class, 'viewOrderDetails']); //It will be purchases or sales
 
     Route::get('/settings', [SettingController::class, 'index'])->name('settings.index');
-    Route::post('/settings-update', [SettingController::class, 'update'])->name('settings.update');
     Route::get('/settings/quote-template', [SettingController::class, 'quoteTemplate']);
     Route::get('/settings/receipt-template', [SettingController::class, 'receiptTemplate']);
     Route::get('/settings/barcode-template', [SettingController::class, 'barcodeTemplate']);
-    Route::post('/settings/save-template', [SettingController::class, 'updateTemplate']);
     Route::get('/settings/custom-css', [SettingController::class, 'customCSS']);
-    Route::post('/settings/custom-css', [SettingController::class, 'updateCustomCSS']);
-    Route::post('/settings/module/{action}', [SettingController::class, 'updateModule']);
     Route::post('/settings/get-template', [SettingController::class, 'getTemplate'])->name('settings.gettemplate');
-    Route::post('/settings/save-template', [SettingController::class, 'saveTemplate'])->name('settings.savetemplate');
 
     Route::get('/api/barcode-template', [SettingController::class, 'getBarcodeTemplate'])->name('barcode.template.get');
-    Route::post('/api/barcode-template', [SettingController::class, 'saveBarcodeTemplate'])->name('barcode.template.save');
     Route::post('/api/barcode-template/preview', [SettingController::class, 'renderBarcodeTemplatePreview'])->name('barcode.template.preview');
 
     Route::get('/charges', [ChargeController::class, 'index'])->name('charges.index');
-    Route::post('/charges', [ChargeController::class, 'store'])->name('charges.store');
-    Route::put('/charges/{charge}', [ChargeController::class, 'update'])->name('charges.update');
-    Route::delete('/charges/{charge}', [ChargeController::class, 'destroy'])->name('charges.destroy');
+    // The charges the POS page can add to a sale.
+    Route::get('/api/charges/active', [ChargeController::class, 'active'])->name('charges.active');
 
     Route::get('/expenses', [ExpenseController::class, 'index'])->name('expenses.index');
-    Route::post('/expense', [ExpenseController::class, 'store'])->name('expenses.store');
-    Route::post('/expense/{id}/delete', [ExpenseController::class, 'delete'])->name('expenses.delete');
 
     Route::get('/employees', [EmployeeController::class, 'index'])->name('employees.index');
     Route::post('/employee', [EmployeeController::class, 'store'])->name('employees.store');
@@ -171,12 +187,7 @@ Route::middleware(['auth'])->group(function () {
     Route::get('/employee-balance-log', [EmployeeBalanceController::class, 'balanceLog']);
 
     Route::get('/users', [UserController::class, 'index'])->name('users.index');
-    Route::post('/user', [UserController::class, 'store'])->name('user.store');
     Route::get('/user/role', [UserController::class, 'userRole'])->name('user.role');
-    Route::post('/user/role', [UserController::class, 'storeRole'])->name('user.storeRole');
-    Route::post('/user/{roleId}/role', [UserController::class, 'updateRole'])->name('user.updateRole');
-    Route::post('/user/{id}', [UserController::class, 'update'])->name('user.update');
-    Route::post('/users/{id}/deactivate', [UserController::class, 'userDeactivate'])->name('user.deactivate');
 
     // Route::get('reports/daily',[ReportController::class, 'getDailyReport'])->name('reports.daily');
     Route::get('reports/dailycash', [ReportController::class, 'getDailyCashReport'])->name('reports.dailycash');
@@ -266,6 +277,65 @@ Route::get('/update', [UpgradeController::class, 'showUploadForm'])->name('uploa
     Route::get('/activity-log', [ActivityLogController::class, 'index'])->name('activity-log.index');
     Route::get('/activity-log/prune-count', [ActivityLogController::class, 'pruneCount'])->name('activity-log.prune-count');
     Route::post('/activity-log/prune', [ActivityLogController::class, 'prune'])->name('activity-log.prune');
+
+    /*
+    |--------------------------------------------------------------------------
+    | Master-only writes
+    |--------------------------------------------------------------------------
+    |
+    | A client mirrors these tables from its master: it shows them, it reads
+    | them, but it may not change them - the master owns that data and the
+    | next pull would overwrite whatever the counter wrote.
+    |
+    | Sales are the one thing a client creates, so they are not in this group.
+    | The sections are the ones listed in config/pos.php under
+    | pos.master_only_sections.
+    |
+    */
+
+    Route::middleware('pos.master')->group(function () {
+        // Products
+        Route::post('/products', [ProductController::class, 'store'])->name('products.store');
+        Route::post('/products/{id}', [ProductController::class, 'update'])->name('products.update');
+        Route::post('/storebatch', [ProductController::class, 'storeNewBatch'])->name('products.newbatch');
+        Route::post('/productbatch/{id}', [ProductController::class, 'updateBatch'])->name('products.updatebatch');
+        Route::post('/productbatch/{batch_id}/toggle-featured', [ProductController::class, 'toggleFeatured'])->name('products.toggle-featured');
+        Route::post('/productbatch/{batch_id}/toggle-active', [ProductController::class, 'toggleActive'])->name('products.toggle-active');
+        Route::delete('/productbatch/{batch_id}', [ProductController::class, 'deleteBatch'])->name('products.delete-batch');
+
+        // Collections
+        Route::post('/collection', [CollectionController::class, 'store']);
+        Route::post('/collection/{id}', [CollectionController::class, 'update']);
+        Route::delete('/collections/{id}', [CollectionController::class, 'destroy']);
+        Route::post('/collections/quick-create', [CollectionController::class, 'quickCreate'])->name('collections.quick-create');
+
+        // Purchases
+        Route::post('/purchase/store', [PurchaseController::class, 'store'])->name('purchases.store');
+
+        // Settings
+        Route::post('/settings-update', [SettingController::class, 'update'])->name('settings.update');
+        Route::post('/settings/save-template', [SettingController::class, 'updateTemplate']);
+        Route::post('/settings/save-template', [SettingController::class, 'saveTemplate'])->name('settings.savetemplate');
+        Route::post('/settings/custom-css', [SettingController::class, 'updateCustomCSS']);
+        Route::post('/settings/module/{action}', [SettingController::class, 'updateModule']);
+        Route::post('/api/barcode-template', [SettingController::class, 'saveBarcodeTemplate'])->name('barcode.template.save');
+
+        // Charges
+        Route::post('/charges', [ChargeController::class, 'store'])->name('charges.store');
+        Route::put('/charges/{charge}', [ChargeController::class, 'update'])->name('charges.update');
+        Route::delete('/charges/{charge}', [ChargeController::class, 'destroy'])->name('charges.destroy');
+
+        // Expenses
+        Route::post('/expense', [ExpenseController::class, 'store'])->name('expenses.store');
+        Route::post('/expense/{id}/delete', [ExpenseController::class, 'delete'])->name('expenses.delete');
+
+        // Users and roles
+        Route::post('/user', [UserController::class, 'store'])->name('user.store');
+        Route::post('/user/role', [UserController::class, 'storeRole'])->name('user.storeRole');
+        Route::post('/user/{roleId}/role', [UserController::class, 'updateRole'])->name('user.updateRole');
+        Route::post('/user/{id}', [UserController::class, 'update'])->name('user.update');
+        Route::post('/users/{id}/deactivate', [UserController::class, 'userDeactivate'])->name('user.deactivate');
+    });
 });
 
 require __DIR__ . '/auth.php';

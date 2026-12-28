@@ -21,6 +21,7 @@ import numeral from "numeral";
 import AddPaymentDialog from "@/Components/AddPaymentDialog";
 import ViewDetailsDialog from "@/Components/ViewDetailsDialog";
 import CustomPagination from "@/Components/CustomPagination";
+import MasterOnly from "@/Components/MasterOnly";
 
 const columns = (handleRowClick) => [
     { field: "id", headerName: "ID", width: 80 },
@@ -136,7 +137,7 @@ export default function Purchases({ purchases, contacts }) {
         );
     };
 
-    const handleSearchChange = (e) => {
+    const handleSearchChange = (input) => {
         if (input?.target) {
             // Handle regular inputs (e.g., TextField)
             const { name, value } = input.target;
@@ -168,9 +169,19 @@ export default function Purchases({ purchases, contacts }) {
                         className="w-full"
                         placeholder="Select a contact..."
                         styles={{
-                            control: (baseStyles, state) => ({
+                            control: (baseStyles) => ({
                                 ...baseStyles,
-                                height: "55px",
+                                minHeight: "40px",
+                                height: "40px",
+                            }),
+                            valueContainer: (baseStyles) => ({
+                                ...baseStyles,
+                                paddingTop: 0,
+                                paddingBottom: 0,
+                            }),
+                            indicatorsContainer: (baseStyles) => ({
+                                ...baseStyles,
+                                height: "40px",
                             }),
                         }}
                         options={contacts}
@@ -234,15 +245,18 @@ export default function Purchases({ purchases, contacts }) {
                     />
                 </Grid>
 
-                <Link href="/purchase/create">
-                    <Button
-                        variant="contained"
-                        size="large"
-                        startIcon={<AddIcon />}
-                    >
-                        Add Purchase
-                    </Button>
-                </Link>
+                <MasterOnly>
+                    <Link href="/purchase/create">
+                        <Button
+                            variant="contained"
+                            size="small"
+                            startIcon={<AddIcon />}
+                            sx={{ height: 40 }}
+                        >
+                            Add Purchase
+                        </Button>
+                    </Link>
+                </MasterOnly>
 
                 <Box
                     className="py-6 w-full"

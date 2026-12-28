@@ -10,6 +10,7 @@ import Typography from '@mui/material/Typography';
 import { DataGrid} from '@mui/x-data-grid';
 
 import FormDialog from './UserFormDialog';
+import MasterOnly from '@/Components/MasterOnly';
 import Swal from 'sweetalert2';
 import { X } from 'lucide-react';
 
@@ -36,14 +37,16 @@ import { X } from 'lucide-react';
      },
      {field: "action", headerName: "Actions", width: 100,
       renderCell: (params) => (
-        <IconButton
-          onClick={() => handleAction(params.row, 'deactivate')}
-          variant="contained"
-          color='error'
-          sx={{fontWeight:'bold'}}
-        >
-          <X />
-        </IconButton>
+        <MasterOnly>
+          <IconButton
+            onClick={() => handleAction(params.row, 'deactivate')}
+            variant="contained"
+            color='error'
+            sx={{fontWeight:'bold'}}
+          >
+            <X />
+          </IconButton>
+        </MasterOnly>
       ),
      }
   ];
@@ -108,7 +111,9 @@ import { X } from 'lucide-react';
             <Head title="User" />
                 <Grid container spacing={2} sx={{ alignItems: 'center', width: "100%" }}>
                     <Grid size={12} container sx={{ justifyContent: 'end' }}>
-                        <Button variant="contained" startIcon={<AddIcon />} onClick={handleClickOpen}>Add User</Button>
+                        <MasterOnly>
+                            <Button variant="contained" startIcon={<AddIcon />} onClick={handleClickOpen}>Add User</Button>
+                        </MasterOnly>
                     </Grid>
 
                     <Box className='py-6 w-full' sx={{display: 'grid', gridTemplateColumns: '1fr'}}>

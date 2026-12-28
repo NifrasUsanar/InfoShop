@@ -4,7 +4,7 @@ import axios from 'axios';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, Link, router } from '@inertiajs/react';
 import Grid from '@mui/material/Grid';
-import { Button, Box, TextField, IconButton, Alert, AlertTitle, Tooltip } from '@mui/material';
+import { Button, Box, TextField, IconButton, Alert, AlertTitle, Tooltip, Menu, MenuItem, ListItemIcon, ListItemText } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import PrintIcon from "@mui/icons-material/Print";
 import HourglassTopIcon from '@mui/icons-material/HourglassTop';
@@ -14,16 +14,20 @@ import FormDialog from './Partial/FormDialog';
 import CustomPagination from '@/Components/CustomPagination';
 import AddPaymentDialog from '@/Components/AddPaymentDialog';
 import PaymentsIcon from "@mui/icons-material/Payments";
-import { CircleXIcon } from 'lucide-react';
+import DeleteIcon from '@mui/icons-material/HighlightOff';
+import MoreVertIcon from '@mui/icons-material/MoreVert';
 import PendingActionsIcon from '@mui/icons-material/PendingActions';
 import Swal from 'sweetalert2';
 
 import { useTheme } from "@mui/material/styles";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import MobileContactsList from './Partial/MobileContactsList';
+import { usePosMode } from '@/hooks/usePosMode';
 
-const columns = (handleRowClick, handleDelete) => [
-    { field: 'id', headerName: 'ID', width: 80 },
+const columns = (handleRowClick, handleDelete, isClient, openMenu) => [
+    // A counter's own customers use a local id (1000000000...) until the master
+    // has them. That number means nothing to the shop, so it is not shown there.
+    ...(isClient ? [] : [{ field: 'id', headerName: 'ID', width: 80 }]),
     {
         field: 'name', headerName: 'Name', width: 200,
         renderCell: (params) => (
@@ -58,60 +62,20 @@ const columns = (handleRowClick, handleDelete) => [
     {
         field: "action",
         headerName: "Actions",
-        width: 220,
-        renderCell: (params) => {
-            const basePath = params.row.type === 'vendor' ? '/purchases' : '/sales';
-            const paymentsPath = params.row.type === 'vendor' ? '/purchases' : '/sales';
-            return (
-                <>
-                    <Link href={"/reports/" + params.row.id + '/' + params.row.type}>
-                        <Tooltip title="REPORT">
-                            <IconButton color="primary">
-                                <PrintIcon />
-                            </IconButton>
-                        </Tooltip>
-                    </Link>
-
-                    {params.row.type === "customer" && (
-                        <Link href={"/pending-sales-receipt/" + params.row.id}>
-                            <Tooltip title="PENDING RECEIPT">
-                                <IconButton color="primary">
-                                    <PendingActionsIcon />
-                                </IconButton>
-                            </Tooltip>
-
-                        </Link>
-                    )}
-
-                    {/* Sales or Purchase Link */}
-                    <Link href={`${basePath}?contact_id=${params.row.id}&end_date=&query=&start_date=&status=pending&store=0`}>
-                        <Tooltip title="CREDIT SALE">
-                            <IconButton color="alert">
-                                <HourglassTopIcon />
-                            </IconButton>
-                        </Tooltip>
-                    </Link>
-
-                    {/* Sales or Purchase Link */}
-                    <Link href={`/payments${basePath}?contact_id=${params.row.id}&store=0`}>
-                        <Tooltip title="PAYMENTS">
-                            <IconButton color="success">
-                                <PaymentsIcon />
-                            </IconButton>
-                        </Tooltip>
-                    </Link>
-
-                    <Tooltip title="DELETE">
-                        <IconButton
-                            color="error"
-                            onClick={() => handleDelete(params.row.id, params.row.name)}
-                        >
-                            <CircleXIcon />
-                        </IconButton>
-                    </Tooltip>
-                </>
-            )
-        },
+        width: 90,
+        sortable: false,
+        filterable: false,
+        renderCell: (params) => (
+            <Tooltip title="Options">
+                <IconButton
+                    color="primary"
+                    aria-label="Contact actions"
+                    onClick={(event) => openMenu(event.currentTarget, params.row)}
+                >
+                    <MoreVertIcon />
+                </IconButton>
+            </Tooltip>
+        ),
     },
 ];
 
@@ -122,9 +86,22 @@ export default function Contact({ contacts, type, stores }) {
 
     const [dataContacts, setDataContacts] = useState(contacts);
     const [totalBalance, setTotalBalance] = useState(0);
+    const [menuAnchor, setMenuAnchor] = useState(null);
+    const [menuContact, setMenuContact] = useState(null);
+
+    const openMenu = (anchor, contact) => {
+        setMenuAnchor(anchor);
+        setMenuContact(contact);
+    };
+
+    const closeMenu = () => {
+        setMenuAnchor(null);
+        setMenuContact(null);
+    };
 
     const theme = useTheme();
     const isMobile = useMediaQuery(theme.breakpoints.down("sm"));
+    const { isClient } = usePosMode();
 
     const [searchTerms, setSearchTerms] = useState({
         per_page: 100,
@@ -227,6 +204,69 @@ export default function Contact({ contacts, type, stores }) {
             {/* Capitalize first letter of type and add s at the end */}
             <Head title={type[0].toUpperCase() + type.slice(1) + "s"} />
 
+            <Menu
+                anchorEl={menuAnchor}
+                open={Boolean(menuAnchor)}
+                onClose={closeMenu}
+            >
+                {menuContact && (() => {
+                    const basePath = menuContact.type === "vendor" ? "/purchases" : "/sales";
+
+                    return [
+                        <MenuItem
+                            key="report"
+                            component={Link}
+                            href={"/reports/" + menuContact.id + "/" + menuContact.type}
+                            onClick={closeMenu}
+                        >
+                            <ListItemIcon><PrintIcon sx={{ fontSize: 22, color: "primary.main" }} /></ListItemIcon>
+                            <ListItemText>Report</ListItemText>
+                        </MenuItem>,
+                        menuContact.type === "customer" ? (
+                            <MenuItem
+                                key="pending-receipt"
+                                component={Link}
+                                href={"/pending-sales-receipt/" + menuContact.id}
+                                onClick={closeMenu}
+                            >
+                                <ListItemIcon><PendingActionsIcon sx={{ fontSize: 22, color: "warning.main" }} /></ListItemIcon>
+                                <ListItemText>Pending Receipt</ListItemText>
+                            </MenuItem>
+                        ) : null,
+                        <MenuItem
+                            key="credit-sale"
+                            component={Link}
+                            href={`${basePath}?contact_id=${menuContact.id}&end_date=&query=&start_date=&status=pending&store=0`}
+                            onClick={closeMenu}
+                        >
+                            <ListItemIcon><HourglassTopIcon sx={{ fontSize: 22, color: "info.main" }} /></ListItemIcon>
+                            <ListItemText>Credit Sale</ListItemText>
+                        </MenuItem>,
+                        <MenuItem
+                            key="payments"
+                            component={Link}
+                            href={`/payments${basePath}?contact_id=${menuContact.id}&store=0`}
+                            onClick={closeMenu}
+                        >
+                            <ListItemIcon><PaymentsIcon sx={{ fontSize: 22, color: "success.main" }} /></ListItemIcon>
+                            <ListItemText>Payments</ListItemText>
+                        </MenuItem>,
+                        <MenuItem
+                            key="delete"
+                            onClick={() => {
+                                const contact = menuContact;
+                                closeMenu();
+                                handleDelete(contact.id, contact.name);
+                            }}
+                            sx={{ color: "error.main" }}
+                        >
+                            <ListItemIcon sx={{ color: "error.main" }}><DeleteIcon sx={{ fontSize: 22, color: "error.main" }} /></ListItemIcon>
+                            <ListItemText>Delete</ListItemText>
+                        </MenuItem>,
+                    ];
+                })()}
+            </Menu>
+
             <Grid
                 container
                 spacing={2}
@@ -269,6 +309,7 @@ export default function Contact({ contacts, type, stores }) {
                             onClick={handleClickOpen}
                             fullWidth
                             size="small"
+                            sx={{ height: 40 }}
                             color="success"
                         >
                             Add {type[0].toUpperCase() + type.slice(1)}
@@ -284,7 +325,7 @@ export default function Contact({ contacts, type, stores }) {
                     >
                         <DataGrid
                             rows={dataContacts.data}
-                            columns={columns(handleRowClick, handleDelete)}
+                            columns={columns(handleRowClick, handleDelete, isClient, openMenu)}
                             getRowId={(row) => row.id}
                             slotProps={{
                                 toolbar: {

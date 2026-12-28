@@ -64,6 +64,7 @@ export default function Summaries() {
                             name="start_date"
                             placeholder="Start Date"
                             type="date"
+                            size="small"
                             fullWidth
                             slotProps={{
                                 inputLabel: {
@@ -82,6 +83,7 @@ export default function Summaries() {
                             name="end_date"
                             placeholder="End Date"
                             type="date"
+                            size="small"
                             fullWidth
                             slotProps={{
                                 inputLabel: {

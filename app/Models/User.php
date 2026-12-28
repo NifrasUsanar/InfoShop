@@ -70,4 +70,18 @@ class User extends Authenticatable
 
     const ROLE_ADMIN = 'admin';
     const ROLE_USER = 'user';
+
+    /**
+     * The id of the local admin of a counter.
+     *
+     * A counter that has not reached its master yet has nobody to sign in as,
+     * so it keeps a row of its own. The id is a number the master will never
+     * hand out - the master's own users are numbered from one - so the row
+     * stands apart from the staff the master sends down.
+     *
+     * The id is unsigned because the column is: a negative number cannot be
+     * stored there, and the column carries the foreign keys of every table
+     * that names a member of the staff.
+     */
+    public const LOCAL_ADMIN_ID = 4294967295;
 }

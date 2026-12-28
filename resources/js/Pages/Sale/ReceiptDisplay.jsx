@@ -42,7 +42,11 @@ export function ReceiptDisplay({
 }) {
     const contentRef = useRef(null);
     const reactToPrintFn = useReactToPrint({ contentRef });
-    const [receiptNo, setReceiptNo] = useState(sale ? ' ' + sale.sale_prefix + "/" + sale.invoice_number : '');
+    // The invoice number already names the counter and the year. The receipt
+    // prints it as it is; the old store prefix must not be put in front of it.
+    const receiptNo = sale
+        ? ' ' + (sale.invoice_number || sale.sale_prefix || '')
+        : '';
     const [linkCopied, setLinkCopied] = useState(false);
     const formatCurrency = useCurrencyFormatter();
     const shareUrl = public_url || window.location.href;
