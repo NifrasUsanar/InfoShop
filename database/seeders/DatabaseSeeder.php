@@ -43,12 +43,7 @@ class DatabaseSeeder extends Seeder
             ?->update(['code' => 'M01']);
 
         // ── Permissions ──────────────────────────────────────────────────────
-        $permissions = [
-            'pos', 'products', 'inventory', 'sales', 'customers', 'vendors',
-            'charges', 'collections', 'expenses', 'quotations', 'reloads',
-            'cheques', 'sold-items', 'purchases', 'payments', 'stores',
-            'employees', 'payroll', 'media', 'settings', 'activity-log',
-        ];
+        $permissions = \App\Support\CorePermissions::permissions();
 
         foreach ($permissions as $perm) {
             Permission::firstOrCreate(['name' => $perm, 'guard_name' => 'web']);
@@ -63,8 +58,8 @@ class DatabaseSeeder extends Seeder
         app()[PermissionRegistrar::class]->forgetCachedPermissions();
 
         $superAdminRole->syncPermissions(Permission::all());
-        $adminRole->syncPermissions($permissions);
-        $userRole->syncPermissions(['products', 'pos']);
+        $adminRole->syncPermissions(\App\Support\CorePermissions::adminPermissions());
+        $userRole->syncPermissions(\App\Support\CorePermissions::userPermissions());
 
         // ── Users ─────────────────────────────────────────────────────────────
         // Both user_role (display/filter column) and Spatie assignRole() must be set

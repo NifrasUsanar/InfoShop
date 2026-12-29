@@ -4,32 +4,56 @@
 @section('step', '5')
 
 @section('content')
-<div x-data="storeData()" class="bg-white rounded-lg shadow-sm border border-gray-200 p-8">
+<div class="bg-white rounded-lg shadow-sm border border-gray-200 p-8">
     <h2 class="text-2xl font-bold text-gray-900 mb-6">Store & Currency Configuration</h2>
 
-    <form @submit.prevent="submitForm()" class="space-y-8">
+    @if($errors->any())
+        <div class="bg-red-50 border border-red-200 rounded-lg p-4 mb-6">
+            <p class="text-sm font-medium text-red-800 mb-2">Please fix the following errors:</p>
+            <ul class="list-disc list-inside text-sm text-red-700 space-y-1">
+                @foreach($errors->all() as $error)
+                    <li>{{ $error }}</li>
+                @endforeach
+            </ul>
+        </div>
+    @endif
+
+    @php
+        $v = fn ($key, $fallback = '') => old($key, $store[$key] ?? $fallback);
+    @endphp
+
+    <form method="POST" action="{{ route('installer.store.save') }}" class="space-y-8">
+        @csrf
+
         <!-- Store Information -->
         <div>
             <h3 class="text-lg font-semibold text-gray-900 mb-4">Store Information</h3>
             <div class="space-y-4">
                 <div>
-                    <label class="block text-sm font-medium text-gray-700 mb-2">Store Name</label>
-                    <input type="text" x-model="store_name" required class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+                    <label for="store_name" class="block text-sm font-medium text-gray-700 mb-2">Store Name</label>
+                    <input id="store_name" name="store_name" type="text" required maxlength="255"
+                        value="{{ $v('store_name', 'Main Store') }}"
+                        class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
                 </div>
 
                 <div>
-                    <label class="block text-sm font-medium text-gray-700 mb-2">Store Address</label>
-                    <textarea x-model="store_address" required rows="3" class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"></textarea>
+                    <label for="store_address" class="block text-sm font-medium text-gray-700 mb-2">Store Address</label>
+                    <textarea id="store_address" name="store_address" required rows="3"
+                        class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">{{ $v('store_address') }}</textarea>
                 </div>
 
                 <div>
-                    <label class="block text-sm font-medium text-gray-700 mb-2">Contact Number</label>
-                    <input type="text" x-model="store_contact" required class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+                    <label for="store_contact" class="block text-sm font-medium text-gray-700 mb-2">Contact Number</label>
+                    <input id="store_contact" name="store_contact" type="text" required maxlength="20"
+                        value="{{ $v('store_contact') }}"
+                        class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
                 </div>
 
                 <div>
-                    <label class="block text-sm font-medium text-gray-700 mb-2">Sale Prefix</label>
-                    <input type="text" x-model="sale_prefix" required maxlength="10" class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+                    <label for="sale_prefix" class="block text-sm font-medium text-gray-700 mb-2">Sale Prefix</label>
+                    <input id="sale_prefix" name="sale_prefix" type="text" required maxlength="10"
+                        value="{{ $v('sale_prefix', 'OS') }}"
+                        class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
                     <p class="mt-1 text-sm text-gray-500">Invoice numbers will be: OS-0001, OS-0002, etc.</p>
                 </div>
             </div>
@@ -41,64 +65,68 @@
             <div class="space-y-4">
                 <div class="grid grid-cols-2 gap-4">
                     <div>
-                        <label class="block text-sm font-medium text-gray-700 mb-2">Currency Symbol</label>
-                        <input type="text" x-model="currency_symbol" required class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+                        <label for="currency_symbol" class="block text-sm font-medium text-gray-700 mb-2">Currency Symbol</label>
+                        <input id="currency_symbol" name="currency_symbol" type="text" required maxlength="10"
+                            value="{{ $v('currency_symbol', $defaultCurrency['currency_symbol']) }}"
+                            class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
                     </div>
                     <div>
-                        <label class="block text-sm font-medium text-gray-700 mb-2">Currency Code</label>
-                        <input type="text" x-model="currency_code" required maxlength="10" class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
-                    </div>
-                </div>
-
-                <div class="grid grid-cols-2 gap-4">
-                    <div>
-                        <label class="block text-sm font-medium text-gray-700 mb-2">Symbol Position</label>
-                        <select x-model="symbol_position" class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
-                            <option value="before" x-text="'Before (' + currency_symbol + '100)'"></option>
-                            <option value="after" x-text="'After (100' + currency_symbol + ')'"></option>
-                        </select>
-                    </div>
-                    <div>
-                        <label class="block text-sm font-medium text-gray-700 mb-2">Decimal Places</label>
-                        <select x-model="decimal_places" class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
-                            <option value="0">0 (100)</option>
-                            <option value="2">2 (100.00)</option>
-                            <option value="3">3 (100.000)</option>
-                        </select>
+                        <label for="currency_code" class="block text-sm font-medium text-gray-700 mb-2">Currency Code</label>
+                        <input id="currency_code" name="currency_code" type="text" required maxlength="10"
+                            value="{{ $v('currency_code', $defaultCurrency['currency_code']) }}"
+                            class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
                     </div>
                 </div>
 
                 <div class="grid grid-cols-2 gap-4">
                     <div>
-                        <label class="block text-sm font-medium text-gray-700 mb-2">Decimal Separator</label>
-                        <select x-model="decimal_separator" class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
-                            <option value=".">Dot (.)</option>
-                            <option value=",">,Comma (,)</option>
+                        <label for="symbol_position" class="block text-sm font-medium text-gray-700 mb-2">Symbol Position</label>
+                        <select id="symbol_position" name="symbol_position" class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+                            <option value="before" @selected($v('symbol_position', $defaultCurrency['symbol_position']) === 'before')>Before (symbol100)</option>
+                            <option value="after" @selected($v('symbol_position', $defaultCurrency['symbol_position']) === 'after')>After (100symbol)</option>
                         </select>
                     </div>
                     <div>
-                        <label class="block text-sm font-medium text-gray-700 mb-2">Thousands Separator</label>
-                        <select x-model="thousands_separator" class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
-                            <option value=",">Comma (,)</option>
-                            <option value=".">Dot (.)</option>
-                            <option value=" ">Space ( )</option>
+                        <label for="decimal_places" class="block text-sm font-medium text-gray-700 mb-2">Decimal Places</label>
+                        <select id="decimal_places" name="decimal_places" class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+                            <option value="0" @selected((string) $v('decimal_places', $defaultCurrency['decimal_places']) === '0')>0 (100)</option>
+                            <option value="2" @selected((string) $v('decimal_places', $defaultCurrency['decimal_places']) === '2')>2 (100.00)</option>
+                            <option value="3" @selected((string) $v('decimal_places', $defaultCurrency['decimal_places']) === '3')>3 (100.000)</option>
                         </select>
                     </div>
                 </div>
 
                 <div class="grid grid-cols-2 gap-4">
                     <div>
-                        <label class="block text-sm font-medium text-gray-700 mb-2">Negative Format</label>
-                        <select x-model="negative_format" class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
-                            <option value="minus">Minus (-100)</option>
-                            <option value="parentheses">Parentheses ((100))</option>
+                        <label for="decimal_separator" class="block text-sm font-medium text-gray-700 mb-2">Decimal Separator</label>
+                        <select id="decimal_separator" name="decimal_separator" class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+                            <option value="." @selected($v('decimal_separator', $defaultCurrency['decimal_separator']) === '.')>Dot (.)</option>
+                            <option value="," @selected($v('decimal_separator', $defaultCurrency['decimal_separator']) === ',')>Comma (,)</option>
                         </select>
                     </div>
                     <div>
-                        <label class="block text-sm font-medium text-gray-700 mb-2">Show Currency Code</label>
-                        <select x-model="show_currency_code" class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
-                            <option value="no" x-text="'No (' + currency_symbol + '100)'"></option>
-                            <option value="yes" x-text="'Yes (' + currency_symbol + '100 ' + currency_code + ')'"></option>
+                        <label for="thousands_separator" class="block text-sm font-medium text-gray-700 mb-2">Thousands Separator</label>
+                        <select id="thousands_separator" name="thousands_separator" class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+                            <option value="," @selected($v('thousands_separator', $defaultCurrency['thousands_separator']) === ',')>Comma (,)</option>
+                            <option value="." @selected($v('thousands_separator', $defaultCurrency['thousands_separator']) === '.')>Dot (.)</option>
+                            <option value=" " @selected($v('thousands_separator', $defaultCurrency['thousands_separator']) === ' ')>Space ( )</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-2 gap-4">
+                    <div>
+                        <label for="negative_format" class="block text-sm font-medium text-gray-700 mb-2">Negative Format</label>
+                        <select id="negative_format" name="negative_format" class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+                            <option value="minus" @selected($v('negative_format', $defaultCurrency['negative_format']) === 'minus')>Minus (-100)</option>
+                            <option value="parentheses" @selected($v('negative_format', $defaultCurrency['negative_format']) === 'parentheses')>Parentheses ((100))</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="show_currency_code" class="block text-sm font-medium text-gray-700 mb-2">Show Currency Code</label>
+                        <select id="show_currency_code" name="show_currency_code" class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+                            <option value="no" @selected($v('show_currency_code', $defaultCurrency['show_currency_code']) === 'no')>No</option>
+                            <option value="yes" @selected($v('show_currency_code', $defaultCurrency['show_currency_code']) === 'yes')>Yes</option>
                         </select>
                     </div>
                 </div>
@@ -112,7 +140,7 @@
                 </svg>
                 Back
             </a>
-            
+
             <button type="submit" class="inline-flex items-center px-6 py-3 border border-transparent text-base font-medium rounded-lg text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 transition">
                 Next
                 <svg class="ml-2 -mr-1 w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -122,56 +150,4 @@
         </div>
     </form>
 </div>
-
-<script>
-function storeData() {
-    const defaultCurrency = @json($defaultCurrency);
-    
-    return {
-        store_name: 'Main Store',
-        store_address: '',
-        store_contact: '',
-        sale_prefix: 'OS',
-        currency_symbol: defaultCurrency.currency_symbol,
-        currency_code: defaultCurrency.currency_code,
-        symbol_position: defaultCurrency.symbol_position,
-        decimal_separator: defaultCurrency.decimal_separator,
-        thousands_separator: defaultCurrency.thousands_separator,
-        decimal_places: defaultCurrency.decimal_places,
-        negative_format: defaultCurrency.negative_format,
-        show_currency_code: defaultCurrency.show_currency_code,
-        
-        init() {
-            this.store_name = sessionStorage.getItem('store_name') || 'Main Store';
-            this.store_address = sessionStorage.getItem('store_address') || '';
-            this.store_contact = sessionStorage.getItem('store_contact') || '';
-            this.sale_prefix = sessionStorage.getItem('sale_prefix') || 'OS';
-            this.currency_symbol = sessionStorage.getItem('currency_symbol') || defaultCurrency.currency_symbol;
-            this.currency_code = sessionStorage.getItem('currency_code') || defaultCurrency.currency_code;
-            this.symbol_position = sessionStorage.getItem('symbol_position') || defaultCurrency.symbol_position;
-            this.decimal_separator = sessionStorage.getItem('decimal_separator') || defaultCurrency.decimal_separator;
-            this.thousands_separator = sessionStorage.getItem('thousands_separator') || defaultCurrency.thousands_separator;
-            this.decimal_places = sessionStorage.getItem('decimal_places') || defaultCurrency.decimal_places;
-            this.negative_format = sessionStorage.getItem('negative_format') || defaultCurrency.negative_format;
-            this.show_currency_code = sessionStorage.getItem('show_currency_code') || defaultCurrency.show_currency_code;
-        },
-        
-        submitForm() {
-            sessionStorage.setItem('store_name', this.store_name);
-            sessionStorage.setItem('store_address', this.store_address);
-            sessionStorage.setItem('store_contact', this.store_contact);
-            sessionStorage.setItem('sale_prefix', this.sale_prefix);
-            sessionStorage.setItem('currency_symbol', this.currency_symbol);
-            sessionStorage.setItem('currency_code', this.currency_code);
-            sessionStorage.setItem('symbol_position', this.symbol_position);
-            sessionStorage.setItem('decimal_separator', this.decimal_separator);
-            sessionStorage.setItem('thousands_separator', this.thousands_separator);
-            sessionStorage.setItem('decimal_places', this.decimal_places);
-            sessionStorage.setItem('negative_format', this.negative_format);
-            sessionStorage.setItem('show_currency_code', this.show_currency_code);
-            window.location.href = '{{ route('installer.admin') }}';
-        }
-    }
-}
-</script>
 @endsection

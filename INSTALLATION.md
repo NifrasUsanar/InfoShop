@@ -7,7 +7,7 @@ To install InfoShop on cPanel shared hosting, upload the release package and fol
 ## Requirements
 
 - PHP 8.2 or higher
-- MySQL 5.7 or higher
+- MySQL 8.0 or higher (InnoDB required)
 - Extensions: `pdo_mysql`, `mbstring`, `openssl`, `tokenizer`, `xml`, `ctype`, `json`, `bcmath`, `gd`, `zip`, `curl`
 
 ---
@@ -26,7 +26,7 @@ To install InfoShop on cPanel shared hosting, upload the release package and fol
 ### 2. Create a MySQL Database
 
 1. In cPanel, go to **MySQL Databases**.
-2. Create a new database.
+2. Create a new **empty** database. The installer refuses to run against a database that already contains tables, so existing data is never wiped.
 3. Create a database user and assign it to the database with **All Privileges**.
 4. Note the database name, username, and password — you will need them during installation.
 
@@ -60,9 +60,10 @@ Click **Test Connection** to verify the connection. If successful, press **Next*
 Fill in:
 - Application Name
 - Application URL (e.g. `https://your-domain.com`)
+- Environment (`Production` or `Local/Development`)
 - Timezone
 
-Press **Next** — these settings are saved to `.env` at this step.
+Press **Next** — these settings, `APP_ENV`, `APP_DEBUG`, and the correct cookie security setting for your URL scheme are saved to `.env` at this step. Production automatically disables debugging.
 
 **Step 5 - Store Information & Currency**
 Fill in:
@@ -86,7 +87,7 @@ Fill in:
 Press **Next**.
 
 **Step 7 - Install**
-The installer will run migrations and set up roles and permissions. Do not refresh or close the browser during this step. Press **Install** to begin.
+The installer will run migrations and set up roles and permissions. It only runs against an empty database and will not drop existing tables. Do not refresh or close the browser during this step. Press **Install** to begin.
 
 **Step 8 - Complete**
 Click **Go to Login** to access your dashboard.
@@ -107,11 +108,13 @@ Click **Go to Login** to access your dashboard.
 
 ### Reinstalling
 
-If you need to reinstall, visit:
+The web installer is locked once installation completes; there is no public reset URL. To reinstall from the server, run:
+
+```bash
+php artisan install:reset --force --reset-env
 ```
-https://your-domain.com/install/reset
-```
-This resets the installation state so the wizard can run again.
+
+This clears the installed state (the `storage/installed` lock file and the `settings.installed_at` marker), replaces `.env` with `.env.example`, and generates a fresh application key. Use an empty database for the new installation.
 
 ---
 

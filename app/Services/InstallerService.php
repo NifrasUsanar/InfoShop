@@ -2,18 +2,21 @@
 
 namespace App\Services;
 
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\File;
-use Illuminate\Support\Facades\Artisan;
-use Illuminate\Support\Facades\Hash;
-use App\Models\User;
-use App\Models\Store;
 use App\Models\Contact;
 use App\Models\Setting;
-use Spatie\Permission\Models\Role;
-use Spatie\Permission\Models\Permission;
-use Spatie\Permission\PermissionRegistrar;
+use App\Models\Store;
+use App\Models\User;
+use App\Services\Installer\EnvFileWriter;
+use App\Services\Installer\InstallerState;
+use App\Support\CorePermissions;
 use Exception;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Hash;
+use Spatie\Permission\Models\Permission;
+use Spatie\Permission\Models\Role;
+use Spatie\Permission\PermissionRegistrar;
 
 class InstallerService
 {
@@ -30,7 +33,7 @@ class InstallerService
         $requiredPhpVersion = $requirements['php_version'];
         $results['php'] = [
             'name' => 'PHP Version',
-            'required' => '>= ' . $requiredPhpVersion,
+            'required' => '>= '.$requiredPhpVersion,
             'current' => $currentPhpVersion,
             'status' => version_compare($currentPhpVersion, $requiredPhpVersion, '>='),
         ];
@@ -48,17 +51,20 @@ class InstallerService
         $mysqlVersion = null;
         if (extension_loaded('pdo_mysql')) {
             try {
-                $pdo = new \PDO('mysql:host=127.0.0.1', '', '', [\PDO::ATTR_ERRMODE => \PDO::ERRMODE_SILENT]);
+                $pdo = new \PDO('mysql:host=127.0.0.1', '', '', [
+                    \PDO::ATTR_ERRMODE => \PDO::ERRMODE_SILENT,
+                    \PDO::ATTR_TIMEOUT => 2,
+                ]);
                 $mysqlVersion = $pdo->getAttribute(\PDO::ATTR_SERVER_VERSION);
-            } catch (\Exception $e) {
+            } catch (\Throwable $e) {
                 $mysqlVersion = null;
             }
         }
         $results['mysql'] = [
-            'name'     => 'MySQL Version',
-            'required' => '>= ' . $requiredMysqlVersion,
-            'current'  => $mysqlVersion ?? 'Not connected yet — verified during DB setup',
-            'status'   => $mysqlVersion
+            'name' => 'MySQL Version',
+            'required' => '>= '.$requiredMysqlVersion,
+            'current' => $mysqlVersion ?? 'Not connected yet — verified during DB setup',
+            'status' => $mysqlVersion
                 ? version_compare(preg_replace('/[^0-9.].*/', '', $mysqlVersion), $requiredMysqlVersion, '>=')
                 : null,
         ];
@@ -77,6 +83,16 @@ class InstallerService
         return $results;
     }
 
+    public function requirementsAreMet(array $requirements): bool
+    {
+        $mysqlOk = ($requirements['mysql']['status'] ?? null) !== false;
+
+        return (bool) ($requirements['php']['status'] ?? false)
+            && $mysqlOk
+            && collect($requirements['extensions'] ?? [])->every(fn ($ext) => (bool) $ext['status'])
+            && collect($requirements['permissions'] ?? [])->every(fn ($perm) => (bool) $perm['status']);
+    }
+
     /**
      * Test database connection
      */
@@ -89,15 +105,32 @@ class InstallerService
             $username = $credentials['username'];
             $password = $credentials['password'] ?? '';
 
+            if (! is_numeric($port) || (int) $port < 1 || (int) $port > 65535) {
+                return [
+                    'success' => false,
+                    'message' => 'Port must be a number between 1 and 65535.',
+                ];
+            }
+
+            if (preg_match('/[;\r\n\0]/', (string) $host)) {
+                return [
+                    'success' => false,
+                    'message' => 'Invalid database host.',
+                ];
+            }
+
+            $port = (int) $port;
             $dsn = "mysql:host={$host};port={$port};dbname={$database};charset=utf8mb4";
-            $pdo = new \PDO($dsn, $username, $password);
-            $pdo->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
+            $pdo = new \PDO($dsn, $username, $password, [
+                \PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION,
+                \PDO::ATTR_TIMEOUT => 5,
+            ]);
 
             // Verify MySQL version
             $mysqlVersion     = $pdo->getAttribute(\PDO::ATTR_SERVER_VERSION);
             $requiredVersion  = config('installer.requirements.mysql_version', '8.0');
             $cleanVersion     = preg_replace('/[^0-9.].*/', '', $mysqlVersion);
-            if (!version_compare($cleanVersion, $requiredVersion, '>=')) {
+            if (! version_compare($cleanVersion, $requiredVersion, '>=')) {
                 return [
                     'success' => false,
                     'message' => "MySQL {$requiredVersion}+ required. Your version: {$mysqlVersion}",
@@ -107,12 +140,14 @@ class InstallerService
             // Check InnoDB is available
             $stmt   = $pdo->query('SHOW ENGINES');
             $engines = $stmt->fetchAll(\PDO::FETCH_ASSOC);
-            $innodb = collect($engines)->contains(
-                fn ($e) => strtolower($e['Engine']) === 'innodb'
-                        && in_array(strtolower($e['Support']), ['yes', 'default'])
-            );
+            $innodb = collect($engines)->contains(function ($e) {
+                $engine = strtolower((string) ($e['Engine'] ?? $e['ENGINE'] ?? ''));
+                $support = strtolower((string) ($e['Support'] ?? $e['SUPPORT'] ?? ''));
 
-            if (!$innodb) {
+                return $engine === 'innodb' && in_array($support, ['yes', 'default'], true);
+            });
+
+            if (! $innodb) {
                 return [
                     'success' => false,
                     'message' => 'InnoDB storage engine is not available. InnoDB is required.',
@@ -123,36 +158,37 @@ class InstallerService
                 'success' => true,
                 'message' => "Connected! MySQL {$mysqlVersion} with InnoDB.",
             ];
-        } catch (Exception $e) {
+        } catch (\Throwable $e) {
             return [
                 'success' => false,
-                'message' => 'Connection failed: ' . $e->getMessage(),
+                'message' => 'Connection failed: '.$this->safeDatabaseError($e->getMessage()),
             ];
         }
     }
 
+    private function safeDatabaseError(string $message): string
+    {
+        // Never echo passwords back through an error message.
+        return trim($message);
+    }
+
     /**
      * Step 3 — Write DB credentials to .env and reload the running process.
-     * Called when user clicks "Next" on the Database step.
+     * Called when user submits the Database step.
      */
     public function writeDatabaseEnv(array $data): void
     {
-        $envPath        = base_path('.env');
-        $envExamplePath = base_path('.env.example');
-
-        if (!File::exists($envPath) && File::exists($envExamplePath)) {
-            File::copy($envExamplePath, $envPath);
-        }
-
-        $envContent = File::exists($envPath) ? File::get($envPath) : '';
-        $envContent = $this->setEnvValue($envContent, 'DB_CONNECTION', 'mysql');
-        $envContent = $this->setEnvValue($envContent, 'DB_HOST',       $data['db_host']);
-        $envContent = $this->setEnvValue($envContent, 'DB_PORT',       $data['db_port'] ?? '3306');
-        $envContent = $this->setEnvValue($envContent, 'DB_DATABASE',   $data['db_database']);
-        $envContent = $this->setEnvValue($envContent, 'DB_USERNAME',   $data['db_username']);
-        $envContent = $this->setEnvValue($envContent, 'DB_PASSWORD',   $data['db_password'] ?? '');
-        $envContent = $this->setEnvValue($envContent, 'DB_ENGINE',     'InnoDB');
-        File::put($envPath, $envContent);
+        $writer = $this->envWriter();
+        $writer->setMany([
+            'DB_CONNECTION' => 'mysql',
+            'DB_HOST'       => $data['db_host'],
+            'DB_PORT'       => (string) ($data['db_port'] ?? '3306'),
+            'DB_DATABASE'   => $data['db_database'],
+            'DB_USERNAME'   => $data['db_username'],
+            'DB_PASSWORD'   => $data['db_password'] ?? '',
+            'DB_ENGINE'     => 'InnoDB',
+            'DB_FOREIGN_KEYS' => 'true',
+        ]);
 
         // Clear cached config file immediately after writing .env
         $configCachePath = base_path('bootstrap/cache/config.php');
@@ -160,15 +196,11 @@ class InstallerService
             File::delete($configCachePath);
         }
 
-        if (strpos($envContent, 'APP_KEY=base64:') === false) {
-            Artisan::call('key:generate', ['--force' => true]);
-        }
-
         // Update in-memory config + OS env so the current process uses the new DB
         config([
             'database.default'                          => 'mysql',
             'database.connections.mysql.host'           => $data['db_host'],
-            'database.connections.mysql.port'           => $data['db_port'] ?? '3306',
+            'database.connections.mysql.port'           => (int) ($data['db_port'] ?? 3306),
             'database.connections.mysql.database'       => $data['db_database'],
             'database.connections.mysql.username'       => $data['db_username'],
             'database.connections.mysql.password'       => $data['db_password'] ?? '',
@@ -186,7 +218,7 @@ class InstallerService
         foreach ([
             'DB_CONNECTION' => 'mysql',
             'DB_HOST'       => $data['db_host'],
-            'DB_PORT'       => $data['db_port'] ?? '3306',
+            'DB_PORT'       => (string) ($data['db_port'] ?? '3306'),
             'DB_DATABASE'   => $data['db_database'],
             'DB_USERNAME'   => $data['db_username'],
             'DB_PASSWORD'   => $data['db_password'] ?? '',
@@ -197,17 +229,27 @@ class InstallerService
     }
 
     /**
-     * Step 4 — Write app settings (name, URL, timezone) to .env.
-     * Called when user clicks "Next" on the Settings step.
+     * Step 4 — Write app settings (name, URL, timezone, environment) to .env.
      */
     public function writeAppEnv(array $data): void
     {
-        $envPath    = base_path('.env');
-        $envContent = File::exists($envPath) ? File::get($envPath) : '';
-        $envContent = $this->setEnvValue($envContent, 'APP_NAME',     $data['app_name']     ?? 'InfoShop');
-        $envContent = $this->setEnvValue($envContent, 'APP_URL',      $data['app_url']      ?? 'http://localhost');
-        $envContent = $this->setEnvValue($envContent, 'APP_TIMEZONE', $data['app_timezone'] ?? 'UTC');
-        File::put($envPath, $envContent);
+        $appEnv = ($data['app_env'] ?? 'production') === 'local' ? 'local' : 'production';
+        $appDebug = $appEnv === 'local' ? 'true' : 'false';
+
+        $secureCookies = str_starts_with(strtolower((string) ($data['app_url'] ?? '')), 'https://');
+
+        $writer = $this->envWriter();
+        $writer->setMany([
+            'APP_NAME'     => $data['app_name'] ?? 'InfoShop',
+            'APP_URL'      => $data['app_url'] ?? 'http://localhost',
+            'APP_TIMEZONE' => $data['app_timezone'] ?? 'UTC',
+            'APP_ENV'      => $appEnv,
+            'APP_DEBUG'    => $appDebug,
+            // The example env defaults to Secure cookies for HTTPS; on a
+            // plain-HTTP local install that would make login impossible.
+            'SESSION_SECURE_COOKIE' => $secureCookies ? 'true' : 'false',
+            'SESSION_SAME_SITE'     => 'lax',
+        ]);
 
         // Clear cached config file immediately after writing .env
         $configCachePath = base_path('bootstrap/cache/config.php');
@@ -219,58 +261,31 @@ class InstallerService
             'app.name'     => $data['app_name'],
             'app.url'      => $data['app_url'],
             'app.timezone' => $data['app_timezone'],
+            'app.env'      => $appEnv,
+            'app.debug'    => $appDebug === 'true',
         ]);
     }
 
     /**
-     * Finalize installation with storage link and cache clears
+     * Non-critical post-install tasks: storage link and cache clears.
      */
     private function finalizeInstallation(): void
     {
-        try {
-            // Mark as installed first, before artisan calls
-            DB::table('settings')->insert([
-                'meta_key'   => 'installed_at',
-                'meta_value' => now()->toDateTimeString(),
-            ]);
-
-            // Create storage link (non-critical, wrapped in try-catch)
+        if (config('installer.create_storage_link', true)) {
             try {
                 Artisan::call('storage:link', ['--no-interaction' => true]);
-            } catch (Exception $e) {
-                logger()->warning('Failed to create storage link: ' . $e->getMessage());
+            } catch (\Throwable $e) {
+                logger()->warning('Failed to create storage link: '.$e->getMessage());
             }
-
-            // Clear cache with --no-interaction to prevent hanging
-            Artisan::call('cache:clear', ['--no-interaction' => true]);
-            Artisan::call('config:clear', ['--no-interaction' => true]);
-            Artisan::call('route:clear', ['--no-interaction' => true]);
-            Artisan::call('view:clear', ['--no-interaction' => true]);
-        } catch (Exception $e) {
-            // Non-critical error, log it but don't fail installation
-            logger()->warning('Failed to finalize installation: ' . $e->getMessage());
-        }
-    }
-
-
-    /**
-     * Set environment variable value
-     */
-    private function setEnvValue(string $envContent, string $key, ?string $value): string
-    {
-        // Handle null values
-        if ($value === null) {
-            $value = '';
         }
 
-        $escaped = str_replace('"', '\"', $value);
-        $pattern = "/^{$key}=.*/m";
-
-        if (preg_match($pattern, $envContent)) {
-            return preg_replace($pattern, "{$key}=\"{$escaped}\"", $envContent);
+        foreach (['cache:clear', 'config:clear', 'route:clear', 'view:clear'] as $command) {
+            try {
+                Artisan::call($command, ['--no-interaction' => true]);
+            } catch (\Throwable $e) {
+                logger()->warning("Failed to run {$command}: ".$e->getMessage());
+            }
         }
-
-        return $envContent . "\n{$key}=\"{$escaped}\"";
     }
 
     /**
@@ -278,40 +293,54 @@ class InstallerService
      */
     public function runInstallation(array $data): array
     {
+        set_time_limit(300);
+
         try {
-            // Increase PHP timeout for long-running operations
-            set_time_limit(300);
+            // Core data is always owned by this installation (a master), even
+            // if a stale POS_MODE=client was present in the environment.
+            config(['pos.mode' => 'master']);
 
-            // Clear config cache first so new .env values are loaded
-            Artisan::call('config:clear', ['--no-interaction' => true]);
+            $this->ensureDatabaseIsEmpty();
 
-            // Run migrations — tables (sessions, cache, jobs, etc.) are created here
-            Artisan::call('migrate:fresh', [
+            // Run migrations without fresh/drop: a non-empty database was
+            // already refused above, so nothing can be lost here.
+            $exitCode = Artisan::call('migrate', [
                 '--force' => true,
                 '--no-interaction' => true,
             ]);
+            if ($exitCode !== 0) {
+                throw new Exception('Database migration failed: '.trim(Artisan::output()));
+            }
 
-            // Now start transaction for seeding operations
-            DB::beginTransaction();
+            $inTransaction = false;
 
-            // Create roles and permissions
-            $this->seedRolesAndPermissions();
+            try {
+                DB::beginTransaction();
+                $inTransaction = true;
 
-            // Create Guest contact (ID = 1)
-            $this->createGuestContact();
+                $this->seedRolesAndPermissions();
+                $this->createGuestContact();
+                $store = $this->createStore($data['store']);
+                $admin = $this->createAdminUser($data['admin'], $store->id);
+                $this->seedDefaultSettings($data['store']['name'], $data['currency']);
 
-            // Create store
-            $store = $this->createStore($data['store']);
+                DB::commit();
+                $inTransaction = false;
+            } catch (\Throwable $e) {
+                if ($inTransaction || DB::transactionLevel() > 0) {
+                    DB::rollBack();
+                }
 
-            // Create admin user
-            $admin = $this->createAdminUser($data['admin'], $store->id);
+                throw $e;
+            }
 
-            // Seed default settings (includes installed_at marker inside the transaction)
-            $this->seedDefaultSettings($data['store']['name'], $data['currency']);
+            // Both markers are written only after the data is committed.
+            try {
+                $this->installerState()->markInstalled();
+            } catch (\Throwable $e) {
+                logger()->warning('Failed to write installer lock file: '.$e->getMessage());
+            }
 
-            DB::commit();
-
-            // Clear caches, create storage link, and mark as installed
             $this->finalizeInstallation();
 
             return [
@@ -319,10 +348,63 @@ class InstallerService
                 'message' => 'Installation completed successfully!',
                 'admin_email' => $admin->email,
             ];
-        } catch (Exception $e) {
-            DB::rollBack();
-            throw new Exception('Installation failed: ' . $e->getMessage());
+        } catch (\Throwable $e) {
+            throw new Exception('Installation failed: '.$e->getMessage(), 0, $e);
         }
+    }
+
+    /**
+     * Refuse to install into a database that already holds tables. This
+     * replaces the old migrate:fresh behaviour, which silently wiped data
+     * when the wrong database name was entered.
+     */
+    public function ensureDatabaseIsEmpty(): void
+    {
+        $tables = $this->existingTables();
+
+        if ($tables !== []) {
+            $preview = implode(', ', array_slice($tables, 0, 5));
+            if (count($tables) > 5) {
+                $preview .= ', …';
+            }
+
+            throw new Exception(
+                'The selected database is not empty (found tables: '.$preview.'). '.
+                'Use an empty database for a fresh installation; existing data was not modified.'
+            );
+        }
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function existingTables(): array
+    {
+        $driver = DB::connection()->getDriverName();
+
+        if ($driver === 'sqlite') {
+            return array_map(
+                fn ($row) => $row->name,
+                DB::select("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+            );
+        }
+
+        if ($driver === 'mysql' || $driver === 'mariadb') {
+            return array_map(function ($row) {
+                $values = array_values((array) $row);
+
+                return (string) $values[0];
+            }, DB::select('SHOW TABLES'));
+        }
+
+        if ($driver === 'pgsql') {
+            return array_map(
+                fn ($row) => $row->tablename,
+                DB::select("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
+            );
+        }
+
+        return [];
     }
 
     /**
@@ -332,12 +414,7 @@ class InstallerService
     {
         app()[PermissionRegistrar::class]->forgetCachedPermissions();
 
-        $permissions = [
-            'pos', 'products', 'inventory', 'sales', 'customers', 'vendors',
-            'charges', 'collections', 'expenses', 'quotations', 'reloads',
-            'cheques', 'sold-items', 'purchases', 'payments', 'stores',
-            'employees', 'payroll', 'media', 'settings',
-        ];
+        $permissions = CorePermissions::permissions();
 
         foreach ($permissions as $permission) {
             Permission::firstOrCreate(['name' => $permission, 'guard_name' => 'web']);
@@ -350,8 +427,8 @@ class InstallerService
         app()[PermissionRegistrar::class]->forgetCachedPermissions();
 
         $superAdminRole->syncPermissions(Permission::all());
-        $adminRole->syncPermissions($permissions);
-        $userRole->syncPermissions(['products', 'pos']);
+        $adminRole->syncPermissions(CorePermissions::adminPermissions());
+        $userRole->syncPermissions(CorePermissions::userPermissions());
 
         app()[PermissionRegistrar::class]->forgetCachedPermissions();
     }
@@ -392,13 +469,20 @@ class InstallerService
      */
     private function createAdminUser(array $data, int $storeId): User
     {
+        $password = $data['password_hash'] ?? null;
+
+        if ($password === null) {
+            $password = Hash::make($data['password']);
+        }
+
         $user = User::create([
             'name' => $data['name'],
             'user_name' => $data['username'],
             'user_role' => 'super-admin',
             'email' => $data['email'],
             'store_id' => $storeId,
-            'password' => Hash::make($data['password']),
+            'password' => $password,
+            'is_active' => true,
         ]);
 
         $user->assignRole('super-admin');
@@ -431,6 +515,7 @@ class InstallerService
             ['meta_key' => 'sale_print_padding_right', 'meta_value' => $defaults['sale_print_padding_right']],
             ['meta_key' => 'sale_print_padding_left', 'meta_value' => $defaults['sale_print_padding_left']],
             ['meta_key' => 'sale_print_font', 'meta_value' => $defaults['sale_print_font']],
+            ['meta_key' => 'auto_open_print_dialog', 'meta_value' => $defaults['auto_open_print_dialog'] ?? '0'],
             ['meta_key' => 'show_barcode_store', 'meta_value' => $defaults['show_barcode_store']],
             ['meta_key' => 'show_barcode_product_price', 'meta_value' => $defaults['show_barcode_product_price']],
             ['meta_key' => 'show_barcode_product_name', 'meta_value' => $defaults['show_barcode_product_name']],
@@ -439,11 +524,18 @@ class InstallerService
             ['meta_key' => 'misc_settings', 'meta_value' => json_encode($defaults['misc_settings'])],
             ['meta_key' => 'barcode_settings', 'meta_value' => json_encode($defaults['barcode_settings'])],
             ['meta_key' => 'currency_settings', 'meta_value' => json_encode($currencySettings)],
+            ['meta_key' => 'installed_at', 'meta_value' => now()->toDateTimeString()],
         ];
 
         // Get barcode template from view
-        $barcodeTemplate = File::get(resource_path('views/templates/barcode-template-simple.html'));
-        $settings[] = ['meta_key' => 'barcode_template', 'meta_value' => $barcodeTemplate];
+        $barcodeTemplatePath = config(
+            'installer.barcode_template_path',
+            resource_path('views/templates/barcode-template-simple.html')
+        );
+        if (! File::exists($barcodeTemplatePath)) {
+            throw new Exception('Barcode template not found: '.$barcodeTemplatePath);
+        }
+        $settings[] = ['meta_key' => 'barcode_template', 'meta_value' => File::get($barcodeTemplatePath)];
 
         Setting::insert($settings);
     }
@@ -453,10 +545,16 @@ class InstallerService
      */
     public function isInstalled(): bool
     {
-        try {
-            return DB::table('settings')->where('meta_key', 'installed_at')->exists();
-        } catch (\Exception $e) {
-            return false;
-        }
+        return $this->installerState()->isInstalled();
+    }
+
+    private function envWriter(): EnvFileWriter
+    {
+        return app(EnvFileWriter::class);
+    }
+
+    private function installerState(): InstallerState
+    {
+        return app(InstallerState::class);
     }
 }

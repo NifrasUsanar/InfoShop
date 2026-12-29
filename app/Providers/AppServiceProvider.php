@@ -2,6 +2,9 @@
 
 namespace App\Providers;
 
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Vite;
 use Illuminate\Support\ServiceProvider;
 use Opcodes\LogViewer\Facades\LogViewer;
@@ -37,6 +40,10 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         Vite::prefetch(concurrency: 3);
+
+        RateLimiter::for('installer-test', fn (Request $request) => Limit::perMinute(30)->by($request->ip()));
+        RateLimiter::for('installer-step', fn (Request $request) => Limit::perMinute(30)->by($request->ip()));
+        RateLimiter::for('installer-process', fn (Request $request) => Limit::perMinute(5)->by($request->ip()));
 
         $this->checkPosMode();
 

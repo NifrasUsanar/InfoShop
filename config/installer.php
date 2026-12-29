@@ -3,6 +3,29 @@
 return [
     /*
     |--------------------------------------------------------------------------
+    | Paths and runtime switches
+    |--------------------------------------------------------------------------
+    |
+    | The installer touches these files during the wizard. They are
+    | configurable so tests can point at a temporary environment without
+    | modifying the real .env or storage directory.
+    |
+    */
+    'env_path' => base_path('.env'),
+    'env_example_path' => base_path('.env.example'),
+    'marker_path' => storage_path('installed'),
+    // Stable cookie name while the wizard runs: APP_NAME (and therefore
+    // Laravel's default session cookie name) changes on the Settings step,
+    // which would otherwise drop the wizard session.
+    'session_cookie' => 'infoshop_installer_session',
+    'create_storage_link' => true,
+    'barcode_template_path' => resource_path('views/templates/barcode-template-simple.html'),
+
+    // Existing test suite boots a fake app; installer-gate tests enable this.
+    'gate_in_tests' => false,
+
+    /*
+    |--------------------------------------------------------------------------
     | Server Requirements
     |--------------------------------------------------------------------------
     |
@@ -83,6 +106,7 @@ return [
         'sale_print_padding_right' => '35',
         'sale_print_padding_left' => '2',
         'sale_print_font' => 'Arial, sans-serif',
+        'auto_open_print_dialog' => '0',
         'show_barcode_store' => 'on',
         'show_barcode_product_price' => 'on',
         'show_barcode_product_name' => 'on',

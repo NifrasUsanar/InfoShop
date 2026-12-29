@@ -10,6 +10,8 @@ export default defineConfig({
             input: [
                 'resources/css/app.css',
                 'resources/js/app.jsx',
+                'resources/css/installer.css',
+                'resources/js/installer.js',
             ],
             refresh: true,
         }),

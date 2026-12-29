@@ -12,10 +12,18 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware) {
-        $middleware->web(append: [
-            \App\Http\Middleware\HandleInertiaRequests::class,
-            \Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets::class,
-        ]);
+        $middleware->web(
+            append: [
+                \App\Http\Middleware\HandleInertiaRequests::class,
+                \Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets::class,
+            ],
+            prepend: [
+                // Runs before EncryptCookies/StartSession: generates APP_KEY
+                // on a fresh release and makes installer cookies work on HTTP.
+                \App\Http\Middleware\InstallerBootstrap::class,
+                \App\Http\Middleware\EnsureInstalled::class,
+            ],
+        );
 
         // Master-only writes: a client mirrors these tables and may not
         // change them.
@@ -32,7 +40,6 @@ return Application::configure(basePath: dirname(__DIR__))
         // Exclude API routes from CSRF (offline-first sync)
         $middleware->validateCsrfTokens(except: [
             '/api/*',
-            '/install/*',
             '/automation/backup/run',
         ]);
     })

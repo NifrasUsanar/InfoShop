@@ -3,12 +3,12 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
     <link rel="icon" type="image/x-icon" href="{{ asset('infoshop-icon.png') }}">
     <title>InfoShop Installer - @yield('title')</title>
-    
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
-    
+
+    @vite(['resources/css/installer.css', 'resources/js/installer.js'])
+
     <style>
         [x-cloak] { display: none !important; }
         body { font-family: 'Inter', system-ui, -apple-system, sans-serif; }
@@ -39,6 +39,12 @@
         <!-- Main Content -->
         <main class="flex-1 py-12">
             <div class="max-w-4xl mx-auto px-6">
+                @if(session('error') && ! View::hasSection('hide-flash-error'))
+                    <div class="bg-red-50 border border-red-200 rounded-lg p-4 mb-6">
+                        <p class="text-sm text-red-700">{{ session('error') }}</p>
+                    </div>
+                @endif
+
                 @yield('content')
             </div>
         </main>

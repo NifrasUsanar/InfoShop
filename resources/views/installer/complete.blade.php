@@ -49,7 +49,8 @@
             <div class="ml-3">
                 <h3 class="text-sm font-medium text-yellow-800">Security Reminder</h3>
                 <p class="mt-1 text-sm text-yellow-700">
-                    For security purposes, you can re-run the installer anytime by deleting the <code class="bg-yellow-100 px-1 rounded">storage/installed</code> file.
+                    For security purposes, the installer is locked now. To reinstall later, clear it from the command line with
+                    <code class="bg-yellow-100 px-1 rounded">php artisan install:reset --force --reset-env</code>.
                 </p>
             </div>
         </div>
