@@ -4,14 +4,15 @@ import axios from 'axios';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, Link, router } from '@inertiajs/react';
 import Grid from '@mui/material/Grid';
-import { Button, Box, TextField, IconButton, Alert, AlertTitle, Tooltip, Menu, MenuItem, ListItemIcon, ListItemText } from '@mui/material';
+import { Button, Box, TextField, IconButton, Alert, AlertTitle, Tooltip, Menu, MenuItem, ListItemIcon, ListItemText, InputAdornment, Paper, Stack, Typography } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
+import SearchIcon from '@mui/icons-material/Search';
 import PrintIcon from "@mui/icons-material/Print";
 import HourglassTopIcon from '@mui/icons-material/HourglassTop';
-import numeral from 'numeral';
 import { DataGrid } from '@mui/x-data-grid';
 import FormDialog from './Partial/FormDialog';
 import CustomPagination from '@/Components/CustomPagination';
+import DataGridContainer from '@/Components/DataGridContainer';
 import AddPaymentDialog from '@/Components/AddPaymentDialog';
 import PaymentsIcon from "@mui/icons-material/Payments";
 import DeleteIcon from '@mui/icons-material/HighlightOff';
@@ -23,8 +24,10 @@ import { useTheme } from "@mui/material/styles";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import MobileContactsList from './Partial/MobileContactsList';
 import { usePosMode } from '@/hooks/usePosMode';
+import { useCurrencyFormatter } from '@/lib/currencyFormatter';
+import { balanceMeaning, totalBalanceLabel } from '@/lib/contactBalance';
 
-const columns = (handleRowClick, handleDelete, isClient, openMenu) => [
+const columns = (handleRowClick, handleDelete, isClient, openMenu, type, formatCurrency) => [
     // A counter's own customers use a local id (1000000000...) until the master
     // has them. That number means nothing to the shop, so it is not shown there.
     ...(isClient ? [] : [{ field: 'id', headerName: 'ID', width: 80 }]),
@@ -37,23 +40,37 @@ const columns = (handleRowClick, handleDelete, isClient, openMenu) => [
         ),
     },
     {
-        field: 'balance', headerName: 'Balance', width: 160,
+        field: 'balance', headerName: 'Balance', width: 190,
+        align: 'right',
+        headerAlign: 'right',
         valueGetter: (value) => parseFloat(value),
-        renderCell: (params) => (
-            <Button
-                onClick={() => handleRowClick(params.row, "add_payment")}
-                variant="text"
-                fullWidth
-                sx={{
-                    textAlign: "left",
-                    fontWeight: "bold",
-                    justifyContent: "flex-end",
-                }}
-            >
-                {numeral(params.value).format('0,00.00')}
-            </Button>
-        ),
-    }, // Added balance
+        renderCell: (params) => {
+            const value = Number(params.value ?? 0);
+
+            return (
+                <Tooltip title={`${balanceMeaning(type, value)} · click to record a payment`}>
+                    <Button
+                        onClick={() => handleRowClick(params.row, "add_payment")}
+                        variant="text"
+                        size="small"
+                        endIcon={<PaymentsIcon fontSize="small" />}
+                        aria-label={`Record a payment for ${params.row.name}`}
+                        sx={{
+                            fontWeight: 700,
+                            justifyContent: "flex-end",
+                            minWidth: 0,
+                            px: 1,
+                            textTransform: "none",
+                            fontSize: "0.875rem",
+                            "& .MuiButton-endIcon": { ml: 0.5 },
+                        }}
+                    >
+                        {formatCurrency(value)}
+                    </Button>
+                </Tooltip>
+            );
+        },
+    },
     { field: 'phone', headerName: 'Phone', width: 120 },
     { field: 'whatsapp', headerName: 'Whatsapp', width: 120 },
     { field: 'email', headerName: 'Email', width: 100 },
@@ -79,15 +96,15 @@ const columns = (handleRowClick, handleDelete, isClient, openMenu) => [
     },
 ];
 
-export default function Contact({ contacts, type, stores }) {
+export default function Contact({ contacts, type, stores, total_balance }) {
     const [open, setOpen] = useState(false);
     const [selectedContact, setSelectedContact] = useState(null);
     const [paymentModalOpen, setPaymentModalOpen] = useState(false)
 
     const [dataContacts, setDataContacts] = useState(contacts);
-    const [totalBalance, setTotalBalance] = useState(0);
     const [menuAnchor, setMenuAnchor] = useState(null);
     const [menuContact, setMenuContact] = useState(null);
+    const formatCurrency = useCurrencyFormatter();
 
     const openMenu = (anchor, contact) => {
         setMenuAnchor(anchor);
@@ -171,7 +188,7 @@ export default function Contact({ contacts, type, stores }) {
         const options = {
             preserveState: true, // Preserves the current component's state
             preserveScroll: true, // Preserves the current scroll position
-            only: ["contacts"], // Only reload specified properties
+            only: ["contacts", "total_balance"], // Only reload specified properties
             onSuccess: (response) => {
                 setDataContacts(response.props.contacts);
             },
@@ -187,17 +204,6 @@ export default function Contact({ contacts, type, stores }) {
     const handleFormSuccess = (contact) => {
         refreshContacts(window.location.pathname)
     };
-
-    useEffect(() => {
-        if (dataContacts) {
-            // Calculate the total balance from dataContacts
-            const sum = Object.values(dataContacts.data).reduce(
-                (acc, contact) => acc + parseFloat(contact.balance),
-                0
-            );
-            setTotalBalance(sum);
-        }
-    }, [dataContacts]);
 
     return (
         <AuthenticatedLayout>
@@ -272,19 +278,40 @@ export default function Contact({ contacts, type, stores }) {
                 spacing={2}
                 sx={{ alignItems: "center", width: "100%" }}
             >
-                <Grid size={{ xs: 12, sm: 2, md: 3 }}>
-                    <div className="bg-red-200 p-4 rounded text-red-950 text-sm">
-                        <div className="flex items-center justify-between">
-                            <div>Balance:</div> <div className="font-bold">{numeral(totalBalance).format('0,00.00')}</div>
-                        </div>
-                    </div>
+                <Grid size={{ xs: 12, md: 4 }}>
+                    <Paper variant="outlined" sx={{ px: 2, py: 1.5, borderRadius: 2 }}>
+                        <Typography variant="caption" color="text.secondary">
+                            {totalBalanceLabel(type, total_balance)}
+                        </Typography>
+                        <Typography
+                            component="div"
+                            sx={{
+                                fontWeight: 700,
+                                fontSize: "1.25rem",
+                                lineHeight: 1.3,
+                                fontVariantNumeric: "tabular-nums",
+                            }}
+                        >
+                            {formatCurrency(Math.abs(Number(total_balance ?? 0)))}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary">
+                            Across {contacts.total ?? 0}{" "}
+                            {type === "vendor"
+                                ? contacts.total === 1 ? "supplier" : "suppliers"
+                                : contacts.total === 1 ? "customer" : "customers"}
+                        </Typography>
+                    </Paper>
                 </Grid>
 
-                <Grid size={{ xs: 12, sm: 10, md: 9 }} spacing={2} container sx={{ justifyContent: "end", alignItems: 'center', flexDirection: { xs: 'column', sm: 'row' } }}>
-                    <Grid size={{ xs: 12, sm: 8 }}>
+                <Grid size={{ xs: 12, md: 8 }}>
+                    <Stack
+                        direction={{ xs: "column", sm: "row" }}
+                        spacing={1.5}
+                        sx={{ alignItems: { xs: "stretch", sm: "center" }, justifyContent: "flex-end" }}
+                    >
                         <TextField
                             name="search_query"
-                            label="Search"
+                            placeholder="Name, phone or email"
                             variant="outlined"
                             size="small"
                             value={searchTerms?.search_query}
@@ -295,37 +322,36 @@ export default function Contact({ contacts, type, stores }) {
                                 event.target.select();
                             }}
                             slotProps={{
-                                inputLabel: {
-                                    shrink: true,
+                                input: {
+                                    startAdornment: (
+                                        <InputAdornment position="start">
+                                            <SearchIcon fontSize="small" />
+                                        </InputAdornment>
+                                    ),
                                 },
                             }}
+                            sx={{ flex: 1, minWidth: 0, maxWidth: 280 }}
                         />
-                    </Grid>
 
-                    <Grid size={{ xs: 12, sm: 3 }}>
                         <Button
                             variant="contained"
                             startIcon={<AddIcon />}
                             onClick={handleClickOpen}
                             fullWidth
                             size="small"
-                            sx={{ height: 40 }}
+                            sx={{ height: 40, flexShrink: 0, width: { xs: "100%", sm: "auto" } }}
                             color="success"
                         >
                             Add {type[0].toUpperCase() + type.slice(1)}
                         </Button>
-                    </Grid>
-
+                    </Stack>
                 </Grid>
 
                 {!isMobile && (
-                    <Box
-                        className="py-6 w-full"
-                        sx={{ display: "grid", gridTemplateColumns: "1fr", height: "calc(100vh - 240px)", }}
-                    >
+                    <DataGridContainer reserveBottom={80}>
                         <DataGrid
                             rows={dataContacts.data}
-                            columns={columns(handleRowClick, handleDelete, isClient, openMenu)}
+                            columns={columns(handleRowClick, handleDelete, isClient, openMenu, type, formatCurrency)}
                             getRowId={(row) => row.id}
                             slotProps={{
                                 toolbar: {
@@ -344,7 +370,7 @@ export default function Contact({ contacts, type, stores }) {
                             }}
                             hideFooter
                         />
-                    </Box>
+                    </DataGridContainer>
                 )}
 
                 {isMobile && (

@@ -9,6 +9,7 @@ use App\Models\InventoryTransactionItem;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use App\Models\Store;
+use App\Support\Sql;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -90,21 +91,34 @@ class InventoryController extends Controller
 
     public function destroy(Request $request, $id)
     {
+        if ($denied = $this->adminGuard()) {
+            return $denied;
+        }
+
         DB::beginTransaction();
         try {
             $inventoryItem = InventoryItem::find($id);
 
             if (!$inventoryItem) {
+                DB::rollBack();
                 return response()->json([
                     'success' => false,
                     'message' => 'Inventory item not found',
                 ], 404);
             }
 
-            // Delete associated inventory transaction items
-            InventoryTransactionItem::where('inventory_item_id', $id)->delete();
+            // Never destroy the audit lines of existing inventory transactions.
+            $usedInTransactions = InventoryTransactionItem::where('inventory_item_id', $id)->exists();
 
-            // Delete associated inventory item stores
+            if ($usedInTransactions) {
+                DB::rollBack();
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Cannot delete this inventory item. It is used in inventory transactions.',
+                ], 422);
+            }
+
+            // Remove the store rows with the item
             InventoryItemStore::where('inventory_item_id', $id)->delete();
 
             // Delete the inventory item
@@ -232,14 +246,35 @@ class InventoryController extends Controller
         }
     }
 
-    public function inventoryLogs()
+    public function inventoryLogs(Request $request)
     {
+        $filters = $request->only(['search_query', 'per_page']);
         $stores = Store::all();
-        $inventory_log = InventoryTransactionItem::join('inventory_items', 'inventory_transaction_items.inventory_item_id', '=', 'inventory_items.id')
+
+        $query = InventoryTransactionItem::join('inventory_items', 'inventory_transaction_items.inventory_item_id', '=', 'inventory_items.id')
             ->join('inventory_transactions', 'inventory_transaction_items.inventory_transaction_id', '=', 'inventory_transactions.id')
-            ->select('inventory_transaction_items.*', 'inventory_items.name', 'inventory_items.unit_type', 'inventory_transactions.reason')
-            ->latest()
-            ->paginate(100);
+            ->select('inventory_transaction_items.*', 'inventory_items.name', 'inventory_items.unit_type', 'inventory_transactions.reason');
+
+        if (! empty($filters['search_query'])) {
+            $search = $filters['search_query'];
+
+            $query->where(function ($q) use ($search) {
+                Sql::whereLike($q, 'inventory_items.name', $search);
+                Sql::whereLike($q, 'inventory_transactions.reason', $search, 'or');
+            });
+        }
+
+        $perPage = (int) ($filters['per_page'] ?? 100);
+
+        if ($perPage < 1 || $perPage > 1000) {
+            $perPage = 100;
+        }
+
+        $inventory_log = $query
+            ->orderByDesc('inventory_transaction_items.id')
+            ->paginate($perPage)
+            ->appends($filters);
+
         return Inertia::render('Inventory/InventoryLog', [
             'stores' => $stores,
             'inventory_log' => $inventory_log,

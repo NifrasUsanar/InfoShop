@@ -15,6 +15,7 @@ import CloseIcon from "@mui/icons-material/Close";
 import axios from "axios";
 import Swal from "sweetalert2";
 import dayjs from "dayjs";
+import MUIDatePicker from "@/Components/ui/MUIDatePicker";
 
 const initialEmployeeFormState = {
     name: '',
@@ -166,14 +167,15 @@ export default function EmployeeDialog({
                         </Grid>
 
                         <Grid size={{ xs: 12, sm: 6 }}>
-                            <TextField
+                            <MUIDatePicker
                                 label="Joined At"
                                 name="joined_at"
-                                fullWidth
-                                type="date"
                                 value={employeeForm.joined_at}
-                                onChange={handleFieldChange}
-                                required
+                                onChange={(value) =>
+                                    handleFieldChange({
+                                        target: { name: "joined_at", value },
+                                    })
+                                }
                             />
                         </Grid>
 

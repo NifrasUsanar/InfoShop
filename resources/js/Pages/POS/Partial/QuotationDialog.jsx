@@ -8,6 +8,7 @@ import { IconButton, TextField,  Grid } from "@mui/material";
 import dayjs from "dayjs";
 import CloseIcon from "@mui/icons-material/Close";
 import Swal from "sweetalert2";
+import MUIDatePicker from "@/Components/ui/MUIDatePicker";
 export default function QuotationDialog({
     useCart,
     open,
@@ -17,6 +18,8 @@ export default function QuotationDialog({
     const { cartState, cartTotal, emptyCart, totalProfit } = useCart();
     const [loading, setLoading] = useState(false);
     const [discount, setDiscount] = useState(0);
+    const [quotationDate, setQuotationDate] = useState(dayjs().format("YYYY-MM-DD"));
+    const [expiryDate, setExpiryDate] = useState(dayjs().add(30, "day").format("YYYY-MM-DD"));
 
     const handleSubmit = (event) => {
         event.preventDefault();
@@ -117,24 +120,19 @@ export default function QuotationDialog({
                         </Grid>
                         
                         <Grid size={6}>
-                            <TextField
-                                fullWidth
-                                required
-                                id="quotation_date"
+                            <MUIDatePicker
                                 name="quotation_date"
                                 label="Quotation Date"
-                                type="date"
-                                defaultValue={dayjs().format("YYYY-MM-DD")}
+                                value={quotationDate}
+                                onChange={setQuotationDate}
                             />
                         </Grid>
                         <Grid size={6}>
-                            <TextField
-                                fullWidth
-                                required
+                            <MUIDatePicker
                                 name="expiry_date"
                                 label="Expiry Date"
-                                type="date"
-                                defaultValue={dayjs().add(30, 'day').format("YYYY-MM-DD")}
+                                value={expiryDate}
+                                onChange={setExpiryDate}
                             />
                         </Grid>
                         <Grid size={12}>

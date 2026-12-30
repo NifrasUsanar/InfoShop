@@ -9,15 +9,19 @@ import {
     TextField,
     Chip,
     MenuItem,
-    Link
+    Link,
+    InputAdornment
 } from "@mui/material";
-import FindReplaceIcon from "@mui/icons-material/FindReplace";
+import SearchIcon from "@mui/icons-material/Search";
 import dayjs from "dayjs";
 import numeral from "numeral";
 
 import { DataGrid, GridToolbar } from "@mui/x-data-grid";
 import CustomPagination from "@/Components/CustomPagination";
+import DataGridContainer from "@/Components/DataGridContainer";
 import ReloadFormDialog from "./ReloadFormDialog";
+import DateRangeFilter from "@/Components/ui/DateRangeFilter";
+import FilterDialog from "@/Components/FilterDialog";
 
 const columns = (handleRowClick) => [
     {
@@ -84,8 +88,26 @@ export default function Reload({ reloads, transactionType }) {
         setSearchTerms((prev) => ({ ...prev, [name]: value }));
     };
 
-    const handleSearch = () => {
+    const [initialized, setInitialized] = useState(false);
+    useEffect(() => {
+        if (!initialized) {
+            setInitialized(true);
+            return; // Skip first run
+        }
         refreshReloads(window.location.pathname);
+    }, [searchTerms]);
+
+    const activeFilterCount = [
+        Boolean(searchTerms.start_date || searchTerms.end_date),
+    ].filter(Boolean).length;
+
+    const clearFilters = () => {
+        setSearchTerms((prev) => ({
+            ...prev,
+            start_date: "",
+            end_date: "",
+            search_query: prev.search_query,
+        }));
     };
 
     useEffect(() => {
@@ -104,68 +126,101 @@ export default function Reload({ reloads, transactionType }) {
     return (
         <AuthenticatedLayout>
             <Head title="Payments" />
-            <Grid
-                container
-                spacing={2}
-                sx={{ alignItems: "center", width: "100%", justifyContent: "center" }}
-                size={12}
+            <Box
+                sx={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "flex-end",
+                    flexWrap: "wrap",
+                    gap: 1.5,
+                    mt: 1,
+                    mb: 1,
+                }}
             >
-                <Grid size={{ xs: 12, sm: 4 }}>
+                {activeFilterCount > 0 && (
+                    <Box
+                        sx={{
+                            display: "flex",
+                            alignItems: "center",
+                            flexWrap: { xs: "nowrap", sm: "wrap" },
+                            gap: 1,
+                            width: { xs: "100%", sm: "auto" },
+                            overflowX: { xs: "auto", sm: "visible" },
+                            "& .MuiChip-root": { flexShrink: 0 },
+                        }}
+                    >
+                        {(searchTerms.start_date || searchTerms.end_date) && (
+                            <Chip
+                                size="small"
+                                label={`Date: ${searchTerms.start_date || "Any"} → ${searchTerms.end_date || "Any"}`}
+                                onDelete={() =>
+                                    setSearchTerms((prev) => ({
+                                        ...prev,
+                                        start_date: "",
+                                        end_date: "",
+                                    }))
+                                }
+                            />
+                        )}
+                    </Box>
+                )}
+
+                <Box
+                    sx={{
+                        display: "flex",
+                        alignItems: "center",
+                        flexWrap: "wrap",
+                        gap: 1,
+                        width: { xs: "100%", sm: "auto" },
+                        flex: { xs: "1 1 100%", sm: "0 0 auto" },
+                    }}
+                >
+                    <FilterDialog
+                        title="Filter reloads"
+                        activeFilterCount={activeFilterCount}
+                        onClear={clearFilters}
+                    >
+                        <DateRangeFilter
+                            startDate={searchTerms.start_date}
+                            endDate={searchTerms.end_date}
+                            onChange={(start, end) =>
+                                setSearchTerms((prev) => ({
+                                    ...prev,
+                                    start_date: start,
+                                    end_date: end,
+                                }))
+                            }
+                            periodSize={{ xs: 12, sm: 6 }}
+                            startSize={{ xs: 12, sm: 6 }}
+                            endSize={{ xs: 12, sm: 6 }}
+                        />
+                    </FilterDialog>
+
                     <TextField
-                        label="Search Query"
                         name="search_query"
                         placeholder="Search by account or product name"
                         value={searchTerms.search_query}
                         onChange={handleSearchChange}
                         size="small"
-                        fullWidth
-                    />
-                </Grid>
-                <Grid size={{ xs: 6, sm: 2 }}>
-                    <TextField
-                        label="Start Date"
-                        name="start_date"
-                        type="date"
-                        size="small"
-                        value={searchTerms.start_date}
-                        onChange={handleSearchChange}
-                        fullWidth
+                        sx={{
+                            flex: { xs: "1 1 170px", sm: "0 0 320px" },
+                            minWidth: 0,
+                            height: 40,
+                        }}
                         slotProps={{
-                            inputLabel: {
-                                shrink: true,
+                            input: {
+                                startAdornment: (
+                                    <InputAdornment position="start">
+                                        <SearchIcon fontSize="small" />
+                                    </InputAdornment>
+                                ),
                             },
                         }}
                     />
-                </Grid>
-                <Grid size={{ xs: 6, sm: 2 }}>
-                    <TextField
-                        label="End Date"
-                        name="end_date"
-                        type="date"
-                        size="small"
-                        value={searchTerms.end_date}
-                        onChange={handleSearchChange}
-                        fullWidth
-                        slotProps={{
-                            inputLabel: {
-                                shrink: true,
-                            },
-                        }}
-                    />
-                </Grid>
+                </Box>
+            </Box>
 
-                <Grid size={{ xs: 12, sm: 1 }}>
-                    <Button variant="contained" fullWidth size="small" onClick={handleSearch} sx={{ height: 40 }}>
-                        <FindReplaceIcon />
-                    </Button>
-                </Grid>
-
-            </Grid>
-
-            <Box
-                className="py-6 w-full"
-                sx={{ display: "grid", gridTemplateColumns: "1fr", height: "calc(100vh - 200px)", }}
-            >
+            <DataGridContainer reserveBottom={80}>
                 <DataGrid
                     rows={dataReloads?.data || []}
                     columns={columns(handleRowClick)}
@@ -177,11 +232,11 @@ export default function Reload({ reloads, transactionType }) {
                     }}
                     hideFooter
                 />
-            </Box>
-            <Grid size={12} spacing={2} container sx={{ justifyContent: 'end' }}>
+            </DataGridContainer>
+            <Grid size={12} spacing={2} container sx={{ justifyContent: 'end', mt: 2 }}>
                 <Chip size="large" label={`Total Commission: ${numeral(totalCommission).format('0,0.00')}`} color="primary" />
                 <CustomPagination
-                    data={reloads || {}}
+                    data={dataReloads}
                     searchTerms={searchTerms}
                     setSearchTerms={setSearchTerms}
                     refreshTable={refreshReloads}

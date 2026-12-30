@@ -6,7 +6,7 @@ import dayjs from 'dayjs';
 import axios from "axios";
 import { useState, useEffect } from "react";
 
-export default function Media({ images, settings }) {
+export default function Media({ images, misc_settings }) {
     const [uploading, setUploading] = useState(false);
     const [imageOpen, setImageOpen] = useState(false);
     const [selectedImage, setSelectedImage] = useState(null);
@@ -14,12 +14,12 @@ export default function Media({ images, settings }) {
 
     useEffect(() => {
         try {
-            const parsedSettings = JSON.parse(settings);
+            const parsedSettings = JSON.parse(misc_settings);
             setSettings(parsedSettings);
         } catch (error) {
             console.error("Failed to parse settings:", error);
         }
-    }, [settings]);
+    }, [misc_settings]);
 
     const handleClickImageOpen = (image) => {
         setSelectedImage(image);

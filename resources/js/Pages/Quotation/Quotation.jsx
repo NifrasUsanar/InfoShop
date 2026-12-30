@@ -9,10 +9,12 @@ import {
     TextField,
     IconButton,
     Chip,
-    MenuItem
+    MenuItem,
+    InputAdornment
 } from "@mui/material";
 import FindReplaceIcon from "@mui/icons-material/FindReplace";
-import AddCircleIcon from '@mui/icons-material/AddCircle';
+import SearchIcon from "@mui/icons-material/Search";
+import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/HighlightOff';
 import PrintIcon from "@mui/icons-material/Print";
 import dayjs from "dayjs";
@@ -22,6 +24,7 @@ import numeral from "numeral";
 
 import { DataGrid } from "@mui/x-data-grid";
 import CustomPagination from "@/Components/CustomPagination";
+import DataGridContainer from "@/Components/DataGridContainer";
 
 const columns = (handleRowClick) => [
     { field: "id", headerName: "ID", width: 80 },
@@ -166,10 +169,21 @@ export default function Quotation({ quotations }) {
             >
                 <Grid size={{ xs: 12, sm: 3 }}>
                     <TextField
-                        label="Search..."
-                        placeholder="Start typing..."
+                        placeholder="Search quotations"
+                        name="search_query"
+                        value={searchTerms.search_query}
+                        onChange={handleFilterChange}
                         size="small"
                         fullWidth
+                        slotProps={{
+                            input: {
+                                startAdornment: (
+                                    <InputAdornment position="start">
+                                        <SearchIcon fontSize="small" />
+                                    </InputAdornment>
+                                ),
+                            },
+                        }}
                     />
                 </Grid>
                 <Grid size={{ xs: 8, sm: 3, md: 2 }}>
@@ -177,47 +191,29 @@ export default function Quotation({ quotations }) {
                         variant="contained"
                         onClick={() => router.visit("/pos")}
                         sx={{ height: 40 }}
-                        startIcon={<AddCircleIcon />}
+                        startIcon={<AddIcon />}
                         size="small"
                         fullWidth
                         color="success"
                     >
-                        QUOTATION
+                        Add Quotation
                     </Button>
                 </Grid>
             </Grid>
 
-            <Box
-                className="py-6 w-full"
-                sx={{ display: "grid", gridTemplateColumns: "1fr", height: '70vh' }}
-            >
+            <DataGridContainer reserveBottom={80}>
                 <DataGrid
                     rows={dataQuotations?.data}
                     columns={columns(handleRowClick)}
                     hideFooter
                 />
-            </Box>
-            <Grid size={12} container sx={{ justifyContent: "end" }}>
-                <TextField
-                    label="Per page"
-                    value={searchTerms.per_page}
-                    onChange={handleFilterChange}
-                    name="per_page"
-                    select
-                    size="small"
-                    sx={{ minWidth: "100px" }}
-                >
-                    <MenuItem value={100}>100</MenuItem>
-                    <MenuItem value={200}>200</MenuItem>
-                    <MenuItem value={300}>300</MenuItem>
-                    <MenuItem value={400}>400</MenuItem>
-                    <MenuItem value={500}>500</MenuItem>
-                    <MenuItem value={1000}>1000</MenuItem>
-                </TextField>
+            </DataGridContainer>
+            <Grid size={12} container sx={{ justifyContent: "end", alignItems: "center", mt: 2 }}>
                 <CustomPagination
                     refreshTable={refreshQuotations}
-                    data={dataQuotations}
+                    setSearchTerms={setSearchTerms}
                     searchTerms={searchTerms}
+                    data={dataQuotations}
                 ></CustomPagination>
             </Grid>
         </AuthenticatedLayout>

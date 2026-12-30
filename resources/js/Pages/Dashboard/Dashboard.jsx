@@ -30,7 +30,7 @@ import Summaries from "./Partials/Summaries";
 import { SalesChart } from "./Partials/SalesChart";
 import { OverViewCards } from "./Partials/OverViewCards";
 import { DatePicker } from "@mui/x-date-pickers";
-import MUIDatePicker from "@/Components/ui/MUIDatePicker";
+import DateRangeFilter from "@/Components/ui/DateRangeFilter";
 import { DatabaseBackup } from "lucide-react";
 
 export default function Dashboard({ data, logo, version, store_name }) {
@@ -131,12 +131,19 @@ export default function Dashboard({ data, logo, version, store_name }) {
                                     spacing={2}
                                     sx={{ display: "flex", width: "100%" }}
                                 >
-                                    <Grid size={6}>
-                                        <MUIDatePicker name="start_date" label="Start Date" value={startDate} onChange={setStartDate} />
-                                    </Grid>
-                                    <Grid size={6}>
-                                        <MUIDatePicker name="end_date" label="End Date" value={endDate} onChange={setEndDate} />
-                                    </Grid>
+                                    <DateRangeFilter
+                                        allowAllTime
+                                        size="small"
+                                        startDate={startDate}
+                                        endDate={endDate}
+                                        onChange={(start, end) => {
+                                            setStartDate(start);
+                                            setEndDate(end);
+                                        }}
+                                        periodSize={{ xs: 12 }}
+                                        startSize={{ xs: 6 }}
+                                        endSize={{ xs: 6 }}
+                                    />
                                 </Grid>
 
                                 <List>

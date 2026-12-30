@@ -13,6 +13,7 @@ import {
 } from '@mui/material';
 import TuneIcon from '@mui/icons-material/Tune';
 import Select2 from 'react-select';
+import MUIDatePicker from '@/Components/ui/MUIDatePicker';
 
 /**
  * Global FilterModal Component
@@ -154,20 +155,16 @@ export default function FilterModal({ fields = [], filters = {}, handleFilterCha
         if (type === 'date') {
             return (
                 <Grid key={name} size={size}>
-                    <TextField
+                    <MUIDatePicker
                         value={value || ''}
                         label={label}
-                        onChange={handleFilterChange}
-                        name={name}
-                        fullWidth
                         size="small"
-                        margin="dense"
-                        type="date"
-                        slotProps={{
-                            inputLabel: {
-                                shrink: true,
-                            },
-                        }}
+                        name={name}
+                        onChange={(value) =>
+                            handleFilterChange({
+                                target: { name, value },
+                            })
+                        }
                     />
                 </Grid>
             );

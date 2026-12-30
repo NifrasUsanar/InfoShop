@@ -39,6 +39,21 @@ class ClientController extends Controller
             // cannot see it otherwise, and a counter whose clock is off writes
             // its sales onto the wrong day.
             $health = (array) \Illuminate\Support\Facades\Cache::get('pos.till_health.'.$register->sync_uuid, []);
+            $editable = $register->sync_uuid !== null;
+            $hasToken = $editable && $this->registry->hasToken($register);
+            $lastSeen = $register->last_seen_at;
+
+            $syncState = 'store';
+
+            if ($editable) {
+                $syncState = $register->status === 'revoked'
+                    ? 'revoked'
+                    : (! $hasToken
+                        ? 'no_token'
+                        : ($lastSeen
+                            ? ($lastSeen->gte(now()->subMinutes(15)) ? 'synced' : 'stale')
+                            : 'never'));
+            }
 
             return [
                 'id' => $register->id,
@@ -46,13 +61,14 @@ class ClientController extends Controller
                 'client_id' => $register->sync_uuid,
                 // The store's own register has no client id: it belongs to
                 // the shop itself and is shown read-only in the list.
-                'editable' => $register->sync_uuid !== null,
+                'editable' => $editable,
                 'register_no' => (int) $register->register_no,
                 'code' => $register->invoiceCode(),
                 'store_id' => $register->store_id,
                 'store_name' => $register->store?->name,
                 'status' => $register->status,
-                'has_token' => $register->sync_uuid !== null && $this->registry->hasToken($register),
+                'sync_state' => $syncState,
+                'has_token' => $hasToken,
                 'last_seen_at' => optional($register->last_seen_at)->toIso8601String(),
                 'last_pull_at' => optional($register->last_pull_at)->toIso8601String(),
                 'last_push_at' => optional($register->last_push_at)->toIso8601String(),
@@ -144,6 +160,7 @@ class ClientController extends Controller
                 'store_id' => $register->store_id,
                 'store_name' => $store->name,
                 'status' => $register->status,
+                'sync_state' => 'never',
                 'has_token' => true,
                 'last_seen_at' => null,
                 'last_pull_at' => null,

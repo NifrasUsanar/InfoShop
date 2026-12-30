@@ -4,6 +4,7 @@ import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, router } from "@inertiajs/react";
 import Grid from "@mui/material/Grid";
 import {
+    Autocomplete,
     Button,
     Box,
     MenuItem,
@@ -11,16 +12,17 @@ import {
     Chip,
     IconButton
 } from "@mui/material";
-import FindReplaceIcon from "@mui/icons-material/FindReplace";
 import dayjs from "dayjs";
-import Select2 from "react-select";
 import HighlightOffIcon from '@mui/icons-material/HighlightOff';
 import Swal from "sweetalert2";
 import { useCurrencyFormatter } from '@/lib/currencyFormatter';
 
 import { DataGrid } from "@mui/x-data-grid";
 import CustomPagination from "@/Components/CustomPagination";
+import DataGridContainer from "@/Components/DataGridContainer";
 import ViewDetailsDialog from "@/Components/ViewDetailsDialog";
+import DateRangeFilter from "@/Components/ui/DateRangeFilter";
+import FilterDialog from "@/Components/FilterDialog";
 
 const columns = (handleRowClick, formatCurrency) => [
     {
@@ -185,133 +187,190 @@ export default function Payment({ payments, transactionType, contacts, selected_
         refreshPayments(window.location.pathname);
     }, [searchTerms]);
 
+    const filterContact =
+        contacts?.find((contact) => String(contact.id) === String(searchTerms.contact_id)) ?? null;
+
+    const activeFilterCount = [
+        Boolean(searchTerms.contact_id),
+        searchTerms.payment_method !== "All",
+        Boolean(searchTerms.start_date || searchTerms.end_date),
+    ].filter(Boolean).length;
+
+    const clearFilters = () => {
+        setSearchTerms((prev) => ({
+            ...prev,
+            start_date: "",
+            end_date: "",
+            payment_method: "All",
+            contact_id: "",
+        }));
+    };
+
     return (
         <AuthenticatedLayout>
             <Head title="Payments" />
-            <Grid
-                container
-                spacing={2}
-                sx={{ alignItems: "center", width: "100%", justifyContent: "end" }}
-                size={12}
+            <Box
+                sx={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "flex-end",
+                    flexWrap: "wrap",
+                    gap: 1.5,
+                    mt: 1,
+                    mb: 1,
+                }}
             >
+                {activeFilterCount > 0 && (
+                    <Box
+                        sx={{
+                            display: "flex",
+                            alignItems: "center",
+                            flexWrap: { xs: "nowrap", sm: "wrap" },
+                            gap: 1,
+                            width: { xs: "100%", sm: "auto" },
+                            overflowX: { xs: "auto", sm: "visible" },
+                            "& .MuiChip-root": { flexShrink: 0 },
+                        }}
+                    >
+                        {(searchTerms.start_date || searchTerms.end_date) && (
+                            <Chip
+                                size="small"
+                                label={`Date: ${searchTerms.start_date || "Any"} → ${searchTerms.end_date || "Any"}`}
+                                onDelete={() =>
+                                    setSearchTerms((prev) => ({
+                                        ...prev,
+                                        start_date: "",
+                                        end_date: "",
+                                    }))
+                                }
+                            />
+                        )}
 
-                <Grid size={{ xs: 12, sm: 2 }}>
+                        {filterContact && (
+                            <Chip
+                                size="small"
+                                label={`Customer: ${filterContact.name}`}
+                                onDelete={() =>
+                                    setSearchTerms((prev) => ({ ...prev, contact_id: "" }))
+                                }
+                            />
+                        )}
+
+                        {searchTerms.payment_method !== "All" && (
+                            <Chip
+                                size="small"
+                                label={`Method: ${searchTerms.payment_method}`}
+                                onDelete={() =>
+                                    setSearchTerms((prev) => ({
+                                        ...prev,
+                                        payment_method: "All",
+                                    }))
+                                }
+                            />
+                        )}
+                    </Box>
+                )}
+
+                <Box
+                    sx={{
+                        display: "flex",
+                        alignItems: "center",
+                        flexWrap: "wrap",
+                        gap: 1,
+                        width: { xs: "100%", sm: "auto" },
+                        flex: { xs: "1 1 100%", sm: "0 0 auto" },
+                    }}
+                >
                     <TextField
                         value={paymentSelect}
                         label="Select payments"
                         onChange={(e) => handleSelectPayments(e.target.value)}
                         required
                         name="payment_type"
-                        fullWidth
                         select
                         size="small"
+                        sx={{
+                            flex: { xs: "1 1 200px", sm: "0 0 auto" },
+                            minWidth: { xs: 0, sm: 240 },
+                        }}
                     >
                         <MenuItem value={"sales"}>Sales Payment</MenuItem>
                         <MenuItem value={"purchases"}>
                             Purchase Payment
                         </MenuItem>
                     </TextField>
-                </Grid>
 
-                <Grid size={{ xs: 12, sm: 3 }}>
-                    <Select2
-                        className="w-full"
-                        placeholder="Select a contact..."
-                        styles={{
-                            control: (baseStyles) => ({
-                                ...baseStyles,
-                                minHeight: "40px",
-                                height: "40px",
-                            }),
-                            valueContainer: (baseStyles) => ({
-                                ...baseStyles,
-                                paddingTop: 0,
-                                paddingBottom: 0,
-                            }),
-                            indicatorsContainer: (baseStyles) => ({
-                                ...baseStyles,
-                                height: "40px",
-                            }),
-                        }}
-                        options={contacts}
-                        onChange={(selectedOption) => handleSearchChange(selectedOption)}
-                        isClearable
-                        getOptionLabel={(option) => option.name}
-                        getOptionValue={(option) => option.id}
-                    ></Select2>
-                </Grid>
-
-                <Grid size={{ xs: 12, sm: 2 }}>
-                    <TextField
-                        value={searchTerms.payment_method}
-                        label="Select Payment Method"
-                        onChange={handleSearchChange}
-                        required
-                        name="payment_method"
-                        size="small"
-                        select
-                        fullWidth
+                    <FilterDialog
+                        title="Filter payments"
+                        activeFilterCount={activeFilterCount}
+                        onClear={clearFilters}
                     >
-                        <MenuItem value={"All"}>All</MenuItem>
-                        <MenuItem value={"Cash"}>Cash</MenuItem>
-                        <MenuItem value={"Card"}>Card</MenuItem>
-                        <MenuItem value={"Credit"}>Credit</MenuItem>
-                        <MenuItem value={"Cheque"}>Cheque</MenuItem>
-                        <MenuItem value={"Account Balance"}>Account Balance</MenuItem>
-                        <MenuItem value={"Account"}>Account</MenuItem>
-                    </TextField>
-                </Grid>
+                        <Grid size={12}>
+                            <Autocomplete
+                                options={contacts ?? []}
+                                value={filterContact}
+                                onChange={(event, contact) =>
+                                    setSearchTerms((prev) => ({
+                                        ...prev,
+                                        contact_id: contact?.id ?? "",
+                                    }))
+                                }
+                                getOptionLabel={(option) => option.name ?? ""}
+                                isOptionEqualToValue={(option, value) =>
+                                    String(option.id) === String(value.id)
+                                }
+                                renderInput={(params) => (
+                                    <TextField {...params} label="Customer" size="small" />
+                                )}
+                            />
+                        </Grid>
 
-                <Grid size={{ xs: 6, sm: 2 }}>
-                    <TextField
-                        label="Start Date"
-                        name="start_date"
-                        placeholder="Start Date"
-                        fullWidth
-                        size="small"
-                        type="date"
-                        slotProps={{
-                            inputLabel: {
-                                shrink: true,
-                            },
-                        }}
-                        value={searchTerms.start_date}
-                        onChange={handleSearchChange}
-                        required
-                    />
-                </Grid>
+                        <Grid size={{ xs: 12, sm: 6 }}>
+                            <TextField
+                                value={searchTerms.payment_method}
+                                label="Payment Method"
+                                onChange={handleSearchChange}
+                                name="payment_method"
+                                size="small"
+                                select
+                                fullWidth
+                            >
+                                <MenuItem value={"All"}>All</MenuItem>
+                                <MenuItem value={"Cash"}>Cash</MenuItem>
+                                <MenuItem value={"Card"}>Card</MenuItem>
+                                <MenuItem value={"Credit"}>Credit</MenuItem>
+                                <MenuItem value={"Cheque"}>Cheque</MenuItem>
+                                <MenuItem value={"Account Balance"}>Account Balance</MenuItem>
+                                <MenuItem value={"Account"}>Account</MenuItem>
+                            </TextField>
+                        </Grid>
 
-                <Grid size={{ xs: 6, sm: 2 }}>
-                    <TextField
-                        label="End Date"
-                        name="end_date"
-                        placeholder="End Date"
-                        fullWidth
-                        size="small"
-                        type="date"
-                        slotProps={{
-                            inputLabel: {
-                                shrink: true,
-                            },
-                        }}
-                        value={searchTerms.end_date}
-                        onChange={handleSearchChange}
-                        required
-                    />
-                </Grid>
-            </Grid>
+                        <DateRangeFilter
+                            startDate={searchTerms.start_date}
+                            endDate={searchTerms.end_date}
+                            onChange={(start, end) =>
+                                setSearchTerms((prev) => ({
+                                    ...prev,
+                                    start_date: start,
+                                    end_date: end,
+                                }))
+                            }
+                            periodSize={{ xs: 12, sm: 6 }}
+                            startSize={{ xs: 12, sm: 6 }}
+                            endSize={{ xs: 12, sm: 6 }}
+                        />
+                    </FilterDialog>
+                </Box>
+            </Box>
 
-            <Box
-                className="py-6 w-full"
-                sx={{ display: "grid", gridTemplateColumns: "1fr", height: '73vh' }}
-            >
+            <DataGridContainer reserveBottom={80}>
                 <DataGrid
                     rows={dataPayments?.data}
                     columns={columns(handleRowClick, formatCurrency)}
                     hideFooter
                 />
-            </Box>
-            <Grid size={12} container spacing={2} sx={{ justifyContent: "end", alignItems: "center" }}>
+            </DataGridContainer>
+            <Grid size={12} container spacing={2} sx={{ justifyContent: "end", alignItems: "center", mt: 2 }}>
                 <Chip size="large" label={'Total: ' + formatCurrency(totalAmount, false)} color="primary" />
                 <CustomPagination
                     refreshTable={refreshPayments}

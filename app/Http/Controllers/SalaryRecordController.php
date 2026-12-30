@@ -134,6 +134,10 @@ class SalaryRecordController extends Controller
 
     public function delete($id)
     {
+        if ($denied = $this->adminGuard()) {
+            return $denied;
+        }
+
         // Find the salary record by ID
         $salaryRecord = SalaryRecord::find($id);
 
@@ -145,15 +149,10 @@ class SalaryRecordController extends Controller
         try {
             // Check if the salary record was created with a "Cash Drawer" payment method
             if ($salaryRecord->salary_from == "Cash Drawer") {
-                // Find the associated CashLog entry using reference_id
-                $cashLog = CashLog::where('reference_id', $salaryRecord->id)
-                    ->where('source', 'salary') // Ensure source is 'salary'
-                    ->first();
-
-                if ($cashLog) {
-                    // Delete the related CashLog entry
-                    $cashLog->delete();
-                }
+                // Remove every related CashLog entry (there should normally be one).
+                CashLog::where('reference_id', $salaryRecord->id)
+                    ->where('source', 'salary')
+                    ->delete();
             }
 
             if ($salaryRecord->adjusts_balance) {

@@ -48,4 +48,9 @@ class Purchase extends Model
         return $this->hasMany(PurchaseTransaction::class, 'purchase_id');
     }
 
+    public function items()
+    {
+        return $this->hasMany(PurchaseItem::class, 'purchase_id');
+    }
+
 }

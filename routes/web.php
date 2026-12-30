@@ -139,6 +139,9 @@ Route::middleware(['auth'])->group(function () {
     Route::delete('/contact/{id}', [ContactController::class, 'destroy'])->name('contacts.destroy');
 
     Route::get('/sales', [SaleController::class, 'index'])->name('sales.index');
+    Route::get('/receipt-new/{sale}', [SaleController::class, 'newReceipt'])
+        ->whereNumber('sale')
+        ->name('sales.receipt-new');
     Route::get('/sold-items', [SaleController::class, 'solditems'])->name('sales.items');
     Route::get('/sold-items-summary', [SaleController::class, 'soldItemSummary'])->name('sales.items.summary');
     Route::delete('/sales/{id}', [SaleController::class, 'destroy'])->name('sales.destroy');
@@ -311,9 +314,11 @@ Route::get('/update', [UpgradeController::class, 'showUploadForm'])->name('uploa
 
         // Purchases
         Route::post('/purchase/store', [PurchaseController::class, 'store'])->name('purchases.store');
+        Route::delete('/purchases/{id}', [PurchaseController::class, 'destroy'])->name('purchases.destroy');
 
         // Settings
         Route::post('/settings-update', [SettingController::class, 'update'])->name('settings.update');
+Route::post('/settings/receipt-template', [SettingController::class, 'saveReceiptTemplate'])->name('settings.receipt-template');
         Route::post('/settings/save-template', [SettingController::class, 'updateTemplate']);
         Route::post('/settings/save-template', [SettingController::class, 'saveTemplate'])->name('settings.savetemplate');
         Route::post('/settings/custom-css', [SettingController::class, 'updateCustomCSS']);

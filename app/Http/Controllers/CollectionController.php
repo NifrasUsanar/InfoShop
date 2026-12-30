@@ -9,12 +9,21 @@ use Illuminate\Support\Str;
 
 class CollectionController extends Controller
 {
-    public function index()
+    public function index(Request $request)
     {
+        $filters = $request->only(['per_page']);
+        $perPage = (int) ($filters['per_page'] ?? 100);
+
+        if ($perPage < 1 || $perPage > 1000) {
+            $perPage = 100;
+        }
+
         // Fetch data from the Collection model with parent relationship
         $collections = Collection::with('parent')
             ->select('id', 'name', 'collection_type', 'description', 'parent_id', 'created_at')
-            ->get();
+            ->orderBy('name')
+            ->paginate($perPage)
+            ->appends($filters);
         
         // Get all collections for parent dropdown (excluding children to prevent circular references)
         $allCollections = Collection::select('id', 'name', 'parent_id')->get();
@@ -91,6 +100,10 @@ class CollectionController extends Controller
 
     public function destroy($id)
     {
+        if ($denied = $this->adminGuard()) {
+            return $denied;
+        }
+
         Collection::findOrFail($id)->delete();
        return response()->json(['success' => 'Collection deleted successfully'], 200);
     }

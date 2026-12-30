@@ -1,65 +1,66 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { usePage } from '@inertiajs/react';
-import { Badge, Box, CircularProgress, IconButton, Tooltip } from '@mui/material';
-import SyncIcon from '@mui/icons-material/Sync';
-import CloudOffIcon from '@mui/icons-material/CloudOff';
-import axios from 'axios';
-import Swal from 'sweetalert2';
+import React, { useCallback, useEffect, useState } from "react";
+import { usePage, router } from "@inertiajs/react";
+import { Box, Button, CircularProgress, Tooltip } from "@mui/material";
+import SyncIcon from "@mui/icons-material/Sync";
+import CloudOffIcon from "@mui/icons-material/CloudOff";
+import ErrorOutlineIcon from "@mui/icons-material/ErrorOutlined";
+import CheckCircleOutlineIcon from "@mui/icons-material/CheckCircleOutlined";
+import axios from "axios";
 
-import { usePosMode } from '@/hooks/usePosMode';
+import { usePosMode } from "@/hooks/usePosMode";
 
-/**
- * How often the counter asks the master how things stand, in milliseconds.
- *
- * The icon has to tell the truth. A cashier who has just sold something
- * wants to know at once whether the master has it - not what the icon said
- * when the page was loaded.
- */
 const REFRESH_EVERY = 15000;
 
+const formatWhen = (iso) => {
+    if (!iso) {
+        return "Never";
+    }
+
+    const date = new Date(iso);
+
+    if (Number.isNaN(date.getTime())) {
+        return "Never";
+    }
+
+    return date.toLocaleString();
+};
+
 /**
- * The state of the replication, in the top bar of the POS.
+ * The state of the replication in the top bar of the counter.
  *
- * A single sync icon keeps the bar quiet: the badge counts what is still
- * waiting (or what the master refused), and clicking it starts a sync by
- * hand so the cashier does not have to wait for the next round.
+ * The short text names the state; clicking it opens the full sync page with
+ * the waiting items, refused sales, last error and a Sync now button.
  */
 export default function SyncStatusBar({ sx }) {
     const { isClient } = usePosMode();
     const page = usePage();
 
     const [status, setStatus] = useState(page.props.posSync ?? null);
-    const [busy, setBusy] = useState(false);
+    const [loading, setLoading] = useState(!page.props.posSync);
 
-    /**
-     * Ask the counter what it knows about the replication.
-     */
     const refresh = useCallback(async () => {
         try {
-            const response = await axios.get('/pos-sync/status');
-
+            const response = await axios.get("/pos-sync/status");
             setStatus(response.data.data ?? null);
         } catch (error) {
-            // The counter keeps the answer it had: a master that cannot be
-            // reached right now does not change what the icon said a
-            // moment ago.
+            // Keep the last known answer when the local request fails.
+        } finally {
+            setLoading(false);
         }
     }, []);
 
-    // The icon asks again and again, and again the moment the cashier comes
-    // back to the window - the counter may have been selling all along.
     useEffect(() => {
         if (!isClient) {
             return;
         }
 
+        refresh();
         const timer = setInterval(refresh, REFRESH_EVERY);
-
-        window.addEventListener('focus', refresh);
+        window.addEventListener("focus", refresh);
 
         return () => {
             clearInterval(timer);
-            window.removeEventListener('focus', refresh);
+            window.removeEventListener("focus", refresh);
         };
     }, [isClient, refresh]);
 
@@ -68,118 +69,127 @@ export default function SyncStatusBar({ sx }) {
     }
 
     const configured = Boolean(status?.configured);
-
-    const pending =
-        (status?.pending_sales ?? 0) +
-        (status?.pending_contacts ?? 0) +
-        (status?.pending_cash_logs ?? 0);
-
+    const pending = status?.pending_total ??
+        ((status?.pending_sales ?? 0) +
+            (status?.pending_contacts ?? 0) +
+            (status?.pending_cash_logs ?? 0));
     const failed = status?.failed_sales ?? 0;
+    const state =
+        status?.state ??
+        (!configured
+            ? "not_configured"
+            : failed > 0 || status?.last_error
+              ? "error"
+              : pending > 0
+                ? "pending"
+                : status?.last_success_at || status?.last_pull || status?.last_push
+                  ? "synced"
+                  : "not_synced");
 
-    const badgeCount = failed > 0 ? failed : pending;
-    const badgeColor = failed > 0 ? 'error' : 'warning';
+    const view =
+        state === "not_configured"
+            ? {
+                  label: "No master",
+                  dot: "grey.400",
+                  icon: <CloudOffIcon sx={{ fontSize: 22 }} />,
+                  hint: "No master is configured for this counter.",
+              }
+            : state === "error"
+              ? {
+                    label: "Sync issue",
+                    dot: "error.light",
+                    icon: <ErrorOutlineIcon sx={{ fontSize: 22 }} />,
+                    hint:
+                        status?.last_error ||
+                        `${failed} sale${failed === 1 ? "" : "s"} refused by the master.`,
+                }
+              : state === "pending"
+                ? {
+                      label: `${pending} waiting`,
+                      dot: "warning.light",
+                      icon: <SyncIcon sx={{ fontSize: 22 }} />,
+                      hint:
+                          `${pending} item${pending === 1 ? "" : "s"} still waiting to sync` +
+                          ` (sales ${status?.pending_sales ?? 0}, contacts ${status?.pending_contacts ?? 0}, cash logs ${status?.pending_cash_logs ?? 0}).`,
+                  }
+                : state === "synced"
+                  ? {
+                        label: "Synced",
+                        dot: "success.light",
+                        icon: <CheckCircleOutlineIcon sx={{ fontSize: 22 }} />,
+                        hint: "Everything is up to date with the master.",
+                    }
+                  : {
+                        label: "Not synced",
+                        dot: "grey.400",
+                        icon: <SyncIcon sx={{ fontSize: 22 }} />,
+                        hint: "No sync round has completed yet.",
+                    };
 
-    const syncNow = async () => {
-        setBusy(true);
-
-        try {
-            const response = await axios.post('/pos-sync/sync');
-
-            setStatus(response.data.sync ?? null);
-
-            const pulled = response.data.data?.pull?.counts ?? {};
-            const pushed = response.data.data?.push;
-
-            Swal.fire({
-                title:
-                    `Synced. ${Object.values(pulled).reduce((a, b) => a + (b || 0), 0)} received, ` +
-                    `${(pushed?.sales?.pushed ?? 0) +
-                        (pushed?.contacts?.pushed ?? 0) +
-                        (pushed?.cash_logs?.pushed ?? 0)} sent.`,
-                icon: 'success',
-                timer: 2500,
-                timerProgressBar: true,
-                showConfirmButton: false,
-                toast: true,
-                position: 'bottom-start',
-            });
-        } catch (error) {
-            Swal.fire({
-                title:
-                    error.response?.data?.data?.pull?.error ??
-                    error.response?.data?.data?.push?.error ??
-                    'The master could not be reached.',
-                icon: 'error',
-                timer: 4000,
-                timerProgressBar: true,
-                showConfirmButton: false,
-                toast: true,
-                position: 'bottom-start',
-            });
-        } finally {
-            setBusy(false);
-        }
-    };
-
-    const tooltip = !configured
-        ? 'No master configured'
-        : status?.last_error
-            ? `Last round failed: ${status.last_error}`
-            : failed > 0
-                ? `${failed} refused${pending > 0 ? `, ${pending} waiting` : ''} — click to sync now`
-                : pending > 0
-                    ? `${pending} waiting — click to sync now`
-                    : status?.last_pull
-                        ? `Synced · Last pulled ${new Date(status.last_pull).toLocaleString()} — click to sync now`
-                        : 'Not synced yet — click to sync now';
-
-    const ariaLabel = !configured
-        ? 'No master configured'
-        : busy
-            ? 'Syncing'
-            : failed > 0
-                ? `Sync now — ${failed} refused`
-                : pending > 0
-                    ? `Sync now — ${pending} waiting`
-                    : 'Sync now';
+    const tooltip = (
+        <Box>
+            <Box sx={{ fontWeight: 600 }}>{view.label}</Box>
+            <Box>{view.hint}</Box>
+            <Box sx={{ mt: 0.5 }}>
+                Last successful sync: {formatWhen(status?.last_success_at)}
+            </Box>
+            <Box sx={{ mt: 0.5 }}>Click to open sync details.</Box>
+        </Box>
+    );
 
     return (
-        <Box sx={{ display: 'flex', alignItems: 'center', ml: 'auto', ...sx }}>
+        <Box sx={{ display: "flex", alignItems: "center", ml: "auto", ...sx }}>
             <Tooltip title={tooltip}>
-                <span style={{ display: 'inline-flex' }}>
-                    <IconButton
+                <span>
+                    <Button
                         color="inherit"
-                        onClick={syncNow}
-                        disabled={busy || !configured}
-                        aria-label={ariaLabel}
+                        size="small"
+                        onClick={() => router.visit("/sync")}
+                        aria-label={`${view.label}, open sync status`}
                         sx={{
-                            p: '10px',
-                            color: 'inherit',
+                            minWidth: 0,
+                            px: 1,
+                            py: 0.5,
+                            textTransform: "none",
+                            color: "inherit",
+                            gap: 0.75,
                         }}
                     >
-                        <Badge
-                            badgeContent={badgeCount}
-                            color={badgeColor}
-                            invisible={badgeCount === 0}
-                            overlap="circular"
+                        {loading ? (
+                            <CircularProgress size={20} color="inherit" />
+                        ) : (
+                            <Box
+                                component="span"
+                                sx={{ display: "inline-flex", alignItems: "center" }}
+                            >
+                                {view.icon}
+                            </Box>
+                        )}
+                        <Box
+                            component="span"
                             sx={{
-                                '& .MuiBadge-badge': {
-                                    fontSize: '0.65rem',
-                                    minWidth: 16,
-                                    height: 16,
-                                    padding: '0 4px',
-                                },
+                                display: { xs: "none", sm: "inline-flex" },
+                                alignItems: "center",
+                                gap: 0.75,
+                                fontSize: "0.8rem",
+                                fontWeight: 600,
+                                whiteSpace: "nowrap",
                             }}
                         >
-                            {busy ? (
-                                <CircularProgress size={22} color="inherit" />
-                            ) : configured ? (
-                                <SyncIcon sx={{ fontSize: 28 }} />
-                            ) : (
-                                <CloudOffIcon sx={{ fontSize: 28 }} />
-                            )}
-                        </Badge>
-                    </IconButton>
+                            <Box
+                                component="span"
+                                aria-hidden="true"
+                                sx={{
+                                    width: 7,
+                                    height: 7,
+                                    borderRadius: "50%",
+                                    bgcolor: view.dot,
+                                    display: "inline-block",
+                                }}
+                            />
+                            {view.label}
+                        </Box>
+                    </Button>
                 </span>
             </Tooltip>
         </Box>

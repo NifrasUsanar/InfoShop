@@ -10,6 +10,7 @@ import Swal from "sweetalert2";
 import axios from "axios";
 import dayjs from "dayjs";
 import { MenuItem, Button } from "@mui/material";
+import MUIDatePicker from "@/Components/ui/MUIDatePicker";
 
 export default function SalaryFormDialog({ open, setOpen, employee, stores, refreshEmployees }) {
     const [formData, setFormData] = useState({
@@ -87,15 +88,15 @@ export default function SalaryFormDialog({ open, setOpen, employee, stores, refr
                     <input type="hidden" name="gross_salary" value={0} />
 
                     <Grid size={{ xs: 12, sm: 6 }}>
-                        <TextField
-                            fullWidth
+                        <MUIDatePicker
                             name="salary_date"
                             label="Salary Date"
-                            type="date"
-                            variant="outlined"
-                            required
                             value={formData.salary_date}
-                            onChange={handleChange}
+                            onChange={(value) =>
+                                handleChange({
+                                    target: { name: "salary_date", value },
+                                })
+                            }
                         />
                     </Grid>
 

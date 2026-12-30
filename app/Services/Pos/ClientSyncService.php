@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
+use Spatie\Permission\PermissionRegistrar;
 
 /**
  * The replication between a counter and its master.
@@ -744,8 +745,10 @@ class ClientSyncService
 
         $path = $directory . DIRECTORY_SEPARATOR . 'pre-resync-' . $stamp . '.sql';
 
-        if (@file_put_contents($path, DatabaseBackup::dumpSql()) === false) {
-            throw new \RuntimeException('The SQL backup could not be written to ' . $path);
+        try {
+            DatabaseBackup::dumpSqlToFile($path);
+        } catch (\Throwable $e) {
+            throw new \RuntimeException('The SQL backup could not be written to ' . $path . ': ' . $e->getMessage(), 0, $e);
         }
 
         return $path;
@@ -1017,37 +1020,79 @@ class ClientSyncService
      */
     public function status(): array
     {
+        $configured = Pos::isConfigured();
+        $lastPull = Cache::get('pos.last_pull');
+        $lastPush = Cache::get('pos.last_push');
+        $lastError = Cache::get('pos.last_error');
+
+        $lastSuccess = null;
+
+        foreach ([$lastPull, $lastPush] as $stamp) {
+            if (! $stamp) {
+                continue;
+            }
+
+            try {
+                if ($lastSuccess === null || Carbon::parse($stamp)->gt(Carbon::parse($lastSuccess))) {
+                    $lastSuccess = $stamp;
+                }
+            } catch (\Throwable) {
+                // A malformed cache value is ignored here.
+            }
+        }
+
+        $pendingSales = Sale::whereNull('synced_at')->whereNotNull('sync_id')
+            // The refused ones are counted on their own - they are not
+            // waiting for the master, they are waiting for the
+            // administrator.
+            ->where(function ($query) {
+                $query->whereNull('sync_state')->orWhere('sync_state', '!=', 'failed');
+            })
+            ->count();
+
+        $pendingContacts = Contact::whereNull('synced_at')->count();
+
+        $pendingCashLogs = \App\Models\CashLog::whereNotNull('sync_id')
+            ->whereNull('synced_at')
+            ->where(function ($query) {
+                $query->whereNull('source')->orWhere('source', '!=', 'sales');
+            })
+            ->count();
+
+        $failedSales = Sale::where('sync_state', 'failed')->count();
+        $pendingTotal = $pendingSales + $pendingContacts + $pendingCashLogs;
+
+        $state = ! $configured
+            ? 'not_configured'
+            : ($failedSales > 0 || $lastError
+                ? 'error'
+                : ($pendingTotal > 0
+                    ? 'pending'
+                    : ($lastSuccess ? 'synced' : 'not_synced')));
+
         return [
             'mode' => Pos::mode(),
             'master_url' => Pos::masterUrl(),
-            'configured' => Pos::isConfigured(),
+            'configured' => $configured,
             'client_id' => Pos::clientId(),
             'register_no' => Pos::registerNo(),
             'store_id' => Pos::storeId(),
-            'last_pull' => Cache::get('pos.last_pull'),
-            'last_push' => Cache::get('pos.last_push'),
-            'last_error' => Cache::get('pos.last_error'),
+            'state' => $state,
+            'last_success_at' => $lastSuccess,
+            'last_pull' => $lastPull,
+            'last_push' => $lastPush,
+            'last_error' => $lastError,
+            'sync_interval_minutes' => Pos::syncIntervalMinutes(),
+            'pending_total' => $pendingTotal,
             // The clock of the shop: what this counter runs in, what the master
             // runs in, and how far the two clocks are apart.
             'timezone' => Pos::timezone(),
             'master_timezone' => Cache::get('pos.master_timezone'),
             'clock_skew_seconds' => Cache::get('pos.clock_skew_seconds'),
-            'pending_sales' => Sale::whereNull('synced_at')->whereNotNull('sync_id')
-                // The refused ones are counted on their own - they are not
-                // waiting for the master, they are waiting for the
-                // administrator.
-                ->where(function ($query) {
-                    $query->whereNull('sync_state')->orWhere('sync_state', '!=', 'failed');
-                })
-                ->count(),
-            'pending_contacts' => Contact::whereNull('synced_at')->count(),
-            'pending_cash_logs' => \App\Models\CashLog::whereNotNull('sync_id')
-                ->whereNull('synced_at')
-                ->where(function ($query) {
-                    $query->whereNull('source')->orWhere('source', '!=', 'sales');
-                })
-                ->count(),
-            'failed_sales' => Sale::where('sync_state', 'failed')->count(),
+            'pending_sales' => $pendingSales,
+            'pending_contacts' => $pendingContacts,
+            'pending_cash_logs' => $pendingCashLogs,
+            'failed_sales' => $failedSales,
             'watermark' => Cache::get('pos.sync_watermark'),
             'rounds' => $this->rounds(),
         ];
@@ -1147,6 +1192,14 @@ class ClientSyncService
             return $this->storeRegisters($rows);
         }
 
+        if ($table === 'roles') {
+            return $this->storeRoles($rows);
+        }
+
+        if ($table === 'permissions') {
+            return $this->storePermissions($rows);
+        }
+
         if ($table === 'role_has_permissions') {
             return $this->storeRoleHasPermissions($rows);
         }
@@ -1239,6 +1292,127 @@ class ClientSyncService
     }
 
     /**
+     * Write the master's roles with the master's own ids.
+     *
+     * A counter seeds its roles independently, so the same role may already
+     * be there under another id. Upserting by id would then trip over the
+     * unique name of the local row. The roles are rewritten instead, and the
+     * staff assignments are carried over by role name so no one loses access
+     * to the pages the master still grants.
+     *
+     * @param  array<int, array<string, mixed>>  $rows
+     */
+    private function storeRoles(array $rows): int
+    {
+        $now = now()->format('Y-m-d H:i:s');
+        $payload = [];
+
+        foreach ($rows as $row) {
+            if (empty($row['id']) || empty($row['name'])) {
+                continue;
+            }
+
+            $payload[(int) $row['id']] = [
+                'id' => (int) $row['id'],
+                'name' => (string) $row['name'],
+                'guard_name' => (string) ($row['guard_name'] ?? 'web'),
+                'created_at' => $now,
+                'updated_at' => $now,
+            ];
+        }
+
+        if ($payload === []) {
+            return 0;
+        }
+
+        DB::transaction(function () use ($payload) {
+            $nameKey = fn ($name, $guard) => $guard.'|'.$name;
+
+            $oldKeys = [];
+            foreach (DB::table('roles')->get(['id', 'name', 'guard_name']) as $role) {
+                $oldKeys[(int) $role->id] = $nameKey($role->name, $role->guard_name);
+            }
+
+            $assignments = DB::table('model_has_roles')
+                ->get(['role_id', 'model_id', 'model_type']);
+
+            // The pivot is rebuilt from the master after the permissions; the
+            // assignments are restored below so a user is never left roleless.
+            DB::table('role_has_permissions')->delete();
+            DB::table('roles')->delete();
+            DB::table('roles')->insert(array_values($payload));
+
+            $newIds = [];
+            foreach (DB::table('roles')->get(['id', 'name', 'guard_name']) as $role) {
+                $newIds[$nameKey($role->name, $role->guard_name)] = (int) $role->id;
+            }
+
+            $restored = [];
+            foreach ($assignments as $assignment) {
+                $key = $oldKeys[(int) $assignment->role_id] ?? null;
+
+                if ($key === null || ! isset($newIds[$key])) {
+                    continue;
+                }
+
+                $id = $newIds[$key].'|'.$assignment->model_id.'|'.$assignment->model_type;
+                $restored[$id] = [
+                    'role_id' => $newIds[$key],
+                    'model_id' => $assignment->model_id,
+                    'model_type' => $assignment->model_type,
+                ];
+            }
+
+            if ($restored !== []) {
+                DB::table('model_has_roles')->insertOrIgnore(array_values($restored));
+            }
+        });
+
+        return count($payload);
+    }
+
+    /**
+     * Write the master's permissions with the master's own ids.
+     *
+     * A counter seeds its permissions independently, so local ids need not
+     * match the master's. Rewriting them makes the ids in the master's
+     * role_has_permissions (and model_has_roles) pivot rows line up again.
+     *
+     * @param  array<int, array<string, mixed>>  $rows
+     */
+    private function storePermissions(array $rows): int
+    {
+        $now = now()->format('Y-m-d H:i:s');
+        $payload = [];
+
+        foreach ($rows as $row) {
+            if (empty($row['id']) || empty($row['name'])) {
+                continue;
+            }
+
+            $payload[(int) $row['id']] = [
+                'id' => (int) $row['id'],
+                'name' => (string) $row['name'],
+                'guard_name' => (string) ($row['guard_name'] ?? 'web'),
+                'created_at' => $now,
+                'updated_at' => $now,
+            ];
+        }
+
+        if ($payload === []) {
+            return 0;
+        }
+
+        DB::transaction(function () use ($payload) {
+            DB::table('role_has_permissions')->delete();
+            DB::table('permissions')->delete();
+            DB::table('permissions')->insert(array_values($payload));
+        });
+
+        return count($payload);
+    }
+
+    /**
      * Replace the role permissions with the master's picture.
      *
      * A permission taken away on the master has to disappear on the counter
@@ -1261,11 +1435,15 @@ class ClientSyncService
             ];
         }
 
-        DB::table('role_has_permissions')->delete();
+        DB::transaction(function () use ($payload) {
+            DB::table('role_has_permissions')->delete();
 
-        if ($payload !== []) {
-            DB::table('role_has_permissions')->insert($payload);
-        }
+            if ($payload !== []) {
+                DB::table('role_has_permissions')->insert($payload);
+            }
+        });
+
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
 
         return count($payload);
     }
@@ -1932,6 +2110,53 @@ class ClientSyncService
                 'current_serial' => $counter,
                 'updated_at' => $now,
             ];
+
+            // The code is unique on the counter. A register left over from an
+            // earlier pairing may still carry the code the master now gives
+            // this counter; move it to a harmless fallback first, and carry
+            // its serial over so invoices already issued under that code are
+            // never handed out a second time.
+            if (! empty($values['code'])) {
+                $conflicts = DB::table('registers')
+                    ->where('code', $values['code'])
+                    ->when($local, fn ($query) => $query->where('id', '!=', $local->id))
+                    ->get(['id', 'register_no', 'current_serial']);
+
+                foreach ($conflicts as $conflict) {
+                    $counter = max($counter, (int) $conflict->current_serial);
+
+                    $fallback = str_pad((string) $conflict->register_no, 2, '0', STR_PAD_LEFT);
+                    $candidate = $fallback;
+                    $suffix = 1;
+
+                    while (DB::table('registers')
+                        ->where('id', '!=', $conflict->id)
+                        ->where('code', $candidate)
+                        ->exists()) {
+                        $candidate = substr($fallback, 0, 16).'-'.$suffix;
+                        $suffix++;
+                    }
+
+                    DB::table('registers')
+                        ->where('id', $conflict->id)
+                        ->update(['code' => $candidate, 'updated_at' => $now]);
+                }
+            }
+
+            // Invoices already issued under this code are a floor too, even
+            // when the register row that issued them is gone.
+            $invoiceCode = trim((string) ($values['code'] ?? ''))
+                ?: str_pad((string) $registerNo, 2, '0', STR_PAD_LEFT);
+
+            $issued = DB::table('sales')
+                ->where('invoice_number', 'like', '%/'.$invoiceCode.'/%')
+                ->pluck('invoice_number');
+
+            foreach ($issued as $invoiceNumber) {
+                $counter = max($counter, (int) Register::serialFromInvoiceNumber($invoiceNumber));
+            }
+
+            $values['current_serial'] = $counter;
 
             // The primary key of the master means nothing on the counter: the
             // rows are matched by the register number, and the id the counter

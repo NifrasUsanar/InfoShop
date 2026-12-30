@@ -1,4 +1,5 @@
-import { Dialog, DialogTitle, DialogContent, DialogActions, Button, TextField, Tabs, Badge } from '@mui/material';
+import { Dialog, DialogTitle, DialogContent, DialogActions, Button, TextField, Tabs, Badge, InputAdornment } from '@mui/material';
+import SearchIcon from '@mui/icons-material/Search';
 import { useEffect, useState } from 'react';
 import axios from 'axios';
 import Tab from '@mui/material/Tab';
@@ -11,6 +12,7 @@ import dayjs from 'dayjs';
 import { MobileTimePicker } from '@mui/x-date-pickers/MobileTimePicker';
 import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider';
 import { AdapterDayjs } from '@mui/x-date-pickers/AdapterDayjs';
+import MUIDatePicker from '@/Components/ui/MUIDatePicker';
 
 const Catalog = ({ open, id, onClose }) => {
     const { misc_settings } = usePage().props ?? {};
@@ -85,12 +87,21 @@ const Catalog = ({ open, id, onClose }) => {
                 {value === 'products' && (
                     <>
                         <TextField
-                            label="Search"
+                            placeholder="Search products"
                             size="small"
                             fullWidth
                             value={searchProduct}
                             onChange={(e) => setSearchProduct(e.target.value)}
                             sx={{ mt: 1 }}
+                            slotProps={{
+                                input: {
+                                    startAdornment: (
+                                        <InputAdornment position="start">
+                                            <SearchIcon fontSize="small" />
+                                        </InputAdornment>
+                                    ),
+                                },
+                            }}
                         />
                         <ul className="faded-bottom no-scrollbar grid gap-2 overflow-auto pt-1 pb-1 w-full">
                             {products
@@ -223,16 +234,15 @@ const Cart = ({ cartState, contact_id, useCart }) => {
             </ul>
             <LocalizationProvider dateAdapter={AdapterDayjs}>
                 <div className="flex justify-center mt-5 flex-col gap-2">
-                    <TextField
-                        type="date"
-                        label="Date"
-                        variant="outlined"
-                        size="small"
-                        value={sale_date}
-                        onChange={(e) => setSaleDate(e.target.value)}
-                        fullWidth
-                        sx={{ mt: 2 }}
-                    />
+                    <div className="mt-2">
+                        <MUIDatePicker
+                            name="sale_date"
+                            label="Date"
+                            size="small"
+                            value={sale_date}
+                            onChange={(value) => setSaleDate(value)}
+                        />
+                    </div>
                     <MobileTimePicker
                         label="Time"
                         value={sale_time ? dayjs(`2000-01-01 ${sale_time}`, 'YYYY-MM-DD HH:mm') : null}

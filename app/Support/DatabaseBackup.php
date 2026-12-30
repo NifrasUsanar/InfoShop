@@ -132,13 +132,57 @@ class DatabaseBackup
     }
 
     /**
-     * Builds the SQL dump of a MySQL/MariaDB database.
+     * Builds the SQL dump of the app's MySQL/MariaDB database.
      *
-     * The table list comes from the schema builder (Schema::getTables()), not
-     * from `SHOW TABLES`, so the same code also runs on a connection where
-     * that statement is not available.
+     * The dump is written by MySqlDump (pure PHP: `SHOW CREATE TABLE` plus a
+     * streamed `SELECT`), so a host without `mysqldump` or `exec()` still
+     * gets a complete backup - and the values are escaped the way MySQL
+     * expects, newlines and Ctrl-Z included.
+     *
+     * `dumpSqlToFile()` is the variant for real backups: the rows stream
+     * straight into the file instead of being collected into a string.
      */
     public static function dumpSql(): string
+    {
+        $sql = '';
+
+        foreach (self::dumpChunks() as $chunk) {
+            $sql .= $chunk;
+        }
+
+        return $sql;
+    }
+
+    /**
+     * Writes the SQL dump of the app's MySQL/MariaDB database to a file.
+     *
+     * @return string the path that was written
+     */
+    public static function dumpSqlToFile(string $path): string
+    {
+        $handle = @fopen($path, 'wb');
+
+        if ($handle === false) {
+            throw new \RuntimeException('The backup file could not be opened: ' . $path);
+        }
+
+        try {
+            foreach (self::dumpChunks() as $chunk) {
+                fwrite($handle, $chunk);
+            }
+        } finally {
+            fclose($handle);
+        }
+
+        return $path;
+    }
+
+    /**
+     * The SQL dump as a stream of chunks.
+     *
+     * @return \Generator<int, string>
+     */
+    protected static function dumpChunks(): \Generator
     {
         if (! in_array(self::driver(), ['mysql', 'mariadb'], true)) {
             throw new \RuntimeException(
@@ -147,39 +191,15 @@ class DatabaseBackup
             );
         }
 
-        $sql = "SET FOREIGN_KEY_CHECKS=0;\n\n";
+        $pdo = MySqlDump::connection();
+        $database = MySqlDump::currentDatabase($pdo);
 
-        foreach (self::tableNames() as $tableName) {
-            $sql .= "DROP TABLE IF EXISTS `{$tableName}`;\n";
+        yield "SET NAMES utf8mb4;\n\n";
+        yield "SET FOREIGN_KEY_CHECKS=0;\n\n";
 
-            $createTable = DB::select('SHOW CREATE TABLE ' . self::quote($tableName));
+        yield from MySqlDump::dumpDatabase($pdo, $database, false);
 
-            $statement = $createTable[0]->{'Create Table'} ?? null;
-
-            if (! is_string($statement) || $statement === '') {
-                // A table that cannot be read must not be left out of the
-                // dump: an archive that silently misses a table restores
-                // into an incomplete database.
-                throw new \RuntimeException(
-                    'The table `' . $tableName . '` could not be dumped.'
-                );
-            }
-
-            $sql .= $statement . ";\n\n";
-
-            $rows = DB::table($tableName)->get();
-
-            foreach ($rows as $row) {
-                $row = (array) $row;
-                $columns = '`' . implode('`,`', array_keys($row)) . '`';
-                $values = implode(', ', array_map([self::class, 'quoteValue'], array_values($row)));
-                $sql .= "INSERT INTO `{$tableName}` ({$columns}) VALUES ({$values});\n";
-            }
-
-            $sql .= "\n\n";
-        }
-
-        return $sql . "SET FOREIGN_KEY_CHECKS=1;\n";
+        yield "SET FOREIGN_KEY_CHECKS=1;\n";
     }
 
     /**
@@ -187,26 +207,6 @@ class DatabaseBackup
      */
     public static function quoteValue(mixed $value): string
     {
-        if ($value === null) {
-            return 'NULL';
-        }
-
-        if (is_bool($value)) {
-            return $value ? '1' : '0';
-        }
-
-        if (is_int($value) || is_float($value)) {
-            return (string) $value;
-        }
-
-        return "'" . addslashes((string) $value) . "'";
-    }
-
-    /**
-     * Quotes an identifier with backticks.
-     */
-    protected static function quote(string $identifier): string
-    {
-        return '`' . str_replace('`', '``', $identifier) . '`';
+        return MySqlDump::value($value);
     }
 }

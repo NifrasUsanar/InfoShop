@@ -139,6 +139,7 @@ class DashboardController extends Controller
         )
             ->join('products', 'sale_items.product_id', '=', 'products.id')
             ->join('sales', 'sale_items.sale_id', '=', 'sales.id')
+            ->whereNull('sales.deleted_at')
             ->groupBy('products.name')
             ->orderByDesc(DB::raw('SUM(sale_items.quantity)'))
             ->limit(5);  // Top 5 sold items
@@ -158,6 +159,7 @@ class DashboardController extends Controller
         )
             ->join('products', 'sale_items.product_id', '=', 'products.id')
             ->join('sales', 'sale_items.sale_id', '=', 'sales.id')
+            ->whereNull('sales.deleted_at')
             ->groupBy('products.name')
             ->orderByDesc(DB::raw('SUM(((unit_price - sale_items.discount - unit_cost) * sale_items.quantity))'))
             ->limit(5);  // Top 5 profit items
@@ -177,6 +179,7 @@ class DashboardController extends Controller
         )
             ->join('products', 'sale_items.product_id', '=', 'products.id')
             ->join('sales', 'sale_items.sale_id', '=', 'sales.id')
+            ->whereNull('sales.deleted_at')
             ->groupBy('products.name')
             ->orderByDesc(DB::raw('SUM(unit_price * sale_items.quantity)'))
             ->limit(5);  // Top 5 gross items

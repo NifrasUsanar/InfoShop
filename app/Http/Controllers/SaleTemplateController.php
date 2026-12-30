@@ -74,6 +74,10 @@ class SaleTemplateController extends Controller
      */
     public function destroy(SaleTemplate $saleTemplate)
     {
+        if ($denied = $this->adminGuard()) {
+            return $denied;
+        }
+
         $saleTemplate->delete();
         return response()->json(['message' => 'Template deleted successfully!', 'success'=> true], 200);
     }

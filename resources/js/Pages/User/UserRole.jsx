@@ -1,38 +1,64 @@
 import * as React from 'react';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, usePage } from '@inertiajs/react';
+import DataGridContainer from '@/Components/DataGridContainer';
+import CustomPagination from '@/Components/CustomPagination';
+import { Head, router } from '@inertiajs/react';
 import Grid from '@mui/material/Grid';
-import { Button, Box } from '@mui/material';
+import { Button } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
-import Typography from '@mui/material/Typography';
+import { DataGrid, GridToolbar } from '@mui/x-data-grid';
 
-import { DataGrid, GridToolbar} from '@mui/x-data-grid';
 import UserRoleDialog from './UserRoleDialog';
 import MasterOnly from '@/Components/MasterOnly';
 
-  const columns = (handleEdit) => [
+const columns = (handleEdit) => [
     { field: 'id', headerName: 'ID', width: 100 },
-    { field: 'name', headerName: 'Profile Name', width: 200,
-      renderCell: (params) => (
-        <MasterOnly fallback={<p style={{fontWeight:'bold'}}>{params.value}</p>}>
-          <Button
-            onClick={() => handleEdit(params.row)}
-            variant="text"
-            sx={{fontWeight:'bold'}}
-          >
-            {params.value}
-          </Button>
-        </MasterOnly>
-      ),
+    {
+        field: 'name',
+        headerName: 'Profile Name',
+        width: 200,
+        renderCell: (params) => (
+            <MasterOnly fallback={<p style={{ fontWeight: 'bold' }}>{params.value}</p>}>
+                <Button
+                    onClick={() => handleEdit(params.row)}
+                    variant="text"
+                    sx={{ fontWeight: 'bold' }}
+                >
+                    {params.value}
+                </Button>
+            </MasterOnly>
+        ),
     },
     { field: 'permissions_list', headerName: 'User Name', width: 500 },
-  ];
+];
 
- export default function UserRole({roles, permissions}) {
-    const auth = usePage().props.auth.user
+export default function UserRole({ roles, permissions }) {
+    const [dataRoles, setDataRoles] = useState(roles);
+    const [searchTerms, setSearchTerms] = useState({ per_page: 100 });
     const [open, setOpen] = useState(false);
-    const [selectedRole, setSelectedRole] = useState()
+    const [selectedRole, setSelectedRole] = useState(null);
+
+    const refreshRoles = (url = window.location.pathname) => {
+        const options = {
+            preserveState: true,
+            preserveScroll: true,
+            only: ['roles'],
+            onSuccess: (response) => {
+                setDataRoles(response.props.roles);
+            },
+        };
+        router.get(url, searchTerms, options);
+    };
+
+    const [initialized, setInitialized] = useState(false);
+    useEffect(() => {
+        if (!initialized) {
+            setInitialized(true);
+            return;
+        }
+        refreshRoles(window.location.pathname);
+    }, [searchTerms]);
 
     const handleClickOpen = () => {
         setSelectedRole(null);
@@ -40,44 +66,74 @@ import MasterOnly from '@/Components/MasterOnly';
     };
 
     const handleEdit = (role) => {
-        setSelectedRole(role); // Set selected user for editing
-        setOpen(true); // Open the dialog
-      };
+        setSelectedRole(role);
+        setOpen(true);
+    };
 
     const handleClose = () => {
         setSelectedRole(null);
         setOpen(false);
     };
 
-   
     return (
         <AuthenticatedLayout>
-          
             <Head title="User Roles" />
-                <Grid container spacing={2} sx={{ alignItems: 'center', justifyContent: 'end' }}>
-                    <Grid size={{xs:12, sm:4, md:3}}>
-                        <MasterOnly>
-                            <Button fullWidth variant="contained" startIcon={<AddIcon />} onClick={handleClickOpen}>Add Role</Button>
-                        </MasterOnly>
-                    </Grid>
+
+            <Grid
+                container
+                spacing={2}
+                sx={{ alignItems: 'center', justifyContent: 'end' }}
+            >
+                <Grid size={{ xs: 12, sm: 4, md: 3 }}>
+                    <MasterOnly>
+                        <Button
+                            fullWidth
+                            variant="contained"
+                            color="success"
+                            size="small"
+                            startIcon={<AddIcon />}
+                            onClick={handleClickOpen}
+                            sx={{ height: 40 }}
+                        >
+                            Add Role
+                        </Button>
+                    </MasterOnly>
                 </Grid>
+            </Grid>
 
-                <Box className='py-6 w-full' sx={{display: 'grid', gridTemplateColumns: '1fr'}}>
-                      <DataGrid 
-                      rows={roles} 
-                      columns={columns(handleEdit)}
-                      pageSize={5}
-                      slots={{ toolbar: GridToolbar }}
-                      slotProps={{
-                          toolbar: {
+            <DataGridContainer reserveBottom={80}>
+                <DataGrid
+                    rows={dataRoles?.data ?? []}
+                    columns={columns(handleEdit)}
+                    hideFooter
+                    slots={{ toolbar: GridToolbar }}
+                    slotProps={{
+                        toolbar: {
                             showQuickFilter: true,
-                          },
-                        }}
-                      />
-                  </Box>
+                        },
+                    }}
+                />
+            </DataGridContainer>
 
-                  <UserRoleDialog  open={open} handleClose={handleClose} user_role={selectedRole} permissions={permissions}>  </UserRoleDialog>
-            
+            <Grid
+                size={12}
+                container
+                sx={{ justifyContent: 'end', alignItems: 'center', mt: 2 }}
+            >
+                <CustomPagination
+                    refreshTable={refreshRoles}
+                    setSearchTerms={setSearchTerms}
+                    searchTerms={searchTerms}
+                    data={dataRoles}
+                />
+            </Grid>
+
+            <UserRoleDialog
+                open={open}
+                handleClose={handleClose}
+                user_role={selectedRole}
+                permissions={permissions}
+            />
         </AuthenticatedLayout>
     );
 }

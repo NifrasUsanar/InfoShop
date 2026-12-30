@@ -17,6 +17,7 @@ import axios from "axios";
 import Swal from "sweetalert2";
 import dayjs from "dayjs";
 import { useCurrencyStore } from "../stores/currencyStore";
+import MUIDatePicker from "@/Components/ui/MUIDatePicker";
 
 const initialPaymentFormState = {
     amount: 0,
@@ -196,19 +197,15 @@ export default function AddPaymentDialog({
                         </Grid>
 
                         <Grid size={{ xs: 12, sm: 4 }}>
-                            <TextField
+                            <MUIDatePicker
                                 label="Date"
                                 name="transaction_date"
-                                fullWidth
-                                type="date"
-                                slotProps={{
-                                    inputLabel: {
-                                        shrink: true,
-                                    },
-                                }}
                                 value={paymentForm.transaction_date}
-                                onChange={handleFieldChange}
-                                required
+                                onChange={(value) =>
+                                    handleFieldChange({
+                                        target: { name: "transaction_date", value },
+                                    })
+                                }
                             />
                         </Grid>
 

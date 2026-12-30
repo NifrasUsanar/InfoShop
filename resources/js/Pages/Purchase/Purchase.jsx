@@ -1,29 +1,35 @@
 import * as React from "react";
 
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
-import { Head, router, Link } from "@inertiajs/react";
+import { Head, router, Link, usePage } from "@inertiajs/react";
 import { useState, useEffect } from "react";
 import { DataGrid } from "@mui/x-data-grid";
 import Grid from "@mui/material/Grid";
 import {
+    Autocomplete,
     Button,
     Box,
+    Chip,
     IconButton,
-    FormControl,
     MenuItem,
     TextField,
 } from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
 import VisibilityIcon from '@mui/icons-material/Visibility';
+import DeleteIcon from '@mui/icons-material/HighlightOff';
 import dayjs from "dayjs";
-import Select2 from "react-select";
 import numeral from "numeral";
+import axios from "axios";
+import Swal from "sweetalert2";
 import AddPaymentDialog from "@/Components/AddPaymentDialog";
 import ViewDetailsDialog from "@/Components/ViewDetailsDialog";
 import CustomPagination from "@/Components/CustomPagination";
+import DataGridContainer from "@/Components/DataGridContainer";
 import MasterOnly from "@/Components/MasterOnly";
+import DateRangeFilter from "@/Components/ui/DateRangeFilter";
+import FilterDialog from "@/Components/FilterDialog";
 
-const columns = (handleRowClick) => [
+const columns = (handleRowClick, canDelete) => [
     { field: "id", headerName: "ID", width: 80 },
     { field: "name", headerName: "Vendor Name", width: 200 },
     {
@@ -84,12 +90,22 @@ const columns = (handleRowClick) => [
                 >
                     <VisibilityIcon />
                 </IconButton>
+                {canDelete && (
+                    <IconButton
+                        color="error"
+                        onClick={() => handleRowClick(params.row, "delete")}
+                    >
+                        <DeleteIcon />
+                    </IconButton>
+                )}
             </>
         ),
     },
 ];
 
 export default function Purchases({ purchases, contacts }) {
+    const auth = usePage().props.auth.user;
+    const canDelete = ["admin", "super-admin"].includes(auth?.user_role);
     const [selectedTransaction, setSelectedTransaction] = useState(null);
     const [paymentModalOpen, setPaymentModalOpen] = useState(false);
     const [viewPaymentsModalOpen, setViewPaymentsModalOpen] = useState(false);
@@ -119,6 +135,36 @@ export default function Purchases({ purchases, contacts }) {
             setPaymentModalOpen(true);
         } else if (action == "view_details") {
             setViewPaymentsModalOpen(true);
+        } else if (action == "delete") {
+            Swal.fire({
+                title: "Delete this purchase?",
+                text: "Stock, payments and vendor balance will be reversed for today's purchase. This cannot be undone from the UI.",
+                icon: "warning",
+                showCancelButton: true,
+                confirmButtonText: "Yes, delete it!",
+                cancelButtonText: "Cancel",
+                confirmButtonColor: "#d33",
+            }).then((result) => {
+                if (!result.isConfirmed) return;
+                axios
+                    .delete(`/purchases/${purchase.id}`)
+                    .then((response) => {
+                        Swal.fire({
+                            icon: "success",
+                            title: response.data.success || "Purchase deleted",
+                            timer: 1500,
+                            showConfirmButton: false,
+                        });
+                        refreshPurchases(window.location.pathname);
+                    })
+                    .catch((error) => {
+                        Swal.fire({
+                            icon: "error",
+                            title: "Delete failed",
+                            text: error.response?.data?.error || "Something went wrong.",
+                        });
+                    });
+            });
         }
     };
 
@@ -155,122 +201,180 @@ export default function Purchases({ purchases, contacts }) {
         refreshPurchases(window.location.pathname);
     }, [searchTerms]);
 
+    const filterContact =
+        contacts?.find((contact) => String(contact.id) === String(searchTerms.contact_id)) ?? null;
+
+    const activeFilterCount = [
+        Boolean(searchTerms.contact_id),
+        searchTerms.status !== "all",
+        Boolean(searchTerms.start_date || searchTerms.end_date),
+    ].filter(Boolean).length;
+
+    const clearFilters = () => {
+        setSearchTerms((prev) => ({
+            ...prev,
+            start_date: "",
+            end_date: "",
+            status: "all",
+            contact_id: "",
+        }));
+    };
+
     return (
         <AuthenticatedLayout>
             <Head title="Purchases" />
 
-            <Grid
-                container
-                spacing={2}
-                sx={{ alignItems: "center", justifyContent: "end", width: "100%" }}
+            <Box
+                sx={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "flex-end",
+                    flexWrap: "wrap",
+                    gap: 1.5,
+                    mt: 1,
+                    mb: 1,
+                }}
             >
-                <FormControl sx={{ minWidth: "240px" }}>
-                    <Select2
-                        className="w-full"
-                        placeholder="Select a contact..."
-                        styles={{
-                            control: (baseStyles) => ({
-                                ...baseStyles,
-                                minHeight: "40px",
-                                height: "40px",
-                            }),
-                            valueContainer: (baseStyles) => ({
-                                ...baseStyles,
-                                paddingTop: 0,
-                                paddingBottom: 0,
-                            }),
-                            indicatorsContainer: (baseStyles) => ({
-                                ...baseStyles,
-                                height: "40px",
-                            }),
+                {activeFilterCount > 0 && (
+                    <Box
+                        sx={{
+                            display: "flex",
+                            alignItems: "center",
+                            flexWrap: { xs: "nowrap", sm: "wrap" },
+                            gap: 1,
+                            width: { xs: "100%", sm: "auto" },
+                            overflowX: { xs: "auto", sm: "visible" },
+                            "& .MuiChip-root": { flexShrink: 0 },
                         }}
-                        options={contacts}
-                        onChange={(selectedOption) => handleSearchChange(selectedOption)}
-                        isClearable
-                        getOptionLabel={(option) => option.name}
-                        getOptionValue={(option) => option.id}
-                    ></Select2>
-                </FormControl>
-
-                <Grid size={{ xs: 12, sm: 2 }}>
-                    <TextField
-                        value={searchTerms.status}
-                        label="Status"
-                        onChange={handleSearchChange}
-                        name="status"
-                        select
-                        fullWidth
-                        size="small"
                     >
-                        <MenuItem value={"all"}>All</MenuItem>
-                        <MenuItem value={"completed"}>Completed</MenuItem>
-                        <MenuItem value={"pending"}>Pending</MenuItem>
-                    </TextField>
-                </Grid>
+                        {(searchTerms.start_date || searchTerms.end_date) && (
+                            <Chip
+                                size="small"
+                                label={`Date: ${searchTerms.start_date || "Any"} → ${searchTerms.end_date || "Any"}`}
+                                onDelete={() =>
+                                    setSearchTerms((prev) => ({
+                                        ...prev,
+                                        start_date: "",
+                                        end_date: "",
+                                    }))
+                                }
+                            />
+                        )}
 
-                <Grid size={{ xs: 6, sm: 2 }}>
-                    <TextField
-                        label="Start Date"
-                        name="start_date"
-                        placeholder="Start Date"
-                        fullWidth
-                        size="small"
-                        type="date"
-                        slotProps={{
-                            inputLabel: {
-                                shrink: true,
-                            },
-                        }}
-                        value={searchTerms.start_date}
-                        onChange={handleSearchChange}
-                    />
-                </Grid>
+                        {filterContact && (
+                            <Chip
+                                size="small"
+                                label={`Supplier: ${filterContact.name}`}
+                                onDelete={() =>
+                                    setSearchTerms((prev) => ({ ...prev, contact_id: "" }))
+                                }
+                            />
+                        )}
 
-                <Grid size={{ xs: 6, sm: 2 }}>
-                    <TextField
-                        label="End Date"
-                        name="end_date"
-                        placeholder="End Date"
-                        fullWidth
-                        size="small"
-                        type="date"
-                        slotProps={{
-                            inputLabel: {
-                                shrink: true,
-                            },
-                        }}
-                        value={searchTerms.end_date}
-                        onChange={handleSearchChange}
-                        required
-                    />
-                </Grid>
-
-                <MasterOnly>
-                    <Link href="/purchase/create">
-                        <Button
-                            variant="contained"
-                            size="small"
-                            startIcon={<AddIcon />}
-                            sx={{ height: 40 }}
-                        >
-                            Add Purchase
-                        </Button>
-                    </Link>
-                </MasterOnly>
+                        {searchTerms.status !== "all" && (
+                            <Chip
+                                size="small"
+                                label={`Status: ${searchTerms.status === "completed" ? "Completed" : "Pending"}`}
+                                onDelete={() =>
+                                    setSearchTerms((prev) => ({ ...prev, status: "all" }))
+                                }
+                            />
+                        )}
+                    </Box>
+                )}
 
                 <Box
-                    className="py-6 w-full"
-                    sx={{ display: "grid", gridTemplateColumns: "1fr", height: "calc(100vh - 200px)", }}
+                    sx={{
+                        display: "flex",
+                        alignItems: "center",
+                        flexWrap: "wrap",
+                        gap: 1,
+                        width: { xs: "100%", sm: "auto" },
+                        flex: { xs: "1 1 100%", sm: "0 0 auto" },
+                    }}
                 >
-                    <DataGrid
-                        rowHeight={50}
-                        rows={dataPurchases.data}
-                        columns={columns(handleRowClick)}
-                        hideFooter
-                    />
+                    <FilterDialog
+                        title="Filter purchases"
+                        activeFilterCount={activeFilterCount}
+                        onClear={clearFilters}
+                    >
+                        <Grid size={12}>
+                            <Autocomplete
+                                options={contacts ?? []}
+                                value={filterContact}
+                                onChange={(event, contact) =>
+                                    setSearchTerms((prev) => ({
+                                        ...prev,
+                                        contact_id: contact?.id ?? "",
+                                    }))
+                                }
+                                getOptionLabel={(option) => option.name ?? ""}
+                                isOptionEqualToValue={(option, value) =>
+                                    String(option.id) === String(value.id)
+                                }
+                                renderInput={(params) => (
+                                    <TextField {...params} label="Supplier" size="small" />
+                                )}
+                            />
+                        </Grid>
+
+                        <Grid size={{ xs: 12, sm: 6 }}>
+                            <TextField
+                                value={searchTerms.status}
+                                label="Status"
+                                onChange={handleSearchChange}
+                                name="status"
+                                select
+                                fullWidth
+                                size="small"
+                            >
+                                <MenuItem value={"all"}>All</MenuItem>
+                                <MenuItem value={"completed"}>Completed</MenuItem>
+                                <MenuItem value={"pending"}>Pending</MenuItem>
+                            </TextField>
+                        </Grid>
+
+                        <DateRangeFilter
+                            startDate={searchTerms.start_date}
+                            endDate={searchTerms.end_date}
+                            onChange={(start, end) =>
+                                setSearchTerms((prev) => ({
+                                    ...prev,
+                                    start_date: start,
+                                    end_date: end,
+                                }))
+                            }
+                            periodSize={{ xs: 12, sm: 6 }}
+                            startSize={{ xs: 12, sm: 6 }}
+                            endSize={{ xs: 12, sm: 6 }}
+                        />
+                    </FilterDialog>
+
+                    <MasterOnly>
+                        <Link href="/purchase/create">
+                            <Button
+                                variant="contained"
+                                color="success"
+                                size="small"
+                                startIcon={<AddIcon />}
+                                sx={{ height: 40, whiteSpace: "nowrap" }}
+                            >
+                                Add Purchase
+                            </Button>
+                        </Link>
+                    </MasterOnly>
                 </Box>
-            </Grid>
-            <Grid size={12} container sx={{ justifyContent: "end" }}>
+            </Box>
+
+            <DataGridContainer reserveBottom={80}>
+                <DataGrid
+                    rowHeight={50}
+                    rows={dataPurchases.data}
+                    columns={columns(handleRowClick, canDelete)}
+                    hideFooter
+                />
+            </DataGridContainer>
+            <Grid size={12} container sx={{ justifyContent: "end", mt: 2 }}>
                 <CustomPagination
                     refreshTable={refreshPurchases}
                     setSearchTerms={setSearchTerms}

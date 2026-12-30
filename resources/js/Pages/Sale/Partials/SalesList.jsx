@@ -29,7 +29,15 @@ const SalesList = ({ sales, handleRowClick }) => {
                                 </div>
                             </div>
                             <div className="flex flex-col items-end text-xs text-gray-500">
-                                <span className="font-semibold text-gray-700">#{sale.invoice_number}</span>
+                                <button
+                                    type="button"
+                                    className="font-semibold text-gray-700 inline-flex items-center gap-1"
+                                    onClick={() => handleRowClick(sale, "view_details")}
+                                    aria-label={`View sale #${sale.invoice_number}`}
+                                >
+                                    <span>#{sale.invoice_number}</span>
+                                    <Eye size={16} />
+                                </button>
                                 <span>{sale.sale_date}</span>
                             </div>
                         </div>
@@ -41,7 +49,10 @@ const SalesList = ({ sales, handleRowClick }) => {
                             </div>
                             <div onClick={() => handleRowClick(sale, "add_payment")}>
                                 <h3 className="text-base text-xs text-gray-500">Pending</h3>
-                                <p className="text-sm font-bold text-gray-900 mt-1">{numeral(Number(sale.amount_received) - Number(sale.total_amount)).format("0,0.00")}</p>
+                                <p className="text-sm font-bold text-gray-900 mt-1 inline-flex items-center gap-1">
+                                    {numeral(Number(sale.amount_received) - Number(sale.total_amount)).format("0,0.00")}
+                                    <Banknote size={16} />
+                                </p>
                             </div>
                             <div className="flex justify-end gap-3 mt-2">
                                 <Link href={"/receipt/" + sale.id} className="text-gray-600">
@@ -92,6 +103,16 @@ const SalesList = ({ sales, handleRowClick }) => {
                                 <Banknote size={22} />
                                 <span>Add Payment</span>
                             </button>
+                        </li>
+
+                        <li className="py-4 flex">
+                            <Link
+                                href={`/receipt-new/${selectedSale.id}`}
+                                className="flex items-center space-x-3 text-gray-700"
+                            >
+                                <Printer size={20} />
+                                <span>Print New Receipt</span>
+                            </Link>
                         </li>
                         
 

@@ -837,24 +837,22 @@ export default function DailyReport({ logs, stores, users, registers = [] }) {
                                             onClick={() => openSale(row)}
                                             sx={{
                                                 px: 2,
-                                                py: 1.5,
+                                                py: 1.25,
                                                 borderBottom: 1,
                                                 borderColor: "divider",
                                                 cursor: clickable
                                                     ? "pointer"
                                                     : "default",
+                                                display: "flex",
+                                                alignItems: "flex-start",
+                                                gap: 1.5,
                                                 "&:last-of-type": {
                                                     borderBottom: 0,
                                                 },
                                             }}
                                         >
-                                            <Stack
-                                                direction="row"
-                                                justifyContent="space-between"
-                                                alignItems="center"
-                                                spacing={1}
-                                                sx={{ mb: 1 }}
-                                            >
+                                            {/* Left: reference + details, wraps within its own column */}
+                                            <Stack spacing={0.25} sx={{ flex: 1, minWidth: 0 }}>
                                                 <Stack
                                                     direction="row"
                                                     spacing={1}
@@ -873,29 +871,21 @@ export default function DailyReport({ logs, stores, users, registers = [] }) {
                                                         #{index + 1}
                                                     </Typography>
                                                     <CounterCode code={code} />
-                                                </Stack>
-                                            </Stack>
-
-                                            <Stack
-                                                direction="row"
-                                                justifyContent="space-between"
-                                                alignItems="flex-end"
-                                                spacing={1.5}
-                                            >
-                                                <Stack
-                                                    direction="row"
-                                                    spacing={1}
-                                                    alignItems="center"
-                                                    useFlexGap
-                                                    flexWrap="wrap"
-                                                    sx={{ minWidth: 0 }}
-                                                >
                                                     <Typography
-                                                        variant="body2"
+                                                        variant="caption"
                                                         color="text.secondary"
                                                     >
-                                                        {meta.label}
+                                                        · {meta.label}
                                                     </Typography>
+                                                </Stack>
+
+                                                <Stack
+                                                    direction="row"
+                                                    spacing={0.75}
+                                                    alignItems="baseline"
+                                                    useFlexGap
+                                                    flexWrap="wrap"
+                                                >
                                                     {reference ? (
                                                         <Typography
                                                             variant="body2"
@@ -915,67 +905,88 @@ export default function DailyReport({ logs, stores, users, registers = [] }) {
                                                         <Typography
                                                             variant="body2"
                                                             color="text.secondary"
-                                                        >
-                                                            - {row.name}
-                                                        </Typography>
-                                                    ) : null}
-                                                    {row.description ? (
-                                                        <Typography
-                                                            variant="body2"
-                                                            color="text.secondary"
                                                             sx={{
                                                                 wordBreak:
                                                                     "break-word",
                                                             }}
                                                         >
-                                                            - {row.description}
-                                                        </Typography>
-                                                    ) : null}
-                                                    {row.transaction_type ===
-                                                    "account" ? (
-                                                        <Typography
-                                                            variant="body2"
-                                                            color="text.secondary"
-                                                        >
-                                                            (Balance update)
+                                                            {reference ? "· " : ""}
+                                                            {row.name}
                                                         </Typography>
                                                     ) : null}
                                                 </Stack>
 
-                                                <Stack
-                                                    alignItems="flex-end"
-                                                    sx={{ flexShrink: 0 }}
-                                                >
+                                                {row.description ? (
+                                                    <Typography
+                                                        variant="caption"
+                                                        color="text.secondary"
+                                                        sx={{
+                                                            wordBreak:
+                                                                "break-word",
+                                                        }}
+                                                    >
+                                                        {row.description}
+                                                    </Typography>
+                                                ) : null}
+                                                {row.transaction_type ===
+                                                "account" ? (
                                                     <Typography
                                                         variant="caption"
                                                         color="text.secondary"
                                                     >
-                                                        {isCashIn
-                                                            ? "Cash in"
-                                                            : "Cash out"}
+                                                        (Balance update)
                                                     </Typography>
-                                                    <Typography
-                                                        variant="body2"
-                                                        sx={{
-                                                            fontWeight: 600,
-                                                            fontVariantNumeric:
-                                                                "tabular-nums",
-                                                            color: isCashIn
-                                                                ? "success.main"
-                                                                : "error.main",
-                                                        }}
-                                                    >
-                                                        {isCashIn
-                                                            ? `+ ${formatMoney(
-                                                                  row.cash_in,
-                                                                  false
-                                                              )}`
-                                                            : `- ${formatMoney(
-                                                                  row.cash_out,
-                                                                  false
-                                                              )}`}
-                                                    </Typography>
-                                                </Stack>
+                                                ) : null}
+                                            </Stack>
+
+                                            {/* Right: fixed amount column, never wraps */}
+                                            <Stack
+                                                alignItems="flex-end"
+                                                sx={{
+                                                    flexShrink: 0,
+                                                    pl: 0.5,
+                                                    textAlign: "right",
+                                                }}
+                                            >
+                                                <Typography
+                                                    variant="caption"
+                                                    color="text.secondary"
+                                                    sx={{
+                                                        display: "block",
+                                                        width: "100%",
+                                                        whiteSpace: "nowrap",
+                                                        textAlign: "right",
+                                                    }}
+                                                >
+                                                    {isCashIn
+                                                        ? "Cash in"
+                                                        : "Cash out"}
+                                                </Typography>
+                                                <Typography
+                                                    variant="body2"
+                                                    sx={{
+                                                        display: "block",
+                                                        width: "100%",
+                                                        fontWeight: 600,
+                                                        fontVariantNumeric:
+                                                            "tabular-nums",
+                                                        whiteSpace: "nowrap",
+                                                        textAlign: "right",
+                                                        color: isCashIn
+                                                            ? "success.main"
+                                                            : "error.main",
+                                                    }}
+                                                >
+                                                    {isCashIn
+                                                        ? `+ ${formatMoney(
+                                                              row.cash_in,
+                                                              false
+                                                          )}`
+                                                        : `- ${formatMoney(
+                                                              row.cash_out,
+                                                              false
+                                                          )}`}
+                                                </Typography>
                                             </Stack>
                                         </Box>
                                     );

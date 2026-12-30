@@ -5,11 +5,14 @@ import DeleteIcon from '@mui/icons-material/HighlightOff';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import { Link } from '@inertiajs/react';
 import Catalog from '@/Pages/CatalogPOS/Catalog';
+import { useCurrencyFormatter } from '@/lib/currencyFormatter';
+import { balanceMeaning } from '@/lib/contactBalance';
 
 const MobileContactsList = ({ contacts, handleContactEdit, handleDelete }) => {
     const [dialog, setDialog] = useState({ open: false, id: null });
     const [menuAnchor, setMenuAnchor] = useState(null);
     const [menuContact, setMenuContact] = useState(null);
+    const formatCurrency = useCurrencyFormatter();
 
     const openDialog = (type, id = null) => setDialog({ open: true, type, id });
     const closeDialog = () => setDialog({ open: false, id: null });
@@ -50,7 +53,12 @@ const MobileContactsList = ({ contacts, handleContactEdit, handleDelete }) => {
                         <div className="mt-2 grid grid-cols-2 gap-4">
                             <div onClick={() => handleContactEdit(contact, 'add_payment')}>
                                 <div className="text-gray-500 text-sm">Balance</div>
-                                <div className="text-gray-700 text-sm font-bold">Rs. {contact.balance}</div>
+                                <div className="text-gray-700 text-sm font-bold">
+                                    {formatCurrency(contact.balance)}
+                                </div>
+                                <div className="text-xs text-gray-500">
+                                    {balanceMeaning(contact.type, contact.balance)}
+                                </div>
                             </div>
                             <div>
                                 <div className="text-gray-500 text-sm">Phone</div>

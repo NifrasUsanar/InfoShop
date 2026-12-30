@@ -6,7 +6,7 @@ import {
     Button,
     Box,
     Grid,
-    Chip,
+    Typography,
     Dialog,
     DialogTitle,
     DialogContent,
@@ -21,6 +21,7 @@ import Swal from "sweetalert2";
 import { useState, useEffect } from "react";
 import ChargeDialog from "./Partials/ChargeDialog";
 import CustomPagination from "@/Components/CustomPagination";
+import DataGridContainer from "@/Components/DataGridContainer";
 
 export default function ChargesIndex({
     charges,
@@ -58,11 +59,9 @@ export default function ChargesIndex({
             headerName: "Type",
             width: 150,
             renderCell: (params) => (
-                <Chip
-                    label={params.value.replace(/_/g, " ").toUpperCase()}
-                    size="small"
-                    variant="outlined"
-                />
+                <Typography variant="body2">
+                    {params.value.replace(/_/g, " ")}
+                </Typography>
             ),
         },
         {
@@ -76,11 +75,9 @@ export default function ChargesIndex({
             headerName: "Rate Type",
             width: 120,
             renderCell: (params) => (
-                <Chip
-                    label={params.value === "percentage" ? "%" : "Fixed"}
-                    size="small"
-                    variant={params.value === "percentage" ? "filled" : "outlined"}
-                />
+                <Typography variant="body2">
+                    {params.value === "percentage" ? "Percentage" : "Fixed"}
+                </Typography>
             ),
         },
         {
@@ -88,11 +85,12 @@ export default function ChargesIndex({
             headerName: "Status",
             width: 100,
             renderCell: (params) => (
-                <Chip
-                    label={params.value ? "Active" : "Inactive"}
-                    color={params.value ? "success" : "error"}
-                    size="small"
-                />
+                <Typography
+                    variant="body2"
+                    sx={{ color: params.value ? "success.main" : "text.secondary" }}
+                >
+                    {params.value ? "Active" : "Inactive"}
+                </Typography>
             ),
         },
         {
@@ -100,12 +98,15 @@ export default function ChargesIndex({
             headerName: "Default",
             width: 100,
             renderCell: (params) => (
-                <Chip
-                    label={params.value ? "Default" : "Manual"}
-                    color={params.value ? "primary" : "default"}
-                    size="small"
-                    variant={params.value ? "filled" : "outlined"}
-                />
+                <Typography
+                    variant="body2"
+                    sx={{
+                        color: params.value ? "primary.main" : "text.secondary",
+                        fontWeight: params.value ? 500 : 400,
+                    }}
+                >
+                    {params.value ? "Default" : "Manual"}
+                </Typography>
             ),
         },
         {
@@ -210,9 +211,11 @@ export default function ChargesIndex({
                     <MasterOnly>
                         <Button
                             variant="contained"
-                            color="primary"
+                            color="success"
+                            size="small"
                             startIcon={<AddIcon />}
                             onClick={handleCreateClick}
+                            sx={{ height: 40 }}
                         >
                             Add Charge
                         </Button>
@@ -220,28 +223,15 @@ export default function ChargesIndex({
                 </Grid>
             </Grid>
 
-            <Box
-                className="py-6 w-full"
-                sx={{
-                    display: "grid",
-                    gridTemplateColumns: "1fr",
-                    height: "calc(100vh - 200px)",
-                }}
-            >
+            <DataGridContainer reserveBottom={80}>
                 <DataGrid
                     rows={processedCharges}
                     columns={chargeColumns}
-                    disableSelectionOnClick
                     hideFooter
-                    sx={{
-                        "& .MuiDataGrid-cell": {
-                            borderBottom: "1px solid #e0e0e0",
-                        },
-                    }}
                 />
-            </Box>
+            </DataGridContainer>
 
-            <Grid size={12} container spacing={2} sx={{ justifyContent: "end", alignItems: "center" }}>
+            <Grid size={12} container spacing={2} sx={{ justifyContent: "end", alignItems: "center", mt: 2 }}>
                 <CustomPagination
                     refreshTable={(url) => {
                         router.get(url, searchTerms, {

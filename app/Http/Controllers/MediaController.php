@@ -52,12 +52,13 @@ class MediaController extends Controller
             return $attachment;
         });
 
-        $settings = Setting::where('meta_key', 'misc_settings')->pluck('meta_value', 'meta_key')->first();
-        // Pass the data to the view
+        $miscSettings = Setting::where('meta_key', 'misc_settings')->pluck('meta_value', 'meta_key')->first();
+        // Pass the data to the view. Keep the shared `settings` prop (shop
+        // name and currency) intact for the layout header.
         return Inertia::render('Media/Media', [
             'images' => $attachments, // Structure: ['directoryName' => ['file1', 'file2', ...]]
             'pageLabel' => 'Media Library',
-            'settings' => $settings,
+            'misc_settings' => $miscSettings,
         ]);
     }
 

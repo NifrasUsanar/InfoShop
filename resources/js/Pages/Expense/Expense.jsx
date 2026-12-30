@@ -8,10 +8,12 @@ import {
     Box,
     TextField,
     IconButton,
-    Chip
+    Chip,
+    InputAdornment
 } from "@mui/material";
 import FindReplaceIcon from "@mui/icons-material/FindReplace";
-import AddCircleIcon from '@mui/icons-material/AddCircle';
+import SearchIcon from "@mui/icons-material/Search";
+import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/HighlightOff';
 import dayjs from "dayjs";
 import Swal from "sweetalert2";
@@ -20,8 +22,10 @@ import numeral from "numeral";
 
 import { DataGrid, GridToolbar } from "@mui/x-data-grid";
 import CustomPagination from "@/Components/CustomPagination";
+import DataGridContainer from "@/Components/DataGridContainer";
 import MasterOnly from "@/Components/MasterOnly";
 import ExpenseDialog from "./Partials/ExpenseDialog";
+import DateRangeFilter from "@/Components/ui/DateRangeFilter";
 
 const columns = (handleRowClick) => [
     { field: "id", headerName: "ID", width: 80 },
@@ -152,53 +156,37 @@ export default function Expense({ expenses, stores }) {
 
                 <Grid size={{ xs: 12, sm: 3 }}>
                     <TextField
-                        label="Search..."
                         name="search_query"
                         size="small"
-                        placeholder="Start typing..."
+                        placeholder="Search expenses by description"
                         value={searchTerms.search_query}
                         onChange={handleSearchChange}
                         fullWidth
-                    />
-                </Grid>
-                <Grid size={{ xs: 6, sm: 2 }}>
-                    <TextField
-                        label="Start Date"
-                        name="start_date"
-                        placeholder="Start Date"
-                        fullWidth
-                        size="small"
-                        type="date"
                         slotProps={{
-                            inputLabel: {
-                                shrink: true,
+                            input: {
+                                startAdornment: (
+                                    <InputAdornment position="start">
+                                        <SearchIcon fontSize="small" />
+                                    </InputAdornment>
+                                ),
                             },
                         }}
-                        value={searchTerms.start_date}
-                        onChange={handleSearchChange}
-                        required
                     />
                 </Grid>
-
-
-                <Grid size={{ xs: 6, sm: 2 }}>
-                    <TextField
-                        label="End Date"
-                        name="end_date"
-                        size="small"
-                        placeholder="End Date"
-                        fullWidth
-                        type="date"
-                        slotProps={{
-                            inputLabel: {
-                                shrink: true,
-                            },
-                        }}
-                        value={searchTerms.end_date}
-                        onChange={handleSearchChange}
-                        required
-                    />
-                </Grid>
+                <DateRangeFilter
+                    startDate={searchTerms.start_date}
+                    endDate={searchTerms.end_date}
+                    onChange={(start, end) =>
+                        setSearchTerms((prev) => ({
+                            ...prev,
+                            start_date: start,
+                            end_date: end,
+                        }))
+                    }
+                    periodSize={{ xs: 12, sm: 2 }}
+                    startSize={{ xs: 6, sm: 2 }}
+                    endSize={{ xs: 6, sm: 2 }}
+                />
 
                 <Grid size={{ xs: 8, sm: 2 }}>
                     <MasterOnly>
@@ -206,28 +194,25 @@ export default function Expense({ expenses, stores }) {
                             variant="contained"
                             onClick={() => setExpenseModalOpen(true)}
                             sx={{ height: 40 }}
-                            startIcon={<AddCircleIcon />}
+                            startIcon={<AddIcon />}
                             size="small"
                             fullWidth
                             color="success"
                         >
-                            ADD EXPENSE
+                            Add Expense
                         </Button>
                     </MasterOnly>
                 </Grid>
             </Grid>
 
-            <Box
-                className="py-6 w-full"
-                sx={{ display: "grid", gridTemplateColumns: "1fr", height: "calc(100vh - 200px)", }}
-            >
+            <DataGridContainer reserveBottom={80}>
                 <DataGrid
                     rows={dataExpenses?.data}
                     columns={columns(handleRowClick)}
                     hideFooter
                 />
-            </Box>
-            <Grid size={12} container spacing={2} sx={{ justifyContent: "end", alignItems: "center" }}>
+            </DataGridContainer>
+            <Grid size={12} container spacing={2} sx={{ justifyContent: "end", alignItems: "center", mt: 2 }}>
                 <Chip size="large" label={'Total:' + numeral(totalExpense).format('0,0')} color="primary" />
                 <CustomPagination
                     refreshTable={refreshExpenses}

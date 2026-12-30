@@ -18,6 +18,7 @@ import Swal from "sweetalert2";
 import dayjs from "dayjs";
 import { useCurrencyStore } from "@/stores/currencyStore";
 import { usePosMode } from "@/hooks/usePosMode";
+import MUIDatePicker from "@/Components/ui/MUIDatePicker";
 
 export default function DailyCashDialog({
     open,
@@ -174,19 +175,15 @@ export default function DailyCashDialog({
                         </Grid>
 
                         <Grid size={{ xs: 12, sm: 4 }}>
-                            <TextField
+                            <MUIDatePicker
                                 label="Date"
                                 name="transaction_date"
-                                fullWidth
-                                type="date"
-                                slotProps={{
-                                    inputLabel: {
-                                        shrink: true,
-                                    },
-                                }}
                                 value={formState.transaction_date}
-                                onChange={handleFieldChange}
-                                required
+                                onChange={(value) =>
+                                    handleFieldChange({
+                                        target: { name: "transaction_date", value },
+                                    })
+                                }
                             />
                         </Grid>
 

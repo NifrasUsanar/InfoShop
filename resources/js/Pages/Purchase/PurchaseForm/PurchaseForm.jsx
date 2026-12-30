@@ -27,6 +27,7 @@ import PurchaseCartItems from "./PurchaseCartItems";
 import PaymentsCheckoutDialog from "@/Components/PaymentsCheckoutDialog";
 import PurchaseAppBar from "./PurchaseAppBar";
 import dayjs from 'dayjs';
+import MUIDatePicker from "@/Components/ui/MUIDatePicker";
 
 import { usePurchase } from "@/Context/PurchaseContext";
 import { SharedContext } from "@/Context/SharedContext";
@@ -64,15 +65,22 @@ export default function PurchaseForm({ vendors, purchase, stores }) {
     };
 
     useEffect(() => {
-        if (vendorList) {
-            const initialvendor = vendorList.find((vendor) => vendor.id === 1);
-            setSelectedVendor(initialvendor || null);
+        if (!Array.isArray(vendorList) || vendorList.length === 0) {
+            setSelectedVendor(null);
+            return;
         }
+
+        // Start with the first supplier, not id 1 (id 1 is the walk-in
+        // customer, never a vendor). A vendor already picked stays picked as
+        // long as it is still in the list.
+        setSelectedVendor((current) => {
+            if (current && vendorList.some((vendor) => String(vendor.id) === String(current.id))) {
+                return current;
+            }
+
+            return vendorList[0];
+        });
     }, [vendors]);
-
-    useEffect(() => {
-
-    }, [cartState]);
 
     const handleSubmit = (event) => {
         event.preventDefault();
@@ -148,11 +156,12 @@ export default function PurchaseForm({ vendors, purchase, stores }) {
                 encType="multipart/form-data"
                 onSubmit={handleSubmit}
             >
-                <Grid container spacing={2}>
-                    <Grid size={3}>
-                        <FormControl fullWidth>
-                            <InputLabel>Store</InputLabel>
+                <Grid container spacing={2} sx={{ alignItems: "center" }}>
+                    <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+                        <FormControl fullWidth size="small">
+                            <InputLabel id="purchase-store-label">Store</InputLabel>
                             <Select
+                                labelId="purchase-store-label"
                                 value={purchaseForm.store_id}
                                 label="Store"
                                 onChange={handlePurchaseForm}
@@ -167,74 +176,87 @@ export default function PurchaseForm({ vendors, purchase, stores }) {
                             </Select>
                         </FormControl>
                     </Grid>
-                    <Grid size={2}>
+                    <Grid size={{ xs: 12, sm: 6, md: 3 }}>
                         <TextField
                             label="Reference No"
                             name="reference_no"
                             value={purchaseForm.reference_no}
                             onChange={handlePurchaseForm}
                             fullWidth
+                            size="small"
                             required
                         />
                     </Grid>
-                    <Grid size={3}>
-                        <TextField
+                    <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+                        <MUIDatePicker
                             label="Purchase Date"
                             name="purchase_date"
-                            placeholder="Purchase Date"
-                            fullWidth
-                            type="date"
-                            slotProps={{
-                                inputLabel: {
-                                    shrink: true,
-                                },
-                            }}
+                            size="small"
                             value={purchaseForm.purchase_date}
-                            onChange={handlePurchaseForm}
-                            required
+                            onChange={(value) =>
+                                handlePurchaseForm({
+                                    target: { name: "purchase_date", value },
+                                })
+                            }
                         />
                     </Grid>
-                    <Grid size={4} className="flex items-center">
-                        {Array.isArray(vendorList) && (
-                            <Autocomplete
-                                disablePortal
-                                // sx={{width:'300px'}}
-                                options={vendorList}
-                                fullWidth
-                                required
-                                value={selectedVendor || null}
-                                getOptionKey={(option) => option.id}
-                                getOptionLabel={(option) =>
-                                    typeof option === "string"
-                                        ? option
-                                        : option.name +
-                                          " | " +
-                                          parseFloat(option.balance).toFixed(2)
-                                }
-                                onChange={(event, newValue) => {
-                                    setSelectedVendor(newValue);
+                    <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+                        <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+                            {Array.isArray(vendorList) && (
+                                <Autocomplete
+                                    disablePortal
+                                    options={vendorList}
+                                    required
+                                    size="small"
+                                    value={selectedVendor || null}
+                                    getOptionKey={(option) => option.id}
+                                    getOptionLabel={(option) =>
+                                        typeof option === "string" ? option : option.name
+                                    }
+                                    renderOption={(props, option) => {
+                                        const { key, ...optionProps } = props;
+
+                                        return (
+                                            <li key={key ?? option.id} {...optionProps}>
+                                                {option.name}
+                                                <Typography
+                                                    component="span"
+                                                    variant="body2"
+                                                    color="text.secondary"
+                                                    sx={{ ml: 1 }}
+                                                >
+                                                    {Number(option.balance ?? 0).toFixed(2)}
+                                                </Typography>
+                                            </li>
+                                        );
+                                    }}
+                                    onChange={(event, newValue) => {
+                                        setSelectedVendor(newValue);
+                                    }}
+                                    renderInput={(params) => (
+                                        <TextField {...params} label="Vendor" size="small" />
+                                    )}
+                                    sx={{ flex: 1, minWidth: 0 }}
+                                />
+                            )}
+                            <IconButton
+                                onClick={() => setOpen(true)}
+                                aria-label="Add supplier"
+                                sx={{
+                                    bgcolor: "success.main",
+                                    color: "white",
+                                    width: 40,
+                                    height: 40,
+                                    flexShrink: 0,
+                                    borderRadius: 1,
+                                    "&:hover": {
+                                        bgcolor: "success.dark",
+                                    },
                                 }}
-                                renderInput={(params) => (
-                                    <TextField {...params} label="Vendor" />
-                                )}
-                            />
-                        )}
-                        <IconButton
-                            onClick={() => setOpen(true)}
-                            size="large"
-                            sx={{
-                                ml: "1rem",
-                                bgcolor: "success.main",
-                                width: "50px",
-                                height: "50px",
-                                color: "white",
-                                "&:hover": {
-                                    bgcolor: "success.dark", // Change the background color on hover
-                                },
-                            }}
-                        >
-                            <PersonAddIcon fontSize="inherit" />
-                        </IconButton>
+                            >
+                                <PersonAddIcon fontSize="small" />
+                            </IconButton>
+                        </Box>
                         <ContactFormModal
                             open={open}
                             handleClose={handleClose}

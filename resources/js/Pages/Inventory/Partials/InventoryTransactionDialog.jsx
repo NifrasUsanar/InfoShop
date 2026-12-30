@@ -17,6 +17,7 @@ import InputAdornment from "@mui/material/InputAdornment";
 import axios from "axios";
 import Swal from "sweetalert2";
 import dayjs from "dayjs";
+import MUIDatePicker from "@/Components/ui/MUIDatePicker";
 
 const inventoryTransactionFormState = {
     store_id: 1,
@@ -135,21 +136,15 @@ export default function InventoryTransactionDialog({
                             />
                         </Grid>
                         <Grid size={{ xs: 12, sm: 6 }}>
-                            <TextField
-                                fullWidth
-                                variant="outlined"
-                                label={"Date"}
+                            <MUIDatePicker
+                                label="Date"
                                 name="transaction_date"
-                                placeholder="Date"
-                                type="date"
                                 value={inventoryTransactionForm.transaction_date}
-                                onChange={handleFieldChange}
-                                required
-                                slotProps={{
-                                    inputLabel: {
-                                        shrink: true,
-                                    },
-                                }}
+                                onChange={(value) =>
+                                    handleFieldChange({
+                                        target: { name: "transaction_date", value },
+                                    })
+                                }
                             />
                         </Grid>
                         <Grid size={{ xs: 12, sm: 12 }}>

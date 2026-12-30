@@ -46,6 +46,7 @@ class ProductController extends Controller
             DB::raw("COALESCE(product_stocks.quantity, '0') AS quantity"),
             'product_stocks.store_id',
             'products.alert_quantity',
+            'products.is_stock_managed',
             'product_batches.contact_id',
             'contacts.name as contact_name',
             'product_batches.discount',
@@ -563,7 +564,10 @@ class ProductController extends Controller
         $message = 'New batch created'; // Default message
         $batchResponse = null;
 
-        if ($batch && $product->product_type == 'simple') {
+        if ($batch) {
+            // The same rule for every product type: reload (and any other
+            // non-simple) product that has a batch under this number keeps
+            // that batch instead of getting a duplicate row.
             if ($batch->cost == $cost) {
                 // Same cost and batch, set to existing
                 $status = 'existing';

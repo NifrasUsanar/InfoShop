@@ -8,21 +8,21 @@ import {
     Box,
     Button,
     Chip,
-    Dialog,
-    DialogActions,
-    DialogContent,
-    DialogTitle,
     IconButton,
+    InputAdornment,
     MenuItem,
     TextField,
     Tooltip,
 } from "@mui/material";
-import FilterListIcon from "@mui/icons-material/FilterList";
+import FilterDialog from "@/Components/FilterDialog";
+import SearchIcon from "@mui/icons-material/Search";
 import numeral from "numeral";
 import { DataGrid } from "@mui/x-data-grid";
 
 import KeyboardReturnIcon from "@mui/icons-material/KeyboardReturn";
 import CustomPagination from "@/Components/CustomPagination";
+import DataGridContainer from "@/Components/DataGridContainer";
+import DateRangeFilter from "@/Components/ui/DateRangeFilter";
 
 const columns = () => [
     {
@@ -162,8 +162,7 @@ export default function SoldItem({ sold_items, totals, contacts, products }) {
     const [dataSoldItems, setDataSoldItems] = useState(sold_items);
     const [dataTotals, setDataTotals] = useState(totals ?? {});
     const [searchTerms, setSearchTerms] = useState(emptyFilters());
-    const [draftTerms, setDraftTerms] = useState(emptyFilters());
-    const [filterOpen, setFilterOpen] = useState(false);
+
 
     const refreshSoldItems = (url = window.location.pathname) => {
         const options = {
@@ -187,26 +186,17 @@ export default function SoldItem({ sold_items, totals, contacts, products }) {
         refreshSoldItems(window.location.pathname);
     }, [searchTerms]);
 
-    const openFilter = () => {
-        setDraftTerms({ ...searchTerms });
-        setFilterOpen(true);
-    };
-
+    // Filter dialog changes apply live; there is no Apply button.
     const handleDraftChange = (event) => {
         const { name, value } = event.target;
-        setDraftTerms((prev) => ({ ...prev, [name]: value }));
-    };
-
-    const applyFilters = () => {
-        setSearchTerms({ ...draftTerms });
-        setFilterOpen(false);
+        setSearchTerms((prev) => ({ ...prev, [name]: value }));
     };
 
     const clearFilters = () => {
-        const cleared = emptyFilters(searchTerms.per_page);
-        setDraftTerms(cleared);
-        setSearchTerms(cleared);
-        setFilterOpen(false);
+        setSearchTerms({
+            ...emptyFilters(searchTerms.per_page),
+            query: searchTerms.query,
+        });
     };
 
     const activeFilterCount = [
@@ -214,17 +204,12 @@ export default function SoldItem({ sold_items, totals, contacts, products }) {
         Boolean(searchTerms.product_id),
         Boolean(searchTerms.start_date || searchTerms.end_date),
         searchTerms.item_type !== "all",
-        Boolean(String(searchTerms.query ?? "").trim()),
     ].filter(Boolean).length;
 
     const selectedContact =
         contacts?.find((contact) => String(contact.id) === String(searchTerms.contact_id)) ?? null;
-    const draftContact =
-        contacts?.find((contact) => String(contact.id) === String(draftTerms.contact_id)) ?? null;
     const selectedProduct =
         products?.find((product) => String(product.id) === String(searchTerms.product_id)) ?? null;
-    const draftProduct =
-        products?.find((product) => String(product.id) === String(draftTerms.product_id)) ?? null;
 
     return (
         <AuthenticatedLayout>
@@ -234,24 +219,25 @@ export default function SoldItem({ sold_items, totals, contacts, products }) {
                 sx={{
                     display: "flex",
                     alignItems: "center",
-                    justifyContent: "space-between",
+                    justifyContent: "flex-end",
                     flexWrap: "wrap",
                     gap: 1.5,
                     mt: 1,
                     mb: 1,
                 }}
             >
-                <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1 }}>
-                    <Button
-                        variant="contained"
-                        size="small"
-                        startIcon={<FilterListIcon />}
-                        onClick={openFilter}
-                        sx={{ height: 40, whiteSpace: "nowrap" }}
+                {activeFilterCount > 0 && (
+                    <Box
+                        sx={{
+                            display: "flex",
+                            alignItems: "center",
+                            flexWrap: { xs: "nowrap", sm: "wrap" },
+                            gap: 1,
+                            width: { xs: "100%", sm: "auto" },
+                            overflowX: { xs: "auto", sm: "visible" },
+                            "& .MuiChip-root": { flexShrink: 0 },
+                        }}
                     >
-                        Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
-                    </Button>
-
                     {(searchTerms.start_date || searchTerms.end_date) && (
                         <Chip
                             size="small"
@@ -295,23 +281,134 @@ export default function SoldItem({ sold_items, totals, contacts, products }) {
                             }
                         />
                     )}
+                    </Box>
+                )}
+                    <Box
+                        sx={{
+                            display: "flex",
+                            alignItems: "center",
+                            flexWrap: "wrap",
+                            gap: 1,
+                            width: { xs: "100%", sm: "auto" },
+                            flex: { xs: "1 1 100%", sm: "0 0 auto" },
+                        }}
+                    >
+                    <FilterDialog
+                        title="Filter sold items"
+                        activeFilterCount={activeFilterCount}
+                        onClear={clearFilters}
+                    >
+                        <Grid size={12}>
+                            <Autocomplete
+                                options={contacts ?? []}
+                                value={selectedContact}
+                                onChange={(event, contact) =>
+                                    setSearchTerms((prev) => ({
+                                        ...prev,
+                                        contact_id: contact?.id ?? "",
+                                    }))
+                                }
+                                getOptionLabel={(option) => option.name ?? ""}
+                                isOptionEqualToValue={(option, value) =>
+                                    String(option.id) === String(value.id)
+                                }
+                                renderInput={(params) => (
+                                    <TextField {...params} label="Customer" size="small" />
+                                )}
+                            />
+                        </Grid>
 
-                    {String(searchTerms.query ?? "").trim() !== "" && (
-                        <Chip
-                            size="small"
-                            label={`Search: ${searchTerms.query}`}
-                            onDelete={() =>
-                                setSearchTerms((prev) => ({ ...prev, query: "" }))
+                        <Grid size={12}>
+                            <Autocomplete
+                                options={products ?? []}
+                                value={selectedProduct}
+                                onChange={(event, product) =>
+                                    setSearchTerms((prev) => ({
+                                        ...prev,
+                                        product_id: product?.id ?? "",
+                                    }))
+                                }
+                                getOptionLabel={(option) =>
+                                    option.barcode ? `${option.name} — ${option.barcode}` : option.name ?? ""
+                                }
+                                isOptionEqualToValue={(option, value) =>
+                                    String(option.id) === String(value.id)
+                                }
+                                renderInput={(params) => (
+                                    <TextField {...params} label="Product" size="small" />
+                                )}
+                            />
+                        </Grid>
+
+                        <DateRangeFilter
+                            startDate={searchTerms.start_date}
+                            endDate={searchTerms.end_date}
+                            onChange={(startDate, endDate) =>
+                                setSearchTerms((prev) => ({
+                                    ...prev,
+                                    start_date: startDate,
+                                    end_date: endDate,
+                                }))
                             }
+                            startLabel="Start Date"
+                            endLabel="End Date"
+                            startName="start_date"
+                            endName="end_date"
+                            startSize={{ xs: 12, sm: 6 }}
+                            endSize={{ xs: 12, sm: 6 }}
+                            periodSize={{ xs: 12, sm: 6 }}
+                            size="small"
                         />
-                    )}
+
+                        <Grid size={{ xs: 12, sm: 6 }}>
+                            <TextField
+                                label="Item type"
+                                name="item_type"
+                                size="small"
+                                fullWidth
+                                select
+                                value={searchTerms.item_type}
+                                onChange={handleDraftChange}
+                            >
+                                <MenuItem value={"all"}>All</MenuItem>
+                                <MenuItem value={"regular"}>Regular</MenuItem>
+                                <MenuItem value={"free"}>Free</MenuItem>
+                                <MenuItem value={"return"}>Return</MenuItem>
+                            </TextField>
+                        </Grid>
+                    </FilterDialog>
+
+                    <TextField
+                        name="query"
+                        placeholder="Product name or barcode"
+                        size="small"
+                        value={searchTerms.query}
+                        onChange={(event) =>
+                            setSearchTerms((prev) => ({
+                                ...prev,
+                                query: event.target.value,
+                            }))
+                        }
+                        sx={{
+                            flex: { xs: "1 1 170px", sm: "0 0 320px" },
+                            minWidth: 0,
+                            height: 40,
+                        }}
+                        slotProps={{
+                            input: {
+                                startAdornment: (
+                                    <InputAdornment position="start">
+                                        <SearchIcon fontSize="small" />
+                                    </InputAdornment>
+                                ),
+                            },
+                        }}
+                    />
+
                 </Box>
             </Box>
 
-            <Box
-                className="py-2 w-full"
-                sx={{ display: "grid", gridTemplateColumns: "1fr", height: "calc(100vh - 220px)" }}
-            >
+            <DataGridContainer reserveBottom={80}>
                 <DataGrid
                     rows={dataSoldItems.data}
                     getRowId={(row) => row.id}
@@ -326,8 +423,8 @@ export default function SoldItem({ sold_items, totals, contacts, products }) {
                     }}
                     hideFooter
                 />
-            </Box>
-            <Grid size={12} spacing={2} container sx={{ justifyContent: "end" }}>
+            </DataGridContainer>
+            <Grid size={12} spacing={2} container sx={{ justifyContent: "end", mt: 2 }}>
                 <Chip size="large" label={"Total results : " + dataSoldItems.total} color="primary" />
                 <Chip
                     size="large"
@@ -378,123 +475,6 @@ export default function SoldItem({ sold_items, totals, contacts, products }) {
                 ></CustomPagination>
             </Grid>
 
-            <Dialog open={filterOpen} onClose={() => setFilterOpen(false)} fullWidth maxWidth="sm">
-                <DialogTitle>Filter sold items</DialogTitle>
-                <DialogContent>
-                    <Grid container spacing={2} sx={{ pt: 1 }}>
-                        <Grid size={12}>
-                            <Autocomplete
-                                options={contacts ?? []}
-                                value={draftContact}
-                                onChange={(event, contact) =>
-                                    setDraftTerms((prev) => ({
-                                        ...prev,
-                                        contact_id: contact?.id ?? "",
-                                    }))
-                                }
-                                getOptionLabel={(option) => option.name ?? ""}
-                                isOptionEqualToValue={(option, value) =>
-                                    String(option.id) === String(value.id)
-                                }
-                                renderInput={(params) => (
-                                    <TextField {...params} label="Customer" size="small" />
-                                )}
-                            />
-                        </Grid>
-
-                        <Grid size={12}>
-                            <Autocomplete
-                                options={products ?? []}
-                                value={draftProduct}
-                                onChange={(event, product) =>
-                                    setDraftTerms((prev) => ({
-                                        ...prev,
-                                        product_id: product?.id ?? "",
-                                    }))
-                                }
-                                getOptionLabel={(option) =>
-                                    option.barcode ? `${option.name} — ${option.barcode}` : option.name ?? ""
-                                }
-                                isOptionEqualToValue={(option, value) =>
-                                    String(option.id) === String(value.id)
-                                }
-                                renderInput={(params) => (
-                                    <TextField {...params} label="Product" size="small" />
-                                )}
-                            />
-                        </Grid>
-
-                        <Grid size={{ xs: 12, sm: 6 }}>
-                            <TextField
-                                label="Start Date"
-                                name="start_date"
-                                size="small"
-                                fullWidth
-                                type="date"
-                                slotProps={{ inputLabel: { shrink: true } }}
-                                value={draftTerms.start_date}
-                                onChange={handleDraftChange}
-                            />
-                        </Grid>
-
-                        <Grid size={{ xs: 12, sm: 6 }}>
-                            <TextField
-                                label="End Date"
-                                name="end_date"
-                                size="small"
-                                fullWidth
-                                type="date"
-                                slotProps={{ inputLabel: { shrink: true } }}
-                                value={draftTerms.end_date}
-                                onChange={handleDraftChange}
-                            />
-                        </Grid>
-
-                        <Grid size={{ xs: 12, sm: 6 }}>
-                            <TextField
-                                label="Item type"
-                                name="item_type"
-                                size="small"
-                                fullWidth
-                                select
-                                value={draftTerms.item_type}
-                                onChange={handleDraftChange}
-                            >
-                                <MenuItem value={"all"}>All</MenuItem>
-                                <MenuItem value={"regular"}>Regular</MenuItem>
-                                <MenuItem value={"free"}>Free</MenuItem>
-                                <MenuItem value={"return"}>Return</MenuItem>
-                            </TextField>
-                        </Grid>
-
-                        <Grid size={{ xs: 12, sm: 6 }}>
-                            <TextField
-                                label="Search"
-                                name="query"
-                                placeholder="Product name or barcode"
-                                size="small"
-                                fullWidth
-                                value={draftTerms.query}
-                                onChange={handleDraftChange}
-                                onKeyDown={(event) => {
-                                    if (event.key === "Enter") {
-                                        event.preventDefault();
-                                        applyFilters();
-                                    }
-                                }}
-                            />
-                        </Grid>
-                    </Grid>
-                </DialogContent>
-                <DialogActions>
-                    <Button onClick={clearFilters}>Clear all</Button>
-                    <Box sx={{ flex: 1 }} />
-                    <Button onClick={() => setFilterOpen(false)}>Cancel</Button>
-                    <Button variant="contained" onClick={applyFilters}>
-                        Apply filters
-                    </Button>
-                </DialogActions>
-            </Dialog>
         </AuthenticatedLayout>
     );
 }

@@ -19,9 +19,10 @@ import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout"
 import { Head } from "@inertiajs/react";
 import numeral from "numeral";
 import dayjs from "dayjs";
-import { TextField,  Grid } from "@mui/material";
+import { Grid } from "@mui/material";
 import { useEffect, useState } from "react";
 import { router } from "@inertiajs/react";
+import DateRangeFilter from "@/Components/ui/DateRangeFilter";
 
 export default function SoldItemSummary({ sold_items }) {
   const [start_date, setStartDate] = useState(dayjs().format("YYYY-MM-DD"))
@@ -50,7 +51,7 @@ export default function SoldItemSummary({ sold_items }) {
 
   useEffect(() => {
     refreshSoldItems()
-  }, []);
+  }, [start_date, end_date]);
 
   return (
     <AuthenticatedLayout>
@@ -58,46 +59,22 @@ export default function SoldItemSummary({ sold_items }) {
       <Card className="mx-auto max-w-lg">
         <CardHeader>
           <Grid container spacing={1}>
-            <Grid size={{ xs: 12, sm: 6 }}>
-              <TextField
-                label="Start Date"
-                name="start_date"
-                placeholder="From"
-                type="date"
-                size="small"
-                fullWidth
-                value={start_date}
-                onChange={(e) => {
-                  setStartDate(e.target.value)
-                  refreshSoldItems()
-                }}
-                slotProps={{
-                  inputLabel: {
-                    shrink: true,
-                  },
-                }}
-              />
-            </Grid>
-            <Grid size={{ xs: 12, sm: 6 }}>
-              <TextField
-                label="End Date"
-                name="end_date"
-                size="small"
-                placeholder="To"
-                type="date"
-                fullWidth
-                value={end_date}
-                onChange={(e) => {
-                  setEndDate(e.target.value)
-                  refreshSoldItems()
-                }}
-                slotProps={{
-                  inputLabel: {
-                    shrink: true,
-                  },
-                }}
-              />
-            </Grid>
+            <DateRangeFilter
+              startDate={start_date}
+              endDate={end_date}
+              onChange={(startDate, endDate) => {
+                setStartDate(startDate)
+                setEndDate(endDate)
+              }}
+              startLabel="Start Date"
+              endLabel="End Date"
+              startName="start_date"
+              endName="end_date"
+              startSize={{ xs: 12, sm: 6 }}
+              endSize={{ xs: 12, sm: 6 }}
+              periodSize={{ xs: 12, sm: 6 }}
+              size="small"
+            />
           </Grid>
         </CardHeader>
 

@@ -921,6 +921,209 @@ class ReplicationTest extends TestCase
         $this->assertSame(1, Register::where('sync_uuid', 'till-01')->count());
     }
 
+    public function test_permissions_seeded_with_other_ids_follow_the_masters_ids(): void
+    {
+        $this->asClient();
+        $user = $this->cashier();
+
+        $now = now()->format('Y-m-d H:i:s');
+
+        DB::table('permissions')->insert([
+            ['id' => 1, 'name' => 'customers', 'guard_name' => 'web', 'created_at' => $now, 'updated_at' => $now],
+            ['id' => 2, 'name' => 'pos', 'guard_name' => 'web', 'created_at' => $now, 'updated_at' => $now],
+        ]);
+
+        DB::table('roles')->insert([
+            'id' => 9,
+            'name' => 'cashier',
+            'guard_name' => 'web',
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        DB::table('role_has_permissions')->insert([
+            'permission_id' => 1,
+            'role_id' => 9,
+        ]);
+
+        DB::table('model_has_roles')->insert([
+            'role_id' => 9,
+            'model_id' => $user->id,
+            'model_type' => User::class,
+        ]);
+
+        $this->fakeMaster([
+            'roles' => [[
+                'id' => 1,
+                'name' => 'cashier',
+                'guard_name' => 'web',
+            ]],
+            'permissions' => [
+                ['id' => 12, 'name' => 'customers', 'guard_name' => 'web'],
+                ['id' => 5, 'name' => 'pos', 'guard_name' => 'web'],
+            ],
+            'role_has_permissions' => [
+                ['permission_id' => 12, 'role_id' => 1],
+                ['permission_id' => 5, 'role_id' => 1],
+            ],
+            'model_has_roles' => [[
+                'role_id' => 1,
+                'model_id' => $user->id,
+                'model_type' => User::class,
+            ]],
+        ]);
+
+        $answer = app(\App\Services\Pos\ClientSyncService::class)->pull();
+
+        $this->assertTrue($answer['ok'], json_encode($answer));
+        $this->assertSame('ok', $answer['tables']['roles'] ?? null, json_encode($answer));
+        $this->assertSame('ok', $answer['tables']['permissions'] ?? null, json_encode($answer));
+        $this->assertSame('ok', $answer['tables']['role_has_permissions'] ?? null, json_encode($answer));
+
+        $this->assertSame([1], DB::table('roles')->pluck('id')->map(fn ($id) => (int) $id)->all());
+        $this->assertSame([5, 12], DB::table('permissions')->orderBy('id')->pluck('id')->map(fn ($id) => (int) $id)->all());
+        $this->assertSame(
+            [['permission_id' => 5, 'role_id' => 1], ['permission_id' => 12, 'role_id' => 1]],
+            DB::table('role_has_permissions')
+                ->orderBy('permission_id')
+                ->get(['permission_id', 'role_id'])
+                ->map(fn ($row) => ['permission_id' => (int) $row->permission_id, 'role_id' => (int) $row->role_id])
+                ->all()
+        );
+        $this->assertSame(1, (int) DB::table('model_has_roles')->where('model_id', $user->id)->value('role_id'));
+
+        $role = \Spatie\Permission\Models\Role::where('name', 'cashier')->first();
+        $this->assertTrue($role->permissions->contains('name', 'customers'));
+        $this->assertTrue($role->permissions->contains('name', 'pos'));
+        $this->assertTrue($user->fresh()->hasRole('cashier'));
+    }
+
+    public function test_a_register_code_already_on_another_row_is_moved(): void
+    {
+        $this->asClient();
+        $this->cashier();
+
+        $now = now()->format('Y-m-d H:i:s');
+
+        DB::table('registers')->insert([
+            [
+                'id' => 2,
+                'register_no' => 6,
+                'code' => 'C01',
+                'store_id' => 1,
+                'label' => 'Old Counter',
+                'prefix' => null,
+                'current_serial' => 0,
+                'status' => 'active',
+                'sync_uuid' => 'old-uuid',
+                'created_at' => $now,
+                'updated_at' => $now,
+            ],
+            [
+                'id' => 3,
+                'register_no' => 7,
+                'code' => '07',
+                'store_id' => 1,
+                'label' => 'Counter 7',
+                'prefix' => null,
+                'current_serial' => 0,
+                'status' => 'active',
+                'sync_uuid' => 'till-01',
+                'created_at' => $now,
+                'updated_at' => $now,
+            ],
+        ]);
+
+        $this->fakeMaster([
+            'registers' => [[
+                'id' => 12,
+                'register_no' => 7,
+                'code' => 'C01',
+                'store_id' => 1,
+                'label' => 'Counter 01',
+                'prefix' => 'HMC',
+                'current_serial' => 0,
+                'status' => 'active',
+                'sync_uuid' => 'till-01',
+                'updated_at' => '2026-12-26T10:00:00+00:00',
+            ]],
+        ]);
+
+        $answer = app(\App\Services\Pos\ClientSyncService::class)->pull();
+
+        $this->assertTrue($answer['ok'], json_encode($answer));
+        $this->assertSame('ok', $answer['tables']['registers'] ?? null, json_encode($answer));
+
+        $own = Register::where('register_no', 7)->first();
+        $stale = Register::where('register_no', 6)->first();
+
+        $this->assertNotNull($own);
+        $this->assertSame('C01', $own->code);
+        $this->assertNotNull($stale);
+        $this->assertNotSame('C01', $stale->code);
+        $this->assertSame(1, Register::where('code', 'C01')->count());
+    }
+
+    public function test_taking_over_a_register_code_carries_the_invoice_sequence(): void
+    {
+        $this->asClient();
+        $this->cashier();
+
+        $now = now()->format('Y-m-d H:i:s');
+
+        DB::table('registers')->insert([
+            [
+                'id' => 2,
+                'register_no' => 6,
+                'code' => 'C01',
+                'store_id' => 1,
+                'label' => 'Old Counter',
+                'prefix' => null,
+                'current_serial' => 5,
+                'status' => 'active',
+                'sync_uuid' => 'old-uuid',
+                'created_at' => $now,
+                'updated_at' => $now,
+            ],
+            [
+                'id' => 3,
+                'register_no' => 7,
+                'code' => '07',
+                'store_id' => 1,
+                'label' => 'Counter 7',
+                'prefix' => null,
+                'current_serial' => 0,
+                'status' => 'active',
+                'sync_uuid' => 'till-01',
+                'created_at' => $now,
+                'updated_at' => $now,
+            ],
+        ]);
+
+        $this->fakeMaster([
+            'registers' => [[
+                'id' => 12,
+                'register_no' => 7,
+                'code' => 'C01',
+                'store_id' => 1,
+                'label' => 'Counter 01',
+                'prefix' => 'HMC',
+                'current_serial' => 0,
+                'status' => 'active',
+                'sync_uuid' => 'till-01',
+                'updated_at' => '2026-12-26T10:00:00+00:00',
+            ]],
+        ]);
+
+        app(\App\Services\Pos\ClientSyncService::class)->pull();
+
+        $own = Register::where('register_no', 7)->first();
+
+        $this->assertNotNull($own);
+        $this->assertSame('C01', $own->code);
+        $this->assertSame(5, (int) $own->current_serial);
+    }
+
     public function test_the_master_requests_follow_the_certificate_setting(): void
     {
         config(['pos.verify_tls' => true]);

@@ -18,6 +18,8 @@ import Swal from "sweetalert2";
 import axios from "axios";
 import numeral from "numeral";
 import CustomPagination from "@/Components/CustomPagination";
+import DataGridContainer from "@/Components/DataGridContainer";
+import DateRangeFilter from "@/Components/ui/DateRangeFilter";
 
 const columns = (handleRowClick) => [
     { field: "id", headerName: "ID", width: 80 },
@@ -178,52 +180,35 @@ export default function Payroll({ salaries, employees, stores }) {
                         ))}
                     </TextField>
                 </Grid>
-                <Grid size={{ xs: 6, sm: 2 }}>
-                    <TextField
-                        label="Start Date"
-                        name="start_date"
-                        placeholder="Start Date"
-                        fullWidth
-                        size="small"
-                        type="date"
-                        slotProps={{
-                            inputLabel: {
-                                shrink: true,
-                            },
-                        }}
-                        value={searchTerms.start_date}
-                        onChange={handleSearchChange}
-                        required
-                    />
-                </Grid>
-                <Grid size={{ xs: 6, sm: 2 }}>
-                    <TextField
-                        label="End Date"
-                        name="end_date"
-                        placeholder="End Date"
-                        fullWidth
-                        size="small"
-                        type="date"
-                        slotProps={{
-                            inputLabel: {
-                                shrink: true,
-                            },
-                        }}
-                        value={searchTerms.end_date}
-                        onChange={handleSearchChange}
-                        required
-                    />
-                </Grid>
+                <DateRangeFilter
+                    startDate={searchTerms.start_date}
+                    endDate={searchTerms.end_date}
+                    onChange={(startDate, endDate) =>
+                        setSearchTerms((prev) => ({
+                            ...prev,
+                            start_date: startDate,
+                            end_date: endDate,
+                        }))
+                    }
+                    startLabel="Start Date"
+                    endLabel="End Date"
+                    startName="start_date"
+                    endName="end_date"
+                    startSize={{ xs: 6, sm: 2 }}
+                    endSize={{ xs: 6, sm: 2 }}
+                    periodSize={{ xs: 6, sm: 2 }}
+                    size="small"
+                />
             </Grid>
 
-            <Box className="py-6 w-full" sx={{ display: "grid", height: "calc(100vh - 190px)", }}>
+            <DataGridContainer reserveBottom={80}>
                 <DataGrid
                     rows={dataSalaries?.data}
                     columns={columns(handleRowClick)}
                     hideFooter
                 />
-            </Box>
-            <Grid container sx={{ justifyContent: "end" }}>
+            </DataGridContainer>
+            <Grid container sx={{ justifyContent: "end", mt: 2 }}>
                 <CustomPagination
                     refreshTable={refreshSalaries}
                     setSearchTerms={setSearchTerms}

@@ -5,7 +5,8 @@ import {
     Button,
     Box,
 } from "@mui/material";
-import AddBoxIcon from "@mui/icons-material/AddBox";
+import AddIcon from "@mui/icons-material/Add";
+import SearchIcon from "@mui/icons-material/Search";
 import Select2 from "react-select";
 import axios from "axios";
 import _ from "lodash";
@@ -82,45 +83,57 @@ export default function ProductSearch() {
 
     return (
         <Box
-            elevation={0}
             sx={{
-                p: "2px 2px",
                 display: "flex",
                 alignItems: "center",
+                gap: 1.5,
                 width: "100%",
-                height: "55px",
-                backgroundColor: "white",
-                borderRadius: "5px",
             }}
         >
-            <Select2
-                className="w-full"
-                placeholder="Select a product..."
-                styles={{
-                    control: (baseStyles, state) => ({
-                        ...baseStyles,
-                        height: "50px",
-                    }),
-                }}
-                options={productOptions} // Options to display in the dropdown
-                value={selectedProductOption} // The currently selected option
-                onChange={handleChange} // Triggered when an option is selected
-                onInputChange={handleInputChange}
-                inputValue={inputValue} // Current value of the input field
-                isClearable // Allow the user to clear the selected option
-                noOptionsMessage={() => "No products found"}
-                getOptionLabel={(option) =>
-                    `${option.name} | ${option.batch_number} | ${currencySettings.currency_symbol}${option.cost}  | ${currencySettings.currency_symbol}${option.price} | ${option.quantity} | ${option.barcode} ${option.sku ? `| ${option.sku}` : ""}`
-                }
-                getOptionValue={(option) => option.batch_id}
-            ></Select2>
+            <Box sx={{ flex: 1, minWidth: 0 }}>
+                <Select2
+                    placeholder="Search products by name, barcode or SKU"
+                    components={{
+                        DropdownIndicator: () => (
+                            <div style={{ display: "flex", alignItems: "center", paddingRight: 10, color: "#757575" }}>
+                                <SearchIcon fontSize="small" />
+                            </div>
+                        ),
+                        IndicatorSeparator: () => null,
+                    }}
+                    styles={{
+                        control: (baseStyles, state) => ({
+                            ...baseStyles,
+                            minHeight: "40px",
+                            height: "40px",
+                            fontSize: "14px",
+                        }),
+                        valueContainer: (baseStyles) => ({
+                            ...baseStyles,
+                            padding: "2px 8px",
+                        }),
+                    }}
+                    options={productOptions} // Options to display in the dropdown
+                    value={selectedProductOption} // The currently selected option
+                    onChange={handleChange} // Triggered when an option is selected
+                    onInputChange={handleInputChange}
+                    inputValue={inputValue} // Current value of the input field
+                    isClearable // Allow the user to clear the selected option
+                    noOptionsMessage={() => "No products found"}
+                    getOptionLabel={(option) =>
+                        `${option.name} | ${option.batch_number} | ${currencySettings.currency_symbol}${option.cost}  | ${currencySettings.currency_symbol}${option.price} | ${option.quantity} | ${option.barcode} ${option.sku ? `| ${option.sku}` : ""}`
+                    }
+                    getOptionValue={(option) => option.batch_id}
+                ></Select2>
+            </Box>
 
             <Link href="/products/create">
                 <Button
                     variant="contained"
-                    size="large"
-                    sx={{ minWidth: "200px", ml:'1rem' }}
-                    startIcon={<AddBoxIcon />}
+                    color="success"
+                    size="small"
+                    sx={{ minWidth: 160, height: 40, whiteSpace: "nowrap" }}
+                    startIcon={<AddIcon />}
                 >
                     Add Product
                 </Button>

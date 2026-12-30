@@ -15,10 +15,22 @@ use Illuminate\Support\Facades\Validator;
 
 class UserController extends Controller
 {
-    public function index(){
+    public function index(Request $request){
+        $filters = $request->only(['per_page']);
+        $perPage = (int) ($filters['per_page'] ?? 100);
+
+        if ($perPage < 1 || $perPage > 1000) {
+            $perPage = 100;
+        }
+
         $stores = Store::select('id', 'name')->get();
         $roles = Role::where('name', '!=', 'super-admin')->get();
-        $users=User::select('users.id','users.name','user_name', 'user_role', 'email', 'stores.name as store_name', 'users.created_at', 'store_id')->leftJoin('stores','stores.id','=','users.store_id')->where('is_active', 1)->get();
+        $users = User::select('users.id','users.name','user_name', 'user_role', 'email', 'stores.name as store_name', 'users.created_at', 'store_id')
+            ->leftJoin('stores','stores.id','=','users.store_id')
+            ->where('is_active', 1)
+            ->orderBy('users.name')
+            ->paginate($perPage)
+            ->appends($filters);
         return Inertia::render('User/User',[
             'users'=>$users,
             'stores'=>$stores,
@@ -27,8 +39,21 @@ class UserController extends Controller
         ]);
     }
 
-    public function userRole(){
-        $roles = Role::with('permissions')->where('name', '!=', 'super-admin')->get()->map(function ($role) {
+    public function userRole(Request $request){
+        $filters = $request->only(['per_page']);
+        $perPage = (int) ($filters['per_page'] ?? 100);
+
+        if ($perPage < 1 || $perPage > 1000) {
+            $perPage = 100;
+        }
+
+        $roles = Role::with('permissions')
+            ->where('name', '!=', 'super-admin')
+            ->orderBy('name')
+            ->paginate($perPage)
+            ->appends($filters);
+
+        $roles->getCollection()->transform(function ($role) {
             // Map each role to include a comma-separated list of permissions
             $role->permissions_list = $role->permissions->pluck('name')->join(', ');
             return $role;

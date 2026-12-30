@@ -8,6 +8,7 @@ use App\Models\QuotationItem;
 use App\Models\Store;
 use App\Models\Contact;
 use App\Models\Setting;
+use App\Support\Sql;
 
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\DB;
@@ -75,13 +76,30 @@ class QuotationController extends Controller
         }
     }
 
-    public function index()
+    public function index(Request $request)
     {
+        $filters = $request->only(['search_query', 'per_page']);
         $stores = Store::select('id', 'name')->get();
 
-        $quotations = Quotation::select('quotations.*', 'contacts.name as contact_name')
-            ->join('contacts', 'quotations.contact_id', '=', 'contacts.id')
-            ->paginate(50);
+        $query = Quotation::select('quotations.*', 'contacts.name as contact_name')
+            ->join('contacts', 'quotations.contact_id', '=', 'contacts.id');
+
+        if (! empty($filters['search_query'])) {
+            $search = $filters['search_query'];
+
+            $query->where(function ($q) use ($search) {
+                Sql::whereLike($q, 'quotations.quotation_number', $search);
+                Sql::whereLike($q, 'contacts.name', $search, 'or');
+            });
+        }
+
+        $perPage = (int) ($filters['per_page'] ?? 50);
+
+        if ($perPage < 1 || $perPage > 1000) {
+            $perPage = 50;
+        }
+
+        $quotations = $query->paginate($perPage)->appends($filters);
 
         return Inertia::render('Quotation/Quotation', [
             'quotations' => $quotations,
@@ -92,6 +110,10 @@ class QuotationController extends Controller
 
     public function destroy($id)
     {
+        if ($denied = $this->adminGuard()) {
+            return $denied;
+        }
+
         try {
             $quotation = Quotation::findOrFail($id);
             $quotation->delete();

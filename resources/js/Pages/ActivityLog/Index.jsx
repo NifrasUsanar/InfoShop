@@ -28,6 +28,8 @@ import Swal from "sweetalert2";
 
 import { DataGrid } from "@mui/x-data-grid";
 import CustomPagination from "@/Components/CustomPagination";
+import DataGridContainer from "@/Components/DataGridContainer";
+import DateRangeFilter from "@/Components/ui/DateRangeFilter";
 
 const formatProps = (properties) => {
     if (!properties || typeof properties !== "object") return "-";
@@ -295,22 +297,31 @@ export default function Index({ logs, subjectTypes, logNames, events, filters, f
                             </Select>
                         </FormControl>
 
-                        <TextField
-                            size="small"
-                            type="date"
-                            label="From"
-                            InputLabelProps={{ shrink: true }}
-                            value={searchTerms.date_from}
-                            onChange={(e) => handleFilterChange("date_from", e.target.value)}
-                        />
-                        <TextField
-                            size="small"
-                            type="date"
-                            label="To"
-                            InputLabelProps={{ shrink: true }}
-                            value={searchTerms.date_to}
-                            onChange={(e) => handleFilterChange("date_to", e.target.value)}
-                        />
+                        <Grid
+                            container
+                            spacing={1}
+                            sx={{ flex: "1 1 480px", alignItems: "center" }}
+                        >
+                            <DateRangeFilter
+                                startDate={searchTerms.date_from}
+                                endDate={searchTerms.date_to}
+                                onChange={(start, end) =>
+                                    setSearchTerms((prev) => ({
+                                        ...prev,
+                                        date_from: start,
+                                        date_to: end,
+                                        page: 1,
+                                    }))
+                                }
+                                startLabel="From"
+                                endLabel="To"
+                                startName="date_from"
+                                endName="date_to"
+                                startSize={{ xs: 12, sm: 4 }}
+                                endSize={{ xs: 12, sm: 4 }}
+                                periodSize={{ xs: 12, sm: 4 }}
+                            />
+                        </Grid>
 
                         <Button size="small" sx={{ height: 40 }} onClick={handleClearFilters}>
                             Clear
@@ -336,7 +347,7 @@ export default function Index({ logs, subjectTypes, logNames, events, filters, f
                 </Grid>
 
                 <Grid item xs={12}>
-                    <Box sx={{ height: 640, width: "100%" }}>
+                    <DataGridContainer reserveBottom={80}>
                         <DataGrid
                             rows={rows}
                             columns={columns(subjectTypes)}
@@ -351,7 +362,7 @@ export default function Index({ logs, subjectTypes, logNames, events, filters, f
                                 },
                             }}
                         />
-                    </Box>
+                    </DataGridContainer>
                 </Grid>
 
                 <Grid item xs={12} container sx={{ justifyContent: "end" }}>

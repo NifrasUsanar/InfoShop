@@ -77,7 +77,12 @@ export default function AddToPurchase({
             }
         })
         .catch((error) => {
-            const errorMessages = Object.values(error.response.data.errors).flat().join(' | ');
+            const errors = error.response?.data?.errors ?? {};
+            const errorMessages =
+                Object.values(errors).flat().join(' | ') ||
+                error.response?.data?.message ||
+                'The item could not be added.';
+
             Swal.fire({
                 title: "Failed!",
                 text: errorMessages,
@@ -150,6 +155,7 @@ export default function AddToPurchase({
                         <Grid size={6}>
                             <TextField
                                 fullWidth
+                                size="small"
                                 type="number"
                                 name="quantity"
                                 label="Quantity"
@@ -157,9 +163,6 @@ export default function AddToPurchase({
                                 autoFocus
                                 value={formState.quantity}
                                 onChange={handleInputChange}
-                                sx={{
-                                    input: { fontSize: "1rem" },
-                                }}
                                 required
                                 onFocus={(event) => {
                                     event.target.select();
@@ -178,6 +181,7 @@ export default function AddToPurchase({
                             <Grid size={6}>
                                 <TextField
                                     fullWidth
+                                    size="small"
                                     label={"Batch"}
                                     value={formState.batch_number}
                                     required
@@ -201,6 +205,7 @@ export default function AddToPurchase({
                             <Grid size={6}>
                                 <TextField
                                     fullWidth
+                                    size="small"
                                     label={"Description"}
                                     name={'name'}
                                     value={formState.name}
@@ -221,6 +226,7 @@ export default function AddToPurchase({
                         <Grid size={6}>
                             <TextField
                                 fullWidth
+                                size="small"
                                 type="number"
                                 name="cost"
                                 label="Cost"
@@ -228,9 +234,6 @@ export default function AddToPurchase({
                                 required
                                 value={formState.cost}
                                 onChange={handleInputChange}
-                                sx={{
-                                    input: { fontSize: "1rem" },
-                                }}
                                 onFocus={(event) => {
                                     event.target.select();
                                 }}
@@ -247,6 +250,7 @@ export default function AddToPurchase({
                         <Grid size={6}>
                             <TextField
                                 fullWidth
+                                size="small"
                                 type="number"
                                 name="price"
                                 label="Price"
@@ -254,9 +258,6 @@ export default function AddToPurchase({
                                 required
                                 value={formState.price}
                                 onChange={handleInputChange}
-                                sx={{
-                                    input: { fontSize: "1rem" },
-                                }}
                                 onFocus={(event) => {
                                     event.target.select();
                                 }}
@@ -273,7 +274,7 @@ export default function AddToPurchase({
                     <Button
                         variant="contained"
                         fullWidth
-                        sx={{ paddingY: "10px", fontSize: "1.2rem" }}
+                        sx={{ minHeight: 40, px: 3 }}
                         type="submit"
                         // onClick={handleClose}
                         disabled={loading}

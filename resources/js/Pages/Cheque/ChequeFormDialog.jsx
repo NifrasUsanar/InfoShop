@@ -15,6 +15,7 @@ import CloseIcon from "@mui/icons-material/Close";
 import axios from "axios";
 import Swal from "sweetalert2";
 import dayjs from "dayjs";
+import MUIDatePicker from "@/Components/ui/MUIDatePicker";
 
 const initialChequeFormState = {
     cheque_number: '',
@@ -177,25 +178,27 @@ export default function ChequeFormDialog({
                             />
                         </Grid>
                         <Grid size={{ xs: 12, sm: 6 }}>
-                            <TextField
+                            <MUIDatePicker
                                 label="Cheque Date"
                                 name="cheque_date"
-                                fullWidth
-                                type="date"
                                 value={chequeForm.cheque_date}
-                                onChange={handleFieldChange}
-                                required
+                                onChange={(value) =>
+                                    handleFieldChange({
+                                        target: { name: "cheque_date", value },
+                                    })
+                                }
                             />
                         </Grid>
                         <Grid size={{ xs: 12, sm: 6 }}>
-                            <TextField
+                            <MUIDatePicker
                                 label="Issued Date"
                                 name="issued_date"
-                                fullWidth
-                                type="date"
                                 value={chequeForm.issued_date}
-                                onChange={handleFieldChange}
-                                required
+                                onChange={(value) =>
+                                    handleFieldChange({
+                                        target: { name: "issued_date", value },
+                                    })
+                                }
                             />
                         </Grid>
 

@@ -353,34 +353,48 @@ class TransactionController extends Controller
 
     public function deletePayment(Request $request, $type)
     {
-        $user = Auth::user();
-        if($user->user_role!='admin'){
-            return response()->json(['error' => 'You are not authorized to delete payment'], 403);
+        if ($denied = $this->adminGuard()) {
+            return $denied;
         }
 
         $transaction_id = $request->transaction_id;
         $type = ($type === 'sales' || $type === 'sale') ? 'sales' : 'purchases';
         $query = ($type === 'sales') ? Transaction::query() : PurchaseTransaction::query();
 
-        if ($query->where('id', $transaction_id)->value('parent_id')) {
+        $transaction = $query->where('id', $transaction_id)->first();
+
+        if (!$transaction) {
+            return response()->json(['error' => 'Payment not found'], 404);
+        }
+
+        if ($transaction->parent_id) {
             return response()->json(['error' => 'This payment have a parent transaction. Please delete the parent transaction first.'], 406);
         }
 
-        $transaction = $query->where('id', $transaction_id)->first();
-
         DB::beginTransaction();
         try {
-            if ($transaction->payment_method == 'Cash') {
-                CashLog::where('source', $type)->where('reference_id', $transaction->id)->delete();
+            $reference = ($type === 'sales')
+                ? Sale::withTrashed()->where('id', $transaction->sales_id)->first()
+                : Purchase::withTrashed()->where('id', $transaction->purchase_id)->first();
+
+            // Reverse the balance change this transaction caused at creation.
+            $balanceEffect = $this->paymentBalanceEffect($transaction, $reference);
+
+            if ($balanceEffect != 0.0) {
+                $contact = Contact::withTrashed()->find($transaction->contact_id);
+
+                if ($contact) {
+                    $contact->increment('balance', -$balanceEffect);
+                }
             }
 
-            if ($transaction->payment_method !== 'Account') {
-                $contact = Contact::findOrFail($transaction->contact_id);
-                $contact->incrementBalance($transaction->amount*-1, $user);
+            if ($transaction->payment_method === 'Cash') {
+                CashLog::where('source', $type)
+                    ->where('reference_id', $transaction->id)
+                    ->delete();
             }
 
-            // Handle the parent transaction
-            $reference = ($type === 'sales') ? Sale::where('id', $transaction->sales_id)->first() : Purchase::where('id', $transaction->purchase_id)->first();
+            // Handle the parent transaction's reference.
             if ($reference) {
                 if ($type === 'sales') {
                     $reference->decrement('amount_received', $transaction->amount);
@@ -388,45 +402,41 @@ class TransactionController extends Controller
                     $reference->decrement('amount_paid', $transaction->amount);
                 }
 
-                if ($reference->amount_received != $reference->total_amount) {
-                    $reference->status = 'pending';
-                    $reference->payment_status = 'pending';
-                } else {
-                    $reference->status = 'completed';
-                    $reference->payment_status = 'completed';
-                }
-                $reference->save();
+                $this->syncPaymentReferenceStatus($reference, $type);
             }
 
-            // Handle child transactions
-            $child_transactions = ($type === 'sales') ? Transaction::where('parent_id', $transaction->id)->get() : PurchaseTransaction::where('parent_id', $transaction->id)->get();
-            if ($child_transactions->count() > 0) {
-                foreach ($child_transactions as $child) {
-                    $reference = ($type === 'sales') ? Sale::where('id', $child->sales_id)->first() : Purchase::where('id', $child->purchase_id)->first();
-                    if ($reference) {
-                        if ($type === 'sales') {
-                            $reference->decrement('amount_received', $child->amount);
-                        } else {
-                            $reference->decrement('amount_paid', $child->amount);
-                        }
+            // Handle child transactions (allocations against other documents).
+            $childTransactions = ($type === 'sales')
+                ? Transaction::where('parent_id', $transaction->id)->get()
+                : PurchaseTransaction::where('parent_id', $transaction->id)->get();
 
-                        if ($reference->amount_received != $reference->total_amount) {
-                            $reference->status = 'pending';
-                            $reference->payment_status = 'pending';
-                        } else {
-                            $reference->status = 'completed';
-                            $reference->payment_status = 'completed';
-                        }
-                        $reference->save();
-                    }
-                    $child->delete();
+            foreach ($childTransactions as $child) {
+                if ($child->payment_method === 'Cash') {
+                    CashLog::where('source', $type)
+                        ->where('reference_id', $child->id)
+                        ->delete();
                 }
+
+                $childReference = ($type === 'sales')
+                    ? Sale::withTrashed()->where('id', $child->sales_id)->first()
+                    : Purchase::withTrashed()->where('id', $child->purchase_id)->first();
+
+                if ($childReference) {
+                    if ($type === 'sales') {
+                        $childReference->decrement('amount_received', $child->amount);
+                    } else {
+                        $childReference->decrement('amount_paid', $child->amount);
+                    }
+
+                    $this->syncPaymentReferenceStatus($childReference, $type);
+                }
+
+                $child->delete();
             }
 
             $transaction->delete();
-
-        } catch (\Exception $e) {
-            // Rollback transaction in case of error
+            DB::commit();
+        } catch (\Throwable $e) {
             DB::rollBack();
 
             Log::error('Delete transaction failed', [
@@ -436,12 +446,74 @@ class TransactionController extends Controller
                 'trace' => $e->getTraceAsString(),
             ]);
 
-            // Return error response
-            return response()->json(['error' => $e], 500);
+            return response()->json(['error' => $e->getMessage()], 500);
         }
 
-        DB::commit();
-
         return response()->json(['message' => 'Payment has been deleted']);
+    }
+
+    /**
+     * The contact-balance change a transaction caused when it was created.
+     *
+     * Original document payment (created together with the sale/purchase):
+     *   - Account / Credit: balance -= amount
+     *   - Cash / Card / Cheque: no balance change
+     * Later payment against a document:
+     *   - Account: no balance change
+     *   - other methods: balance += amount
+     * Account-level payment (no sale/purchase attached): balance += amount
+     * Child allocation rows (parent_id set): no balance change.
+     */
+    private function paymentBalanceEffect($transaction, $reference = null): float
+    {
+        $amount = (float) $transaction->amount;
+
+        if (!empty($transaction->parent_id)) {
+            return 0.0;
+        }
+
+        if (!$reference) {
+            return $amount;
+        }
+
+        $isOriginal = $transaction->created_at && $reference->created_at
+            ? $transaction->created_at->lte($reference->created_at)
+            : false;
+
+        if ($isOriginal) {
+            if (
+                $transaction->transaction_type === 'account'
+                || $transaction->payment_method === 'Credit'
+            ) {
+                return -$amount;
+            }
+
+            return 0.0;
+        }
+
+        if ($transaction->payment_method === 'Account') {
+            return 0.0;
+        }
+
+        if ($transaction->transaction_type === 'account') {
+            return -$amount;
+        }
+
+        return $amount;
+    }
+
+    private function syncPaymentReferenceStatus($reference, string $type): void
+    {
+        $reference->refresh();
+
+        $paid = (float) ($type === 'sales'
+            ? $reference->amount_received
+            : $reference->amount_paid);
+        $total = (float) $reference->total_amount;
+
+        $status = $paid >= $total ? 'completed' : 'pending';
+        $reference->status = $status;
+        $reference->payment_status = $status;
+        $reference->save();
     }
 }

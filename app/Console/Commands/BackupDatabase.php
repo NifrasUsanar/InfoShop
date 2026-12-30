@@ -36,7 +36,17 @@ class BackupDatabase extends Command
         }
 
         $fileName .= '.sql';
-        Storage::disk('local')->put($fileName, DatabaseBackup::dumpSql());
+        $tmp = tempnam(sys_get_temp_dir(), 'infoshop-dump-');
+        try {
+            DatabaseBackup::dumpSqlToFile($tmp);
+            $stream = fopen($tmp, 'r');
+            Storage::disk('local')->put($fileName, $stream);
+            if (is_resource($stream)) {
+                fclose($stream);
+            }
+        } finally {
+            @unlink($tmp);
+        }
 
         $this->info("Database backup saved to storage/app/{$fileName}");
 

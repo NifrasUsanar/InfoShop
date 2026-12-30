@@ -252,7 +252,13 @@ class SettingController extends Controller
         }
         else if ($setting_type == "receipt")
         {
-
+            // Keep receipt values sane no matter what the form sent: padding
+            // is a pixel value between 0 and 40, and the shop-name toggle is 1/0.
+            $settingsData['sale_print_padding_left'] = max(0, min(40, (int) $request->input('sale_print_padding_left', 0)));
+            $settingsData['sale_print_padding_right'] = max(0, min(40, (int) $request->input('sale_print_padding_right', 0)));
+            $settingsData['show_receipt_shop_name'] = ((int) $request->input('show_receipt_shop_name', 1)) === 1 ? 1 : 0;
+            $settingsData['sale_receipt_note'] = (string) $request->input('sale_receipt_note', '');
+            $settingsData['sale_receipt_second_note'] = (string) $request->input('sale_receipt_second_note', '');
         }
         else if ($setting_type == "barcode") 
         {
@@ -375,6 +381,172 @@ class SettingController extends Controller
         }
 
         return response()->json(['message' => 'Setting has been updated successfully!'], 200);
+    }
+
+    /**
+     * Save the structured receipt template designed in Settings > Receipt.
+     */
+    public function saveReceiptTemplate(Request $request)
+    {
+        $template = $request->input('template');
+
+        if (is_string($template)) {
+            $template = json_decode($template, true);
+        }
+
+        if (! is_array($template)) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'The receipt template is not valid JSON.',
+            ], 422);
+        }
+
+        $template = $this->cleanReceiptTemplate($template);
+
+        Setting::updateOrCreate(
+            ['meta_key' => 'receipt_template'],
+            ['meta_value' => json_encode($template)]
+        );
+
+        return response()->json([
+            'status' => 'success',
+            'message' => 'Receipt template saved.',
+            'template' => $template,
+        ]);
+    }
+
+    /**
+     * Keep the stored receipt template to the block schema the renderer knows.
+     */
+    private function cleanReceiptTemplate(array $template): array
+    {
+        $allowedTypes = [
+            'logo', 'shop_name', 'shop_info', 'meta', 'receipt_number',
+            'receipt_date', 'cashier', 'customer', 'items_table', 'totals',
+            'charges', 'payments', 'barcode', 'divider', 'spacer', 'text', 'box',
+        ];
+
+        $allowedStyleKeys = [
+            'align', 'font_family', 'font_size', 'font_weight', 'color',
+            'line_height', 'letter_spacing', 'margin_top', 'margin_bottom',
+            'padding', 'uppercase', 'logo_width', 'logo_height', 'line_style',
+            'line_width', 'height', 'border_style', 'border_width',
+            'border_color', 'background', 'cell_padding', 'barcode_width',
+            'barcode_height',
+        ];
+
+        $aligns = ['left', 'center', 'right'];
+        $lineStyles = ['solid', 'dashed', 'dotted', 'none'];
+        $columnFields = ['name', 'qty', 'price', 'discount', 'total'];
+
+        $page = is_array($template['page'] ?? null) ? $template['page'] : [];
+        $width = (float) ($page['width_mm'] ?? 80);
+
+        $cleanPage = [
+            'width_mm' => (int) round($width) === 58 ? 58 : 80,
+            'padding_mm' => max(0, min(20, (float) ($page['padding_mm'] ?? 4))),
+            'font_family' => substr(trim((string) ($page['font_family'] ?? 'Arial, sans-serif')), 0, 100) ?: 'Arial, sans-serif',
+            'font_size' => max(8, min(30, (float) ($page['font_size'] ?? 12))),
+            'color' => substr(trim((string) ($page['color'] ?? '#000000')), 0, 30) ?: '#000000',
+            'background' => substr(trim((string) ($page['background'] ?? '#ffffff')), 0, 30) ?: '#ffffff',
+        ];
+
+        $cleanElements = [];
+
+        foreach ((array) ($template['elements'] ?? []) as $element) {
+            if (! is_array($element)) {
+                continue;
+            }
+
+            $type = (string) ($element['type'] ?? '');
+
+            if (! in_array($type, $allowedTypes, true)) {
+                continue;
+            }
+
+            $clean = [
+                'id' => substr((string) ($element['id'] ?? uniqid($type.'-')), 0, 80),
+                'type' => $type,
+                'style' => [],
+            ];
+
+            if (isset($element['binding'])) {
+                $clean['binding'] = substr((string) $element['binding'], 0, 60);
+            }
+
+            if (isset($element['text'])) {
+                $clean['text'] = substr((string) $element['text'], 0, 2000);
+            }
+
+            if (isset($element['show_header'])) {
+                $clean['show_header'] = (bool) $element['show_header'];
+            }
+
+            $style = is_array($element['style'] ?? null) ? $element['style'] : [];
+
+            foreach ($allowedStyleKeys as $key) {
+                if (! array_key_exists($key, $style)) {
+                    continue;
+                }
+
+                $value = $style[$key];
+
+                if (in_array($key, ['align'], true)) {
+                    $value = in_array($value, $aligns, true) ? $value : 'left';
+                } elseif (in_array($key, ['line_style', 'border_style'], true)) {
+                    $value = in_array($value, $lineStyles, true) ? $value : 'solid';
+                } elseif (in_array($key, ['uppercase'], true)) {
+                    $value = (bool) $value;
+                } elseif ($key === 'font_weight') {
+                    $value = max(100, min(900, (int) round((float) $value)));
+                } elseif (in_array($key, ['font_family', 'color', 'border_color', 'background'], true)) {
+                    $value = substr(trim((string) $value), 0, 100);
+                } elseif ($value === '' || $value === null) {
+                    $value = null;
+                } else {
+                    $value = max(-200, min(500, (float) $value));
+                }
+
+                $clean['style'][$key] = $value;
+            }
+
+            if ($type === 'items_table') {
+                $clean['layout'] = ($element['layout'] ?? 'legacy') === 'single' ? 'single' : 'legacy';
+                $columns = [];
+                foreach ((array) ($element['columns'] ?? []) as $column) {
+                    if (! is_array($column) || ! in_array($column['field'] ?? '', $columnFields, true)) {
+                        continue;
+                    }
+
+                    $columns[] = [
+                        'field' => $column['field'],
+                        'label' => substr((string) ($column['label'] ?? $column['field']), 0, 30),
+                        'width' => substr((string) ($column['width'] ?? '20%'), 0, 20),
+                        'align' => in_array($column['align'] ?? 'left', $aligns, true) ? $column['align'] : 'left',
+                    ];
+                }
+                $clean['columns'] = $columns;
+            }
+
+            if (in_array($type, ['totals', 'payments'], true)) {
+                $allowedRows = $type === 'totals'
+                    ? ['subtotal', 'discount', 'total']
+                    : ['paid', 'balance', 'change'];
+                $rows = [];
+                foreach ($allowedRows as $row) {
+                    $rows[$row] = (bool) ($element['rows'][$row] ?? false);
+                }
+                $clean['rows'] = $rows;
+            }
+
+            $cleanElements[] = $clean;
+        }
+
+        return [
+            'version' => 1,
+            'page' => $cleanPage,
+            'elements' => $cleanElements,
+        ];
     }
 
     public function updateModule($action, Request $request)

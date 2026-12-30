@@ -103,6 +103,7 @@ class QuantityController extends Controller
             ->where('item_type', '!=', 'charge')
             ->join('products', 'sale_items.product_id', '=', 'products.id')
             ->join('sales', 'sale_items.sale_id', '=', 'sales.id')
+            ->whereNull('sales.deleted_at')
             ->select(
                 'sale_items.id',
                 'sale_items.created_at',

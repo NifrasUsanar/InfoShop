@@ -513,6 +513,7 @@ export default function Product({ product, collection, product_code, contacts, p
                                                     color="success"
                                                     size="small"
                                                     startIcon={<AddIcon />}
+                                                    sx={{ height: 40 }}
                                                 >
                                                     Add Batch
                                                 </Button>

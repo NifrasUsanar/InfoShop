@@ -8,10 +8,11 @@ import {
     Box,
     TextField,
     IconButton,
-    Chip
+    Chip,
+    InputAdornment
 } from "@mui/material";
 import FindReplaceIcon from "@mui/icons-material/FindReplace";
-import AddCircleIcon from '@mui/icons-material/AddCircle';
+import SearchIcon from "@mui/icons-material/Search";
 import DeleteIcon from '@mui/icons-material/Delete';
 import dayjs from "dayjs";
 import Swal from "sweetalert2";
@@ -20,6 +21,7 @@ import numeral from "numeral";
 
 import { DataGrid, GridToolbar } from "@mui/x-data-grid";
 import CustomPagination from "@/Components/CustomPagination";
+import DataGridContainer from "@/Components/DataGridContainer";
 
 const columns = (handleRowClick) => [
     { field: 'id', headerName: 'ID', width: 90 },
@@ -65,19 +67,31 @@ const columns = (handleRowClick) => [
 const InventoryLog = ({ inventory_log, stores }) => {
     const [dataInventoryLog, setDataInventoryLog] = useState(inventory_log);
     const [selectedInventoryItem, setSelectedInventoryItem] = useState({});
-    const [searchTerms, setSearchTerms] = useState({});
+    const [searchTerms, setSearchTerms] = useState({
+        search_query: "",
+        per_page: 100,
+    });
 
-    const refreshInventoryItems = (url) => {
+    const refreshInventoryItems = (url = window.location.pathname) => {
         const options = {
-            preserveState: true, // Preserves the current component's state
-            preserveScroll: true, // Preserves the current scroll position
-            only: ["inventory_items"], // Only reload specified properties
+            preserveState: true,
+            preserveScroll: true,
+            only: ["inventory_log"],
             onSuccess: (response) => {
                 setDataInventoryLog(response.props.inventory_log);
             },
         };
         router.get(url, searchTerms, options);
     };
+
+    const [initialized, setInitialized] = useState(false);
+    useEffect(() => {
+        if (!initialized) {
+            setInitialized(true);
+            return;
+        }
+        refreshInventoryItems(window.location.pathname);
+    }, [searchTerms]);
 
     const handleRowClick = (inventory_item, action) => {
         if (action === 'delete_inventory_item') {
@@ -135,11 +149,26 @@ const InventoryLog = ({ inventory_log, stores }) => {
 
                 <Grid size={{ xs: 12, sm: 3 }}>
                     <TextField
-                        label="Search..."
                         name="search_query"
-                        placeholder="Start typing..."
+                        placeholder="Search inventory log"
+                        value={searchTerms.search_query}
+                        onChange={(event) =>
+                            setSearchTerms((prev) => ({
+                                ...prev,
+                                search_query: event.target.value,
+                            }))
+                        }
                         size="small"
                         fullWidth
+                        slotProps={{
+                            input: {
+                                startAdornment: (
+                                    <InputAdornment position="start">
+                                        <SearchIcon fontSize="small" />
+                                    </InputAdornment>
+                                ),
+                            },
+                        }}
                     />
                 </Grid>
                 <Grid size={{ xs: 4, sm: 1 }}>
@@ -148,16 +177,17 @@ const InventoryLog = ({ inventory_log, stores }) => {
                         sx={{ height: 40 }}
                         size="small"
                         fullWidth
+                        aria-label="Refresh inventory log"
+                        onClick={() =>
+                            refreshInventoryItems(window.location.pathname)
+                        }
                     >
                         <FindReplaceIcon />
                     </Button>
                 </Grid>
             </Grid>
 
-            <Box
-                className="py-6 w-full"
-                sx={{ display: "grid", gridTemplateColumns: "1fr", height: "calc(100vh - 200px)", }}
-            >
+            <DataGridContainer reserveBottom={80}>
                 <DataGrid
                     rows={dataInventoryLog?.data ?? []} //.}
                     columns={columns(handleRowClick)}
@@ -169,13 +199,14 @@ const InventoryLog = ({ inventory_log, stores }) => {
                     }}
                     hideFooter
                 />
-            </Box>
-            <Grid size={12} container sx={{ justifyContent: "end" }}>
+            </DataGridContainer>
+            <Grid size={12} container sx={{ justifyContent: "end", mt: 2 }}>
                 {/* <Chip size="large" label={'Total:' + numeral(totalExpense).format('0,0')} color="primary" /> */}
                 <CustomPagination
-                    dataLinks={dataInventoryLog?.links}
                     refreshTable={refreshInventoryItems}
-                    dataLastPage={dataInventoryLog?.last_page}
+                    setSearchTerms={setSearchTerms}
+                    searchTerms={searchTerms}
+                    data={dataInventoryLog}
                 ></CustomPagination>
             </Grid>
         </AuthenticatedLayout>

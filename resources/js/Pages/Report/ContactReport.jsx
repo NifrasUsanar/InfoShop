@@ -28,6 +28,7 @@ import RefreshIcon from "@mui/icons-material/Refresh";
 import dayjs from "dayjs";
 
 import { useCurrencyFormatter } from "@/lib/currencyFormatter";
+import DateRangeFilter from "@/Components/ui/DateRangeFilter";
 
 export default function ContactReport({
     stores,
@@ -167,43 +168,20 @@ export default function ContactReport({
                             </TextField>
                         </Grid>
 
-                        <Grid size={{ xs: 6, sm: 3, md: 2 }}>
-                            <TextField
-                                label="Start Date"
-                                name="start_date"
-                                placeholder="Start Date"
-                                fullWidth
-                                size="small"
-                                type="date"
-                                slotProps={{
-                                    inputLabel: {
-                                        shrink: true,
-                                    },
-                                }}
-                                value={searchTerms.start_date}
-                                onChange={handleFieldChange}
-                                required
-                            />
-                        </Grid>
-
-                        <Grid size={{ xs: 6, sm: 3, md: 2 }}>
-                            <TextField
-                                label="End Date"
-                                name="end_date"
-                                placeholder="End Date"
-                                fullWidth
-                                size="small"
-                                type="date"
-                                slotProps={{
-                                    inputLabel: {
-                                        shrink: true,
-                                    },
-                                }}
-                                value={searchTerms.end_date}
-                                onChange={handleFieldChange}
-                                required
-                            />
-                        </Grid>
+                        <DateRangeFilter
+                            startDate={searchTerms.start_date}
+                            endDate={searchTerms.end_date}
+                            onChange={(start, end) =>
+                                setSearchTerms((prev) => ({
+                                    ...prev,
+                                    start_date: start,
+                                    end_date: end,
+                                }))
+                            }
+                            startSize={{ xs: 6, sm: 2, md: 2 }}
+                            endSize={{ xs: 6, sm: 2, md: 2 }}
+                            periodSize={{ xs: 12, sm: 2, md: 2 }}
+                        />
 
                         <Grid size={{ xs: 12, sm: 2 }}>
                             <Button

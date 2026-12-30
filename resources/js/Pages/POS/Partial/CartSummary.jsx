@@ -144,6 +144,7 @@ export default function CartSummary() {
                 <Box sx={{ px: 2, py: 1, mb: 1 }}>
                     <Button
                         variant="outlined"
+                        color="success"
                         size="small"
                         startIcon={<AddIcon />}
                         onClick={() => setOpenChargesDialog(true)}

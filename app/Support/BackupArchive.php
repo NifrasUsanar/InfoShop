@@ -40,18 +40,37 @@ class BackupArchive
             throw new \RuntimeException('Unable to create backup archive.');
         }
 
-        if (DatabaseBackup::isSqlite()) {
-            self::addSqliteDatabaseToZip($zip, $timestamp);
-        } else {
-            $zip->addFromString('database-' . $timestamp . '.sql', DatabaseBackup::dumpSql());
-        }
+        // The SQL dump lands in a temporary file first: MySqlDump streams
+        // the rows into it, so a large database does not have to fit in
+        // memory. The zip reads the file when it is closed, so the temp file
+        // is only removed after close().
+        $tmpSqlPath = null;
 
-        $uploadsPath = storage_path('app/public/uploads');
-        if (is_dir($uploadsPath)) {
-            self::addDirectoryToZip($zip, $uploadsPath, 'uploads');
-        }
+        try {
+            if (DatabaseBackup::isSqlite()) {
+                self::addSqliteDatabaseToZip($zip, $timestamp);
+            } else {
+                $tmpSqlPath = storage_path(Str::random(16) . '.sql');
+                DatabaseBackup::dumpSqlToFile($tmpSqlPath);
+                $zip->addFile($tmpSqlPath, 'database-' . $timestamp . '.sql');
+            }
 
-        $zip->close();
+            $uploadsPath = storage_path('app/public/uploads');
+            if (is_dir($uploadsPath)) {
+                self::addDirectoryToZip($zip, $uploadsPath, 'uploads');
+            }
+
+            $zip->close();
+        } catch (\Throwable $e) {
+            @$zip->close();
+            @unlink($tmpZipPath);
+
+            throw $e;
+        } finally {
+            if ($tmpSqlPath !== null) {
+                @unlink($tmpSqlPath);
+            }
+        }
 
         return [$tmpZipPath, $zipFileName];
     }

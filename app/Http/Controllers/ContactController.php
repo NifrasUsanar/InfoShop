@@ -16,12 +16,27 @@ class ContactController extends Controller
 {
 
     public function getContacts($type, $filters){
-        // Fetch data from the Collection model
-        $query = Contact::select('id', 'name','phone','email','address', 'balance','created_at','type', 'whatsapp')->where('id','!=','1');
-        
+        $perPage = $filters['per_page'] ?? 100;
+        $results = $this->contactsQuery($type, $filters)
+            ->select('id', 'name','phone','email','address', 'balance','created_at','type', 'whatsapp')
+            ->paginate($perPage);
+        $results->appends($filters);
+        return $results;
+    }
+
+    /**
+     * The contacts of one type, narrowed by the search box.
+     *
+     * Shared by the list and by the balance total above it, so the total
+     * always covers everything the search matches, not just one page.
+     */
+    private function contactsQuery(string $type, array $filters): Builder
+    {
+        $query = Contact::query()->where('id', '!=', '1');
+
         if (!empty($filters['search_query'])) {
             $searchTerm = $filters['search_query'];
-            
+
             $query->where(function (Builder $query) use ($searchTerm) {
                 Sql::whereLike($query, 'name', $searchTerm);
                 Sql::whereLike($query, 'phone', $searchTerm, 'or');
@@ -29,17 +44,15 @@ class ContactController extends Controller
                 Sql::whereLike($query, 'address', $searchTerm, 'or');
             });
         }
-        
+
         // Apply the scope based on the type
         if ($type === 'customer') {
             $query->customers();
         } elseif ($type === 'vendor') {
             $query->vendors(); // Assuming you have a vendors scope
         }
-        $perPage = $filters['per_page'] ?? 100;
-        $results = $query->paginate($perPage);
-        $results->appends($filters);
-        return $results;
+
+        return $query;
     }
 
     public function index(Request $request, $type)
@@ -47,6 +60,9 @@ class ContactController extends Controller
         $filters = $request->only(['search_query', 'per_page']);
 
         $contacts = $this->getContacts($type, $filters);
+
+        // The total over the whole filtered set, not only the rows on screen.
+        $totalBalance = (float) $this->contactsQuery($type, $filters)->sum('balance');
 
         $stores = Store::select('id', 'name')->get();
 
@@ -58,6 +74,7 @@ class ContactController extends Controller
         // Render the Inertia view with the collections data
         return Inertia::render('Contact/Contact', [
             'contacts' => $contacts,
+            'total_balance' => $totalBalance,
             'stores'=>$stores,
             'type' =>$type,
             'pageLabel'=>$type.'s',
@@ -128,6 +145,10 @@ class ContactController extends Controller
 
     public function destroy(Request $request, $id)
     {
+        if ($denied = $this->adminGuard()) {
+            return $denied;
+        }
+
         // Find the contact by ID or fail with a 404
         $contact = Contact::findOrFail($id);
 
@@ -146,6 +167,28 @@ class ContactController extends Controller
             return response()->json([
                 'status' => 'error',
                 'message' => "Cannot delete this contact. There are {$purchasesCount} purchases associated with this contact."
+            ], 422);
+        }
+
+        // Outstanding balance would disappear with the contact.
+        if ((float) $contact->balance != 0.0) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Cannot delete this contact while it has an outstanding balance.'
+            ], 422);
+        }
+
+        // Other records still point at this contact; deleting it would orphan
+        // payments, cash movements or quotations.
+        $hasHistory = \App\Models\Transaction::where('contact_id', $id)->exists()
+            || \App\Models\PurchaseTransaction::where('contact_id', $id)->exists()
+            || \App\Models\CashLog::where('contact_id', $id)->exists()
+            || \App\Models\Quotation::where('contact_id', $id)->exists();
+
+        if ($hasHistory) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Cannot delete this contact. It has payments, cash movements or quotations linked to it.'
             ], 422);
         }
 

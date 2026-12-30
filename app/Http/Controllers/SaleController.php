@@ -14,6 +14,7 @@ use App\Models\CashLog;
 use App\Models\Product;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
 use App\Notifications\SaleCreated;
@@ -129,6 +130,27 @@ class SaleController extends Controller
         return Inertia::render('Sale/Receipt', $receiptData);
     }
 
+    public function newReceipt(Request $request, $sale)
+    {
+        $saleModel = Sale::findOrFail($sale);
+        $receiptData = ReceiptDataService::getReceiptData($saleModel->id);
+
+        if (! $receiptData['sale']) {
+            abort(404);
+        }
+
+        $template = Setting::where('meta_key', 'receipt_template')->value('meta_value');
+        $template = $template ? json_decode($template, true) : null;
+
+        return Inertia::render('Sale/NewReceipt', [
+            'sale' => $receiptData['sale'],
+            'salesItems' => $receiptData['salesItems'],
+            'settings' => $receiptData['settings'],
+            'user_name' => $receiptData['user_name'],
+            'template' => $template,
+        ]);
+    }
+
     public function getSoldItems($filters)
     {
         $query = SaleItem::query();
@@ -151,6 +173,7 @@ class SaleController extends Controller
         )
             ->join('products', 'sale_items.product_id', '=', 'products.id')
             ->join('sales', 'sale_items.sale_id', '=', 'sales.id')
+            ->whereNull('sales.deleted_at')
             ->join('contacts', 'sales.contact_id', '=', 'contacts.id')
             ->orderBy('sales.id', 'desc');
 
@@ -237,6 +260,7 @@ class SaleController extends Controller
         )
         ->where('sale_items.item_type', 'product')
         ->join('sales', 'sale_items.sale_id', '=', 'sales.id')
+        ->whereNull('sales.deleted_at')
         ->join('products', 'sale_items.product_id', '=', 'products.id')
         ->groupBy('sale_items.product_id', 'products.name');
 
@@ -408,76 +432,177 @@ class SaleController extends Controller
 
     public function destroy(Request $request, $id)
     {
-        /** @var \App\Models\User */
-        $user = Auth::user();
-        if (!$user->hasRole('admin')) {
-            return response()->json(['error' => 'You are not authorized to delete a sale'], 403);
+        if ($denied = $this->adminGuard()) {
+            return $denied;
         }
+
         $today = Carbon::today();
         $sale = Sale::find($id);
         if (!$sale) {
             return response()->json(['error' => 'Sale not found'], 404);
         }
 
-        if (!$sale->created_at->isSameDay($today)) {
-            return response()->json(['error' => 'Only sales created today can be deleted'], 403);
+        // Use the sale's business date, not when the row happened to be
+        // created: a backdated sale entered today must not be deletable, and
+        // a sale dated today entered earlier can be.
+        $saleDate = $sale->sale_date ? Carbon::parse($sale->sale_date) : $sale->created_at;
+
+        if (!$saleDate->isSameDay($today)) {
+            return response()->json(['error' => 'Only sales dated today can be deleted'], 403);
         }
 
         DB::beginTransaction();
         try {
-            $sale = Sale::findOrFail($id);
+            $sale = Sale::whereKey($id)->lockForUpdate()->firstOrFail();
 
-            // Delete associated sale items
+            // Restore stock for product lines (charge lines carry no stock).
             foreach ($sale->saleItems as $item) {
+                $isCharge = $item->item_type === 'charge' || empty($item->product_id);
 
-                $product = Product::find($item->product_id);
-                // If the item affects stock, adjust the stock back
-                if ($product->is_stock_managed) {
-                    $productStock = ProductStock::where('store_id', $sale->store_id)
-                        ->where('batch_id', $item->batch_id)
-                        ->first();
-                    if ($productStock) {
-                        $productStock->quantity += $item->quantity;
-                        $productStock->save();
+                if (!$isCharge) {
+                    $product = Product::withTrashed()->find($item->product_id);
+
+                    if ($product && (int) $product->is_stock_managed === 1) {
+                        // reserveStock() deducted quantity + free_quantity, so
+                        // deleting the sale has to hand back exactly that much.
+                        $restoreQty = (int) $item->quantity + (int) ($item->free_quantity ?? 0);
+
+                        if ($restoreQty !== 0 && !empty($item->batch_id)) {
+                            $productStock = ProductStock::where('store_id', $sale->store_id)
+                                ->where('batch_id', $item->batch_id)
+                                ->lockForUpdate()
+                                ->first();
+
+                            if ($productStock) {
+                                $productStock->quantity = (int) $productStock->quantity + $restoreQty;
+                                $productStock->save();
+                            } else {
+                                ProductStock::create([
+                                    'store_id' => $sale->store_id,
+                                    'batch_id' => $item->batch_id,
+                                    'product_id' => $item->product_id,
+                                    'quantity' => $restoreQty,
+                                ]);
+                            }
+                        }
                     }
                 }
-                $item->delete(); // Delete the sale item
+
+                $item->delete(); // Soft delete the sale item
             }
 
-            // Delete associated transactions
+            // Delete associated transactions, reversing their balance effects.
             foreach ($sale->transactions as $transaction) {
-                if ($transaction->payment_method == 'Cash') {
-                    CashLog::where('reference_id', $transaction->id)->where('source', 'sales')->delete();
-                } else if ($transaction->payment_method == 'Credit') {
-                    Contact::where('id', $sale->contact_id)->increment('balance', $transaction['amount']);
+                if ($transaction->payment_method === 'Cash') {
+                    CashLog::where('reference_id', $transaction->id)
+                        ->where('source', 'sales')
+                        ->delete();
                 }
+
+                $balanceEffect = $this->saleTransactionBalanceEffect($sale, $transaction);
+
+                if ($balanceEffect != 0.0) {
+                    $contact = Contact::withTrashed()->find(
+                        $transaction->contact_id ?? $sale->contact_id
+                    );
+
+                    if ($contact) {
+                        $contact->increment('balance', -$balanceEffect);
+                    }
+                }
+
                 $transaction->delete();
             }
+
             $sale->deleted_by = Auth::id();
             $sale->save();
-            // Delete the sale
             $sale->delete();
             DB::commit();
-
-            $adminMail = Setting::where('meta_key', 'mail_settings')->first();
-            $telegramSettings = Setting::where('meta_key', 'telegram_settings')->first();
-
-            if ($telegramSettings) {
-                $telegramSettings = json_decode($telegramSettings->meta_value, true);
-                Notification::route('telegram', $telegramSettings['chat_id'])->notify(new SaleDeleted($sale, $telegramSettings['token']));
-            }
-
-            if ($adminMail) {
-                $adminMail = json_decode($adminMail->meta_value, true);
-                $adminMail = $adminMail['admin_email'];
-                Notification::route('mail', $adminMail)->notify(new SaleDeleted($sale));
-            }
-
-            return response()->json(['success' => 'Sale deleted successfully'], 200);
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             DB::rollBack();
             return response()->json(['error' => $e->getMessage()], 500);
         }
+
+        // Notifications are best-effort: a mail/Telegram problem must not turn
+        // an already committed deletion into an error response.
+        try {
+            $telegramSettings = Setting::where('meta_key', 'telegram_settings')->first();
+            if ($telegramSettings) {
+                $telegram = json_decode($telegramSettings->meta_value, true);
+                if (!empty($telegram['chat_id']) && !empty($telegram['token'])) {
+                    Notification::route('telegram', $telegram['chat_id'])
+                        ->notify(new SaleDeleted($sale, $telegram['token']));
+                }
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Sale deleted, but Telegram notification failed', [
+                'sale_id' => $id,
+                'error' => $e->getMessage(),
+            ]);
+        }
+
+        try {
+            $adminMail = Setting::where('meta_key', 'mail_settings')->first();
+            if ($adminMail) {
+                $mail = json_decode($adminMail->meta_value, true);
+                if (!empty($mail['admin_email'])) {
+                    Notification::route('mail', $mail['admin_email'])
+                        ->notify(new SaleDeleted($sale));
+                }
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Sale deleted, but mail notification failed', [
+                'sale_id' => $id,
+                'error' => $e->getMessage(),
+            ]);
+        }
+
+        return response()->json(['success' => 'Sale deleted successfully'], 200);
+    }
+
+    /**
+     * The contact-balance change a sale transaction caused when it was created.
+     *
+     * Sale creation:
+     *   - Account / Credit payment: balance -= amount
+     *   - Cash / Card / Cheque: no balance change
+     * Later payments against the sale (storeCustomerTransaction):
+     *   - Account: no balance change
+     *   - other methods: balance += amount
+     * Child allocation rows (parent_id set): no balance change.
+     */
+    private function saleTransactionBalanceEffect(Sale $sale, $transaction): float
+    {
+        $amount = (float) $transaction->amount;
+
+        if (!empty($transaction->parent_id)) {
+            return 0.0;
+        }
+
+        $isOriginal = $transaction->created_at && $sale->created_at
+            ? $transaction->created_at->lte($sale->created_at)
+            : false;
+
+        if ($isOriginal) {
+            if (
+                $transaction->transaction_type === 'account'
+                || $transaction->payment_method === 'Credit'
+            ) {
+                return -$amount;
+            }
+
+            return 0.0;
+        }
+
+        if ($transaction->payment_method === 'Account') {
+            return 0.0;
+        }
+
+        if ($transaction->transaction_type === 'account') {
+            return -$amount;
+        }
+
+        return $amount;
     }
 
     public function sendNotification($id)

@@ -85,6 +85,8 @@ class SyncController extends Controller
             // two must agree, or the same sale falls on different days in
             // their reports.
             'timezone' => \App\Helpers\Pos::timezone(),
+            'version' => config('version.version'),
+            'sync_protocol' => config('version.sync_protocol'),
         ]);
     }
 
@@ -115,7 +117,8 @@ class SyncController extends Controller
             'server_time' => now()->toIso8601String(),
             'timestamp' => (int) (now()->getTimestamp() * 1000),
             'timezone' => \App\Helpers\Pos::timezone(),
-            'version' => '1.0.0',
+            'version' => config('version.version'),
+            'sync_protocol' => config('version.sync_protocol'),
         ]);
     }
 

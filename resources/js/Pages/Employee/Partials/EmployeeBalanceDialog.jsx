@@ -10,6 +10,7 @@ import Swal from "sweetalert2";
 import axios from "axios";
 import dayjs from "dayjs";
 import { MenuItem, Button } from "@mui/material";
+import MUIDatePicker from "@/Components/ui/MUIDatePicker";
 
 const getInitialFormData = (employee) => ({
     employee_id: employee?.id || "",
@@ -137,14 +138,15 @@ export default function EmployeeBalanceDialog({ open, setOpen, employee, stores,
 
                     {/* Log Date */}
                     <Grid size={{ xs: 12, sm: 6 }}>
-                        <TextField
-                            fullWidth
+                        <MUIDatePicker
                             name="log_date"
                             label="Date"
-                            type="date"
-                            required
                             value={formData.log_date}
-                            onChange={handleChange}
+                            onChange={(value) =>
+                                handleChange({
+                                    target: { name: "log_date", value },
+                                })
+                            }
                         />
                     </Grid>
 

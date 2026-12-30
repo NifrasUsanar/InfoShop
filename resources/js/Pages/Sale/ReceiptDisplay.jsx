@@ -156,6 +156,13 @@ export function ReceiptDisplay({
         },
     }));
 
+    const showShopName = !(
+        settings.show_receipt_shop_name !== undefined &&
+        settings.show_receipt_shop_name !== null &&
+        settings.show_receipt_shop_name !== "" &&
+        Number(settings.show_receipt_shop_name) !== 1
+    );
+
     const baseFont = { fontFamily: settings.sale_print_font };
 
     const styles = {
@@ -256,7 +263,7 @@ export function ReceiptDisplay({
                                     }
                                 />
                             </Card>
-                            {settings.show_receipt_shop_name == 1 && (
+                            {showShopName && (
                                 <Typography
                                     variant="h5"
                                     sx={{

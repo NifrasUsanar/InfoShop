@@ -1,6 +1,8 @@
 import * as React from 'react';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
+import DataGridContainer from '@/Components/DataGridContainer';
+import CustomPagination from '@/Components/CustomPagination';
 import { Head, usePage, router } from '@inertiajs/react';
 import Grid from '@mui/material/Grid';
 import { Button, Box, IconButton } from '@mui/material';
@@ -56,8 +58,31 @@ const columns = (handleAction) => [
 
 export default function Collection({ collections }) {
   const auth = usePage().props.auth.user;
+  const [dataCollections, setDataCollections] = useState(collections);
+  const [searchTerms, setSearchTerms] = useState({ per_page: 100 });
   const [open, setOpen] = useState(false);
   const [selectedCollection, setSelectedCollection] = useState(null);
+
+  const refreshCollections = (url = window.location.pathname) => {
+    const options = {
+      preserveState: true,
+      preserveScroll: true,
+      only: ['collections'],
+      onSuccess: (response) => {
+        setDataCollections(response.props.collections);
+      },
+    };
+    router.get(url, searchTerms, options);
+  };
+
+  const [initialized, setInitialized] = useState(false);
+  useEffect(() => {
+    if (!initialized) {
+      setInitialized(true);
+      return;
+    }
+    refreshCollections(window.location.pathname);
+  }, [searchTerms]);
 
   const handleClickOpen = () => {
     setSelectedCollection(null);
@@ -89,7 +114,7 @@ export default function Collection({ collections }) {
                 'Collection has been deleted.',
                 'success'
               );
-              router.reload();
+              refreshCollections();
             })
             .catch((error) => {
               console.error(error);
@@ -111,29 +136,50 @@ export default function Collection({ collections }) {
 
   return (
     <AuthenticatedLayout>
-      <Head title="Collection" />
+      <Head title="Collections" />
 
-      <Grid container spacing={2} sx={{ alignItems: "center", width: '100%' }}>
-        <Grid size={12} container sx={{ justifyContent: "end" }}>
+      <Grid
+        container
+        spacing={2}
+        sx={{ alignItems: "center", width: "100%", justifyContent: "end" }}
+        size={12}
+      >
+        <Grid size={{ xs: 12, sm: "auto" }}>
           <MasterOnly>
-            <Button variant="contained" startIcon={<AddIcon />} onClick={handleClickOpen}>
+            <Button
+              variant="contained"
+              color="success"
+              size="small"
+              startIcon={<AddIcon />}
+              onClick={handleClickOpen}
+              sx={{ height: 40 }}
+            >
               Add Collection
             </Button>
           </MasterOnly>
         </Grid>
+      </Grid>
 
-        <Box className="py-6 w-full" sx={{ display: 'grid', gridTemplateColumns: '1fr' }}>
-          <DataGrid
-            rows={collections}
-            columns={columns(handleAction)}
-            pageSize={5}
-            slotProps={{
-              toolbar: {
-                showQuickFilter: true,
-              },
-            }}
-          />
-        </Box>
+      <DataGridContainer reserveBottom={80}>
+        <DataGrid
+          rows={dataCollections?.data ?? []}
+          columns={columns(handleAction)}
+          hideFooter
+          slotProps={{
+            toolbar: {
+              showQuickFilter: true,
+            },
+          }}
+        />
+      </DataGridContainer>
+
+      <Grid size={12} container sx={{ justifyContent: "end", alignItems: "center", mt: 2 }}>
+        <CustomPagination
+          refreshTable={refreshCollections}
+          setSearchTerms={setSearchTerms}
+          searchTerms={searchTerms}
+          data={dataCollections}
+        />
       </Grid>
 
       <FormDialog open={open} handleClose={handleClose} collection={selectedCollection} />

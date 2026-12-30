@@ -30,7 +30,11 @@ class ReloadController extends Controller
             ->leftJoin('sale_items', 'reload_and_bill_metas.sale_item_id', '=', 'sale_items.id') // Join with sale_items table
             ->leftJoin('products', 'sale_items.product_id', '=', 'products.id') // Join with products table via product_id
             ->leftJoin('sales', 'sale_items.sale_id', '=', 'sales.id') // Join with sales table via sale_id
-            ->leftJoin('contacts', 'sales.contact_id', '=', 'contacts.id');
+            ->leftJoin('contacts', 'sales.contact_id', '=', 'contacts.id')
+            // Deleted sales and replaced sale items must not keep their reload
+            // rows in the list/report: joins bypass the models' SoftDeletes scope.
+            ->whereNull('sale_items.deleted_at')
+            ->whereNull('sales.deleted_at');
 
         // Apply search query if provided
         if (!empty($filters['search_query'])) {

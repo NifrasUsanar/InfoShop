@@ -8,6 +8,7 @@ use App\Models\Employee;
 use App\Models\User;
 use App\Models\Store;
 use App\Support\Sql;
+use Illuminate\Support\Facades\DB;
 
 class EmployeeController extends Controller
 {
@@ -104,13 +105,30 @@ class EmployeeController extends Controller
 
     public function delete($id)
     {
+        if ($denied = $this->adminGuard()) {
+            return $denied;
+        }
+
         $employee = Employee::find($id);
 
         if (!$employee) {
             return response()->json(['message' => 'Employee not found'], 404);
         }
 
-        $employee->delete();
+        // An employee who is still owed (or owes) money cannot be removed.
+        if ((float) $employee->balance != 0.0) {
+            return response()->json([
+                'message' => 'Cannot delete this employee while the balance is not zero.',
+            ], 422);
+        }
+
+        DB::transaction(function () use ($employee) {
+            // Keep payroll and balance history in step with the deletion: soft
+            // delete the dependent rows too so they do not stay visible.
+            \App\Models\SalaryRecord::where('employee_id', $employee->id)->delete();
+            \App\Models\EmployeeBalanceLog::where('employee_id', $employee->id)->delete();
+            $employee->delete();
+        });
 
         return response()->json(['message' => 'Employee deleted successfully'], 200);
     }

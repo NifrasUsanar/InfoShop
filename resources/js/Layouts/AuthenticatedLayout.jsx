@@ -86,17 +86,27 @@ function AuthenticatedLayout({ header, children, ...props }) {
         }
     };
 
-    const [collapse, setCollapse] = useState(false);
+    //Logic to selected menu item
+    const currentPath = pathname.split("?")[0];
+    const isSelected = (href) => {
+        const baseHref = href.split("?")[0]; // Extract the base path by removing query parameters
+        return (
+            currentPath === baseHref || currentPath.startsWith(baseHref + "/")
+        );
+    };
+
+    const userMenuPaths = ["/users", "/user/role"];
+    const isUserMenuActive = userMenuPaths.some((href) => isSelected(href));
+    const [collapse, setCollapse] = useState(isUserMenuActive);
+
+    useEffect(() => {
+        if (isUserMenuActive) {
+            setCollapse(true);
+        }
+    }, [isUserMenuActive]);
 
     const handleCollapse = () => {
         setCollapse(!collapse);
-    };
-
-    //Logic to selected menu item
-    // const isSelected = (href) => pathname === href || pathname.startsWith(href + '/');
-    const isSelected = (href) => {
-        const baseHref = href.split("?")[0]; // Extract the base path by removing query parameters
-        return pathname === baseHref || pathname.startsWith(baseHref);
     };
 
     const canAccess = (permission) => {
@@ -402,7 +412,26 @@ function AuthenticatedLayout({ header, children, ...props }) {
                 />
                 {(user.user_role === "admin" || user.user_role === "super-admin") && !isMasterOnly("users") && (
                     <>
-                        <ListItemButton onClick={handleCollapse}>
+                        <ListItemButton
+                            onClick={handleCollapse}
+                            selected={isUserMenuActive}
+                            sx={{
+                                "&.Mui-selected": {
+                                    color: "white",
+                                    backgroundColor: "#1976d2",
+                                    "& .MuiListItemIcon-root": {
+                                        color: "white",
+                                    },
+                                },
+                                "&:hover": {
+                                    color: "white",
+                                    backgroundColor: "#5f72f5",
+                                    "& .MuiListItemIcon-root": {
+                                        color: "white",
+                                    },
+                                },
+                            }}
+                        >
                             <ListItemIcon>
                                 <PeopleIcon />
                             </ListItemIcon>

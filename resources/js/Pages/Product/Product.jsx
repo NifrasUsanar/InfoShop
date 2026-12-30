@@ -1,9 +1,10 @@
-import * as React from "react";
+﻿import * as React from "react";
 
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, usePage } from "@inertiajs/react";
 import { DataGrid } from "@mui/x-data-grid";
 import {
+    Autocomplete,
     Button,
     Box,
     Grid,
@@ -12,9 +13,16 @@ import {
     Chip,
     CircularProgress,
     IconButton,
+    InputAdornment,
+    Tooltip,
+    Typography,
 } from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
+import SearchIcon from "@mui/icons-material/Search";
 import QrCode2Icon from "@mui/icons-material/QrCode2";
+import ErrorOutlineIcon from "@mui/icons-material/ErrorOutlined";
+import WarningAmberIcon from "@mui/icons-material/WarningAmber";
+import EditIcon from "@mui/icons-material/Edit";
 import { Link, router } from "@inertiajs/react";
 import FindReplaceIcon from "@mui/icons-material/FindReplace";
 import HistoryIcon from '@mui/icons-material/History';
@@ -24,19 +32,51 @@ import { Barcode, ArchiveX, ArchiveRestore } from 'lucide-react';
 import BatchModal from "./Partials/BatchModal";
 import QuantityModal from "./Partials/QuantityModal";
 import CustomPagination from "@/Components/CustomPagination";
-import FilterModal from "@/Components/FilterModal";
+import DataGridContainer from "@/Components/DataGridContainer";
 import MasterOnly from "@/Components/MasterOnly";
+import FilterDialog from "@/Components/FilterDialog";
 import { usePosMode } from "@/hooks/usePosMode";
 import { useState } from "react";
 import numeral from "numeral";
 import { useEffect } from "react";
-import Select2 from "react-select";
 import axios from "axios";
 import Swal from "sweetalert2";
 
 import { useTheme } from "@mui/material/styles";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import ProductsList from "./Partials/ProductsList";
+import MUIDatePicker from "@/Components/ui/MUIDatePicker";
+
+const emptyFilters = (perPage = 100) => ({
+    store: 0,
+    status: "1",
+    search_query: "",
+    alert_quantity: "",
+    sortBy: "default",
+    per_page: perPage,
+    contact_id: "",
+    sleeping_date: "",
+});
+
+const statusLabel = (value) => {
+    if (String(value) === "0") return "Inactive";
+    if (value === "alert") return "Alert";
+    if (value === "out_of_stock") return "Out of stock";
+    return "Active";
+};
+
+const sortLabel = (value) => {
+    const labels = {
+        default: "Default",
+        name_asc: "Name (A to Z)",
+        name_desc: "Name (Z to A)",
+        quantity_low: "Quantity (Low to High)",
+        quantity_high: "Quantity (High to Low)",
+        sleeping_most: "Sleeping First",
+        active_most: "Active First",
+    };
+    return labels[value] ?? value;
+};
 
 const productColumns = (handleProductEdit, onToggleFeatured, onToggleActive, loadingBatchId) => [
     {
@@ -153,26 +193,94 @@ const productColumns = (handleProductEdit, onToggleFeatured, onToggleActive, loa
     {
         field: "quantity",
         headerName: "Qty",
-        width: 90,
+        width: 130,
         align: "right",
         headerAlign: "right",
         valueGetter: (value) => parseFloat(value),
-        renderCell: (params) => (
-            <Button
-                variant="text"
-                color="default"
-                fullWidth
-                sx={{
-                    textAlign: "right",
-                    fontWeight: "bold",
-                    justifyContent: "flex-end",
-                }}
-                underline="hover"
-                onClick={() => handleProductEdit(params.row, "qty")}
-            >
-                {numeral(params.value).format("0,0.00")}
-            </Button>
-        ),
+        renderCell: (params) => {
+            const row = params.row;
+            const quantity = Number(params.value ?? 0);
+            const alertQuantity = Number(row.alert_quantity ?? 0);
+            const managed = row.is_stock_managed === undefined ? true : Number(row.is_stock_managed) === 1;
+
+            if (!managed) {
+                return (
+                    <Tooltip title="Stock is not counted for this product">
+                        <Typography
+                            variant="body2"
+                            color="text.secondary"
+                            sx={{ width: "100%", pr: 1, textAlign: "right" }}
+                        >
+                            Not tracked
+                        </Typography>
+                    </Tooltip>
+                );
+            }
+
+            const out = quantity <= 0;
+            const low = !out && alertQuantity > 0 && quantity <= alertQuantity;
+
+            const formatQty = (value) => {
+                const rounded = Math.round(Number(value) * 100) / 100;
+
+                return Number.isInteger(rounded)
+                    ? numeral(rounded).format("0,0")
+                    : numeral(rounded).format("0,0.00").replace(/\.?0+$/, "");
+            };
+
+            const quantityText = formatQty(quantity);
+
+            const tooltipLines = [
+                `Stock ${quantityText}`,
+                alertQuantity > 0
+                    ? `alert at ${formatQty(alertQuantity)}`
+                    : null,
+                row.updated_at
+                    ? `updated ${new Date(row.updated_at).toLocaleDateString("en-GB", {
+                          day: "numeric",
+                          month: "short",
+                          year: "numeric",
+                      })}`
+                    : null,
+                "click to adjust",
+            ].filter(Boolean);
+
+            return (
+                <Tooltip title={tooltipLines.join(" · ")}>
+                    <Button
+                        variant="text"
+                        size="small"
+                        endIcon={
+                            out ? (
+                                <ErrorOutlineIcon fontSize="small" />
+                            ) : low ? (
+                                <WarningAmberIcon fontSize="small" />
+                            ) : (
+                                <EditIcon fontSize="small" />
+                            )
+                        }
+                        aria-label={`Adjust stock for ${row.name}: ${quantityText}`}
+                        onClick={() => handleProductEdit(row, "qty")}
+                        sx={{
+                            textAlign: "right",
+                            fontWeight: "bold",
+                            justifyContent: "flex-end",
+                            textTransform: "none",
+                            fontSize: "0.875rem",
+                            minWidth: 0,
+                            px: 1,
+                            fontVariantNumeric: "tabular-nums",
+                            ...(out ? { color: "error.main" } : {}),
+                            // The MUI warning colour is too light for text on white.
+                            ...(low ? { color: "#8a4b00" } : {}),
+                            "& .MuiButton-endIcon": { ml: 0.5 },
+                        }}
+                    >
+                        {quantityText}
+                    </Button>
+                </Tooltip>
+            );
+        },
     },
     {
         field: "updated_at",
@@ -278,21 +386,17 @@ export default function Product({ products, stores, contacts }) {
     const [totalValuation, setTotalValuation] = useState(0);
     const [loadingBatchId, setLoadingBatchId] = useState(null);
 
-    const [filterOpen, setFilterOpen] = useState(false);
+
 
     const [filters, setFilters] = useState(() => {
         const urlParams = new URLSearchParams(window.location.search);
         return {
-            store: 0,
-            status: urlParams.get("status") || 1,
-            search_query: "",
-            alert_quantity: "",
-            sortBy: urlParams.get("sortBy") || "default",
-            per_page: 100,
-            contact_id: "",
-            sleeping_date: "",
+            ...emptyFilters(),
+            status: urlParams.get("status") ?? "1",
+            sortBy: urlParams.get("sortBy") ?? "default",
         };
     });
+
 
     const handleProductEdit = (batchRow, type) => {
         if (type === "batch") {
@@ -405,19 +509,33 @@ export default function Product({ products, stores, contacts }) {
         router.get(url, { ...filters }, options);
     };
 
-    const handleFilterChange = (input) => {
-        if (input?.target) {
-            // Handle regular inputs (e.g., TextField)
-            const { name, value } = input.target;
-            setFilters((prev) => ({ ...prev, [name]: value }));
-        } else {
-            // Handle Select2 inputs (e.g., contact selection)
-            setFilters((prev) => ({
-                ...prev,
-                contact_id: input?.id, // Store selected contact or null
-            }));
-        }
+    // Filter dialog changes apply live; there is no Apply button.
+    const handleDraftChange = (event) => {
+        const { name, value } = event.target;
+        setFilters((prev) => ({ ...prev, [name]: value }));
     };
+
+    const clearFilters = () => {
+        setFilters({
+            ...emptyFilters(filters.per_page),
+            search_query: filters.search_query,
+        });
+    };
+
+    const activeFilterCount = [
+        Number(filters.store) !== 0,
+        Boolean(filters.contact_id),
+        Boolean(filters.sleeping_date),
+        String(filters.status) !== "1",
+        Boolean(filters.alert_quantity),
+        filters.sortBy !== "default",
+    ].filter(Boolean).length;
+
+    const selectedStore =
+        stores?.find((store) => String(store.id) === String(filters.store)) ?? null;
+    const selectedContact =
+        dataContacts?.find((contact) => String(contact.id) === String(filters.contact_id)) ?? null;
+
 
     useEffect(() => {
         const total = Object.values(dataProducts.data).reduce(
@@ -446,132 +564,238 @@ export default function Product({ products, stores, contacts }) {
                 spacing={1}
                 sx={{ alignItems: "center" }}
             >
-                <Grid
-                    size={12}
-                    spacing={1}
-                    container
-                    sx={{ alignItems: "center", justifyContent: { xs: "center", sm: "end" } }}
+                <Box
+                    sx={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "flex-end",
+                        flexWrap: "wrap",
+                        gap: 1.5,
+                        mt: 1,
+                        mb: 1,
+                        width: "100%",
+                    }}
                 >
-                    <Grid size={{ xs: 12, sm: "auto", md: "auto" }} className="mr-2 w-full" >
-                        <FilterModal
-                            fields={[
-                                {
-                                    name: 'store',
-                                    label: 'Store',
-                                    type: 'select',
-                                    options: stores,
-                                    size: { xs: 12, sm: 6, md: 6 }
-                                },
-                                {
-                                    name: 'contact_id',
-                                    label: 'Supplier',
-                                    type: 'select2',
-                                    options: dataContacts,
-                                    size: { xs: 12, sm: 6, md: 6 },
-                                    getOptionLabel: (option) => option.name + ' | ' + option.balance,
-                                    getOptionValue: (option) => option.id
-                                },
-                                {
-                                    name: 'sleeping_date',
-                                    label: 'Sleeping Products Before',
-                                    type: 'date',
-                                    size: { xs: 12, sm: 6, md: 6 }
-                                }
-                            ]}
-                            filters={filters}
-                            handleFilterChange={handleFilterChange}
-                            title="Advanced Filters"
-                            buttonTitle="Advanced Filters"
-                        />
-                    </Grid>
-
-                    <Grid size={{ xs: 6, sm: 2, md: 2 }}>
-                        <TextField
-                            value={filters.status}
-                            label="Status"
-                            size="small"
-                            onChange={handleFilterChange}
-                            required
-                            name="status"
-                            fullWidth
-                            select
-                            margin="dense"
-                        >
-                            <MenuItem value={1}>Active</MenuItem>
-                            <MenuItem value={0}>Inactive</MenuItem>
-                            <MenuItem value={"alert"}>Alert</MenuItem>
-                            <MenuItem value={"out_of_stock"}>
-                                Out of Stock
-                            </MenuItem>
-                        </TextField>
-                    </Grid>
-
-                    <Grid size={{ xs: 6, sm: 2, md: 1 }}>
-                        <TextField
-                            value={filters.alert_quantity}
-                            label="Alert Qty"
-                            size="small"
-                            onChange={handleFilterChange}
-                            placeholder="Alert Qty"
-                            name="alert_quantity"
-                            type="number"
-                            slotProps={{
-                                inputLabel: {
-                                    shrink: true,
-                                },
+                    {activeFilterCount > 0 && (
+                        <Box
+                            sx={{
+                                display: "flex",
+                                alignItems: "center",
+                                flexWrap: { xs: "nowrap", sm: "wrap" },
+                                gap: 1,
+                                width: { xs: "100%", sm: "auto" },
+                                overflowX: { xs: "auto", sm: "visible" },
+                                "& .MuiChip-root": { flexShrink: 0 },
                             }}
-                        />
-                    </Grid>
-
-                    <Grid size={{ xs: 12, sm: 2, md: 2 }}>
-                        <TextField
-                            value={filters.sortBy}
-                            label="Sort By"
-                            size="small"
-                            onChange={handleFilterChange}
-                            fullWidth
-                            select
-                            name="sortBy"
-                            margin="dense"
                         >
-                            <MenuItem value="default">Default</MenuItem>
-                            <MenuItem value="name_asc">Name (A to Z)</MenuItem>
-                            <MenuItem value="name_desc">Name (Z to A)</MenuItem>
-                            <MenuItem value="quantity_low">Quantity (Low to High)</MenuItem>
-                            <MenuItem value="quantity_high">Quantity (High to Low)</MenuItem>
-                            <MenuItem value="sleeping_most">Sleeping First</MenuItem>
-                            <MenuItem value="active_most">Active First</MenuItem>
-                        </TextField>
-                    </Grid>
+                        {selectedStore && (
+                            <Chip
+                                size="small"
+                                label={`Store: ${selectedStore.name}`}
+                                onDelete={() =>
+                                    setFilters((prev) => ({ ...prev, store: 0 }))
+                                }
+                            />
+                        )}
 
-                    <Grid size={{ xs: 12, sm: 3, md: 3 }}>
+                        {selectedContact && (
+                            <Chip
+                                size="small"
+                                label={`Supplier: ${selectedContact.name}`}
+                                onDelete={() =>
+                                    setFilters((prev) => ({ ...prev, contact_id: "" }))
+                                }
+                            />
+                        )}
+
+                        {filters.sleeping_date && (
+                            <Chip
+                                size="small"
+                                label={`Sleeping before: ${filters.sleeping_date}`}
+                                onDelete={() =>
+                                    setFilters((prev) => ({ ...prev, sleeping_date: "" }))
+                                }
+                            />
+                        )}
+
+                        {String(filters.status) !== "1" && (
+                            <Chip
+                                size="small"
+                                label={`Status: ${statusLabel(filters.status)}`}
+                                onDelete={() =>
+                                    setFilters((prev) => ({ ...prev, status: "1" }))
+                                }
+                            />
+                        )}
+
+                        {filters.alert_quantity && (
+                            <Chip
+                                size="small"
+                                label={`Alert qty <= ${filters.alert_quantity}`}
+                                onDelete={() =>
+                                    setFilters((prev) => ({ ...prev, alert_quantity: "" }))
+                                }
+                            />
+                        )}
+
+                        {filters.sortBy !== "default" && (
+                            <Chip
+                                size="small"
+                                label={`Sort: ${sortLabel(filters.sortBy)}`}
+                                onDelete={() =>
+                                    setFilters((prev) => ({ ...prev, sortBy: "default" }))
+                                }
+                            />
+                        )}
+                        </Box>
+                    )}
+                    <Box
+                        sx={{
+                            display: "flex",
+                            alignItems: "center",
+                            flexWrap: "wrap",
+                            gap: 1,
+                            width: { xs: "100%", sm: "auto" },
+                            flex: { xs: "1 1 100%", sm: "0 0 auto" },
+                        }}
+                    >
+                        <FilterDialog
+                            title="Filter products"
+                            activeFilterCount={activeFilterCount}
+                            onClear={clearFilters}
+                        >
+                            <Grid size={12}>
+                                <Autocomplete
+                                    options={dataContacts ?? []}
+                                    value={selectedContact}
+                                    onChange={(event, contact) =>
+                                        setFilters((prev) => ({
+                                            ...prev,
+                                            contact_id: contact?.id ?? "",
+                                        }))
+                                    }
+                                    getOptionLabel={(option) =>
+                                        option.name ? `${option.name} | ${option.balance ?? 0}` : ""
+                                    }
+                                    isOptionEqualToValue={(option, value) =>
+                                        String(option.id) === String(value.id)
+                                    }
+                                    renderInput={(params) => (
+                                        <TextField {...params} label="Supplier" size="small" />
+                                    )}
+                                />
+                            </Grid>
+
+                            <Grid size={{ xs: 12, sm: 6 }}>
+                                <TextField
+                                    label="Store"
+                                    name="store"
+                                    size="small"
+                                    fullWidth
+                                    select
+                                    value={String(filters.store ?? 0)}
+                                    onChange={handleDraftChange}
+                                >
+                                    <MenuItem value="0">All stores</MenuItem>
+                                    {(stores ?? []).map((store) => (
+                                        <MenuItem key={store.id} value={String(store.id)}>
+                                            {store.name}
+                                        </MenuItem>
+                                    ))}
+                                </TextField>
+                            </Grid>
+
+                            <Grid size={{ xs: 12, sm: 6 }}>
+                                <TextField
+                                    label="Status"
+                                    name="status"
+                                    size="small"
+                                    fullWidth
+                                    select
+                                    value={String(filters.status ?? "1")}
+                                    onChange={handleDraftChange}
+                                >
+                                    <MenuItem value="1">Active</MenuItem>
+                                    <MenuItem value="0">Inactive</MenuItem>
+                                    <MenuItem value="alert">Alert</MenuItem>
+                                    <MenuItem value="out_of_stock">Out of stock</MenuItem>
+                                </TextField>
+                            </Grid>
+
+                            <Grid size={{ xs: 12, sm: 6 }}>
+                                <TextField
+                                    label="Alert qty"
+                                    name="alert_quantity"
+                                    type="number"
+                                    size="small"
+                                    fullWidth
+                                    value={filters.alert_quantity}
+                                    onChange={handleDraftChange}
+                                />
+                            </Grid>
+
+                            <Grid size={{ xs: 12, sm: 6 }}>
+                                <MUIDatePicker
+                                    label="Sleeping before"
+                                    name="sleeping_date"
+                                    size="small"
+                                    value={filters.sleeping_date}
+                                    onChange={(value) =>
+                                        handleDraftChange({
+                                            target: { name: "sleeping_date", value },
+                                        })
+                                    }
+                                />
+                            </Grid>
+
+                            <Grid size={{ xs: 12, sm: 6 }}>
+                                <TextField
+                                    label="Sort by"
+                                    name="sortBy"
+                                    size="small"
+                                    fullWidth
+                                    select
+                                    value={filters.sortBy ?? "default"}
+                                    onChange={handleDraftChange}
+                                >
+                                    <MenuItem value="default">Default</MenuItem>
+                                    <MenuItem value="name_asc">Name (A to Z)</MenuItem>
+                                    <MenuItem value="name_desc">Name (Z to A)</MenuItem>
+                                    <MenuItem value="quantity_low">Quantity (Low to High)</MenuItem>
+                                    <MenuItem value="quantity_high">Quantity (High to Low)</MenuItem>
+                                    <MenuItem value="sleeping_most">Sleeping First</MenuItem>
+                                    <MenuItem value="active_most">Active First</MenuItem>
+                                </TextField>
+                            </Grid>
+                        </FilterDialog>
+
                         <TextField
-                            fullWidth
                             name="search_query"
-                            label="Search"
+                            placeholder="Product name or barcode"
                             size="small"
-                            variant="outlined"
                             value={filters.search_query}
-                            onChange={handleFilterChange}
-                            placeholder="Barcode or Name"
-                            onFocus={(event) => {
-                                event.target.select();
-                            }}
-                            onKeyDown={(e) => {
-                                if (e.key === "Enter") {
-                                    e.preventDefault(); // Prevents form submission if inside a form
-                                    refreshProducts(window.location.pathname); // Trigger search on Enter
-                                }
+                            onChange={(event) =>
+                                setFilters((prev) => ({
+                                    ...prev,
+                                    search_query: event.target.value,
+                                }))
+                            }
+                            sx={{
+                                flex: { xs: "1 1 170px", sm: "0 0 320px" },
+                                minWidth: 0,
+                                height: 40,
                             }}
                             slotProps={{
-                                inputLabel: {
-                                    shrink: true,
+                                input: {
+                                    startAdornment: (
+                                        <InputAdornment position="start">
+                                            <SearchIcon fontSize="small" />
+                                        </InputAdornment>
+                                    ),
                                 },
                             }}
                         />
-                    </Grid>
 
-                    <Grid size={{ xs: 12, sm: 2, md: 2 }}>
                         <MasterOnly>
                             <Link href="/products/create">
                                 <Button
@@ -579,25 +803,17 @@ export default function Product({ products, stores, contacts }) {
                                     variant="contained"
                                     color="success"
                                     startIcon={<AddIcon />}
-                                    fullWidth
-                                    sx={{ height: 40, minWidth: { xs: '100px', sm: '100px' } }}
+                                    sx={{ height: 40, whiteSpace: "nowrap" }}
                                 >
                                     Add Product
                                 </Button>
                             </Link>
                         </MasterOnly>
-                    </Grid>
-                </Grid>
+                    </Box>
+                </Box>
 
                 {!isMobile && (
-                    <Box
-                        className="py-2 w-full"
-                        sx={{
-                            display: "grid",
-                            gridTemplateColumns: "1fr",
-                            height: "calc(100vh - 200px)",
-                        }}
-                    >
+                    <DataGridContainer reserveBottom={80}>
                         <DataGrid
                             rows={dataProducts.data}
                             columns={productColumns(handleProductEdit, onToggleFeatured, onToggleActive, loadingBatchId)}
@@ -626,7 +842,7 @@ export default function Product({ products, stores, contacts }) {
                             showToolbar
                             hideFooter={true}
                         />
-                    </Box>
+                    </DataGridContainer>
                 )}
                 {isMobile && (
                     <ProductsList products={dataProducts.data} handleProductEdit={handleProductEdit} />
@@ -677,6 +893,7 @@ export default function Product({ products, stores, contacts }) {
                 refreshProducts={refreshProducts}
                 stores={stores}
             />
+
         </AuthenticatedLayout>
     );
 }

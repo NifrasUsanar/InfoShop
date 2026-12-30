@@ -31,14 +31,23 @@ class ChequeController extends Controller
         }
 
         // Filter by cheque_date range
-        if (isset($filters['start_date']) && isset($filters['end_date'])) {
-            $query->whereBetween('cheque_date', [$filters['start_date'], $filters['end_date']]);
+        $startDate = $filters['start_date'] ?? null;
+        $endDate = $filters['end_date'] ?? null;
+
+        if (!empty($startDate) && !empty($endDate)) {
+            $query->whereBetween('cheque_date', [$startDate, $endDate]);
+        } elseif (!empty($startDate)) {
+            $query->where('cheque_date', '>=', $startDate);
+        } elseif (!empty($endDate)) {
+            $query->where('cheque_date', '<=', $endDate);
         }
 
-        // Search by name or description (for `remark` or `name` fields)
+        // Search by cheque number, payee, bank, or remark
         if (!empty($filters['search_query'])) {
             $query->where(function ($q) use ($filters) {
-                Sql::whereLike($q, 'name', $filters['search_query']);
+                Sql::whereLike($q, 'cheque_number', $filters['search_query']);
+                Sql::whereLike($q, 'name', $filters['search_query'], 'or');
+                Sql::whereLike($q, 'bank', $filters['search_query'], 'or');
                 Sql::whereLike($q, 'remark', $filters['search_query'], 'or');
             });
         }
@@ -164,6 +173,10 @@ class ChequeController extends Controller
 
     public function destroy(Cheque $cheque)
     {
+        if ($denied = $this->adminGuard()) {
+            return $denied;
+        }
+
         // Soft delete the cheque record
         $cheque->delete();
 

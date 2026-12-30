@@ -259,7 +259,7 @@ class UpgradeController extends Controller
     }
 
     /**
-     * Backup database (shared hosting compatible)
+     * Backup database (works on shared hosting: no mysqldump, no exec)
      */
     public function backupDatabase()
     {
@@ -279,34 +279,11 @@ class UpgradeController extends Controller
                 return response()->download($backupPath)->deleteFileAfterSend(true);
             }
 
-            $database = env('DB_DATABASE');
-            $user = env('DB_USERNAME');
-            $password = env('DB_PASSWORD');
-            $host = env('DB_HOST');
-            $port = env('DB_PORT', '3306');
-
+            // MySQL/MariaDB: the dump is written in PHP (SHOW CREATE TABLE plus
+            // a streamed SELECT), so it works where mysqldump/exec() is missing.
             $backupPath = $backupDir . '/db_' . date('Y-m-d_His') . '.sql';
 
-            // Build mysqldump command with proper escaping for shared hosting
-            $command = sprintf(
-                'mysqldump --user=%s --password=%s --host=%s --port=%s %s > %s 2>&1',
-                escapeshellarg($user),
-                escapeshellarg($password),
-                escapeshellarg($host),
-                escapeshellarg($port),
-                escapeshellarg($database),
-                escapeshellarg($backupPath)
-            );
-
-            $output = [];
-            $returnCode = 0;
-            exec($command, $output, $returnCode);
-
-            if ($returnCode !== 0) {
-                $errorMsg = implode("\n", $output);
-                Log::error('Database backup command failed: ' . $errorMsg);
-                throw new \Exception('Database backup failed: ' . $errorMsg);
-            }
+            DatabaseBackup::dumpSqlToFile($backupPath);
 
             // Verify backup file was created and is not empty
             if (!File::exists($backupPath) || File::size($backupPath) === 0) {

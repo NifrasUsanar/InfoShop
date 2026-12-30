@@ -18,6 +18,7 @@ import TableRow from "@mui/material/TableRow";
 import Paper from "@mui/material/Paper";
 
 import ViewDetailsDialog from "@/Components/ViewDetailsDialog";
+import DateRangeFilter from "@/Components/ui/DateRangeFilter";
 
 const StyledTableCell = styled(TableCell)(({ theme }) => ({
     [`&.${tableCellClasses.head}`]: {
@@ -118,7 +119,7 @@ export default function SalesReport({ stores, report }) {
                 sx={{ alignItems: "center", width: "100%", mt: "1rem", justifyContent: "center" }}
                 size={12}
             >
-                <Grid size={{ xs: 12, sm: 3 }}>
+                <Grid size={{ xs: 12, sm: 2 }}>
                     <TextField
                         label="Store"
                         name="store"
@@ -143,43 +144,20 @@ export default function SalesReport({ stores, report }) {
                     </TextField>
                 </Grid>
 
-                <Grid size={{ xs: 6, sm: 3, md: 2 }}>
-                    <TextField
-                        label="Start Date"
-                        name="start_date"
-                        placeholder="Start Date"
-                        size="small"
-                        fullWidth
-                        type="date"
-                        slotProps={{
-                            inputLabel: {
-                                shrink: true,
-                            },
-                        }}
-                        value={searchTerms.start_date}
-                        onChange={handleFieldChange}
-                        required
-                    />
-                </Grid>
-
-                <Grid size={{ xs: 6, sm: 3, md: 2 }}>
-                    <TextField
-                        label="End Date"
-                        name="end_date"
-                        placeholder="End Date"
-                        fullWidth
-                        size="small"
-                        type="date"
-                        slotProps={{
-                            inputLabel: {
-                                shrink: true,
-                            },
-                        }}
-                        value={searchTerms.end_date}
-                        onChange={handleFieldChange}
-                        required
-                    />
-                </Grid>
+                <DateRangeFilter
+                    startDate={searchTerms.start_date}
+                    endDate={searchTerms.end_date}
+                    onChange={(start, end) =>
+                        setSearchTerms((prev) => ({
+                            ...prev,
+                            start_date: start,
+                            end_date: end,
+                        }))
+                    }
+                    periodSize={{ xs: 6, sm: 2, md: 2 }}
+                    startSize={{ xs: 6, sm: 3, md: 2 }}
+                    endSize={{ xs: 6, sm: 3, md: 2 }}
+                />
                 <Grid size={{ xs: 12, sm: 2, md: 1 }}>
                     <Button
                         variant="contained"

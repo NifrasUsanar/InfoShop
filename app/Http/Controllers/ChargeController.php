@@ -94,8 +94,12 @@ class ChargeController extends Controller
 
     public function destroy(Charge $charge)
     {
-        // Check if charge is in use in any sale items
-        $saleItemsCount = $charge->saleItems()->count();
+        if ($denied = $this->adminGuard()) {
+            return $denied;
+        }
+
+        // Check if charge is in use in any sale items (including soft-deleted sales)
+        $saleItemsCount = $charge->saleItems()->withTrashed()->count();
 
         if ($saleItemsCount > 0) {
             return response()->json(

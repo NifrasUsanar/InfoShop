@@ -11,13 +11,14 @@ import { TrendingUp } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, XAxis, Legend } from "recharts";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/Components/ui/card";
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/Components/ui/chart";
+import DateRangeFilter from "@/Components/ui/DateRangeFilter";
+import { resolveDateRange } from "@/lib/dateRangePresets";
 
 export default function SalesReport({ stores, report }) {
     const [dataReport, setDataReport] = useState(report);
 
     const [searchTerms, setSearchTerms] = useState({
-        start_date: dayjs().startOf("month").format("YYYY-MM-DD"),
-        end_date: dayjs().format("YYYY-MM-DD"),
+        ...resolveDateRange("this_month"),
         store: 'All',
     });
 
@@ -53,7 +54,7 @@ export default function SalesReport({ stores, report }) {
                 sx={{ alignItems: "center", width: "100%", mt: "1rem", justifyContent: "center" }}
                 size={12}
             >
-                <Grid size={{ xs: 12, sm: 3 }}>
+                <Grid size={{ xs: 12, sm: 3 }} sx={{ maxWidth: 300 }}>
                     <TextField
                         label="Store"
                         name="store"
@@ -78,43 +79,19 @@ export default function SalesReport({ stores, report }) {
                     </TextField>
                 </Grid>
 
-                <Grid size={{ xs: 6, sm: 3, md: 2 }}>
-                    <TextField
-                        label="Start Date"
-                        name="start_date"
-                        placeholder="Start Date"
-                        fullWidth
-                        size="small"
-                        type="date"
-                        slotProps={{
-                            inputLabel: {
-                                shrink: true,
-                            },
-                        }}
-                        value={searchTerms.start_date}
-                        onChange={handleFieldChange}
-                        required
-                    />
-                </Grid>
-
-                <Grid size={{ xs: 6, sm: 3, md: 2 }}>
-                    <TextField
-                        label="End Date"
-                        name="end_date"
-                        placeholder="End Date"
-                        fullWidth
-                        size="small"
-                        type="date"
-                        slotProps={{
-                            inputLabel: {
-                                shrink: true,
-                            },
-                        }}
-                        value={searchTerms.end_date}
-                        onChange={handleFieldChange}
-                        required
-                    />
-                </Grid>
+                <DateRangeFilter
+                    startDate={searchTerms.start_date}
+                    endDate={searchTerms.end_date}
+                    onChange={(start, end) =>
+                        setSearchTerms({
+                            ...searchTerms,
+                            start_date: start,
+                            end_date: end,
+                        })
+                    }
+                    periodSize={{ xs: 12, sm: 3 }}
+                    itemSx={{ maxWidth: 220 }}
+                />
                 <Grid size={{ xs: 12, sm: 2, md: 1 }}>
                     <Button
                         variant="contained"

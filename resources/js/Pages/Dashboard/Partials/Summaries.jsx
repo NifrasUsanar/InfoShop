@@ -2,8 +2,7 @@ import * as React from "react";
 import { useState, useEffect } from "react";
 import {
     Card,
-     Grid,
-    TextField,
+    Grid,
 } from "@mui/material";
 
 import Table from '@mui/material/Table';
@@ -16,6 +15,7 @@ import Paper from '@mui/material/Paper';
 
 import axios from "axios";
 import numeral from "numeral";
+import DateRangeFilter from "@/Components/ui/DateRangeFilter";
 
 export default function Summaries() {
     const [topSoldItems, setTopSoldItems] = useState([]);
@@ -58,45 +58,15 @@ export default function Summaries() {
         <Grid size={{ xs: 12, sm: 12, md: 12 }}>
             <Card sx={{ height: "100%", padding: 2, display: 'flex', flexDirection: "column" }}>
                 <Grid container spacing={2} size={12}>
-                    <Grid size={{ xs: 6, sm: 3, md: 2 }}>
-                        <TextField
-                            label="Start Date"
-                            name="start_date"
-                            placeholder="Start Date"
-                            type="date"
-                            size="small"
-                            fullWidth
-                            slotProps={{
-                                inputLabel: {
-                                    shrink: true,
-                                },
-                            }}
-                            value={startDate}
-                            onChange={(e) =>
-                                setStartDate(e.target.value)
-                            }
-                        />
-                    </Grid>
-                    <Grid size={{ xs: 6, sm: 3, md: 2 }}>
-                        <TextField
-                            label="End Date"
-                            name="end_date"
-                            placeholder="End Date"
-                            type="date"
-                            size="small"
-                            fullWidth
-                            slotProps={{
-                                inputLabel: {
-                                    shrink: true,
-                                },
-                            }}
-                            value={endDate}
-                            onChange={(e) =>
-                                setEndDate(e.target.value)
-                            }
-
-                        />
-                    </Grid>
+                    <DateRangeFilter
+                        allowAllTime
+                        startDate={startDate}
+                        endDate={endDate}
+                        onChange={(start, end) => {
+                            setStartDate(start);
+                            setEndDate(end);
+                        }}
+                    />
                 </Grid>
 
                 <Grid container size={12} spacing={2} sx={{ mt: 1 }}>

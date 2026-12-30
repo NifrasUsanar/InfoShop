@@ -7,6 +7,7 @@ import { Button, Box, TextField, MenuItem, Table, TableBody, TableContainer, Tab
 import FindReplaceIcon from "@mui/icons-material/FindReplace";
 import dayjs from "dayjs";
 import numeral from "numeral";
+import DateRangeFilter from "@/Components/ui/DateRangeFilter";
 
 import { styled } from "@mui/material/styles";
 import TableCell, { tableCellClasses } from "@mui/material/TableCell";
@@ -127,42 +128,20 @@ export default function EmployeeReport({
                     </TextField>
                 </Grid>
 
-                <Grid size={{ xs: 6, sm: 2 }}>
-                    <TextField
-                        label="Start Date"
-                        name="start_date"
-                        placeholder="Start Date"
-                        fullWidth
-                        size="small"
-                        type="date"
-                        slotProps={{
-                            inputLabel: {
-                                shrink: true,
-                            },
-                        }}
-                        value={searchTerms.start_date}
-                        onChange={handleFieldChange}
-                        required
-                    />
-                </Grid>
-                <Grid size={{ xs: 6, sm: 2 }}>
-                    <TextField
-                        label="End Date"
-                        name="end_date"
-                        placeholder="End Date"
-                        fullWidth
-                        size="small"
-                        type="date"
-                        slotProps={{
-                            inputLabel: {
-                                shrink: true,
-                            },
-                        }}
-                        value={searchTerms.end_date}
-                        onChange={handleFieldChange}
-                        required
-                    />
-                </Grid>
+                <DateRangeFilter
+                    startDate={searchTerms.start_date}
+                    endDate={searchTerms.end_date}
+                    onChange={(start, end) =>
+                        setSearchTerms((prev) => ({
+                            ...prev,
+                            start_date: start,
+                            end_date: end,
+                        }))
+                    }
+                    startSize={{ xs: 6, sm: 2 }}
+                    endSize={{ xs: 6, sm: 2 }}
+                    periodSize={{ xs: 12, sm: 2, md: 2 }}
+                />
 
                 <Grid size={{ xs: 12, sm: 2 }}>
                     <Button

@@ -11,7 +11,7 @@ import {
     Chip
 } from "@mui/material";
 import FindReplaceIcon from "@mui/icons-material/FindReplace";
-import AddCircleIcon from '@mui/icons-material/AddCircle';
+import AddIcon from '@mui/icons-material/Add';
 import HistoryIcon from '@mui/icons-material/History';
 import DeleteIcon from '@mui/icons-material/HighlightOff';
 import dayjs from "dayjs";
@@ -21,6 +21,7 @@ import numeral from "numeral";
 
 import { DataGrid } from "@mui/x-data-grid";
 import CustomPagination from "@/Components/CustomPagination";
+import DataGridContainer from "@/Components/DataGridContainer";
 import InventoryItemDialog from "./Partials/InventoryItemDialog";
 import InventoryTransactionDialog from "./Partials/InventoryTransactionDialog";
 
@@ -135,7 +136,7 @@ const Inventory = ({ inventory_items, stores }) => {
                     <Button
                         variant="contained"
                         sx={{ height: 40 }}
-                        startIcon={<AddCircleIcon />}
+                        startIcon={<AddIcon />}
                         size="small"
                         fullWidth
                         color="success"
@@ -144,20 +145,20 @@ const Inventory = ({ inventory_items, stores }) => {
                             setInventoryItemModalOpen(true);
                         }}
                     >
-                        ADD INVENTORY ITEM
+                        Add Inventory Item
                     </Button>
                 </Grid>
                 <Grid size={{ xs: 12, sm: 2 }}>
                     <Button
                         variant="contained"
                         sx={{ height: 40 }}
-                        startIcon={<AddCircleIcon />}
+                        startIcon={<AddIcon />}
                         size="small"
                         fullWidth
                         color="success"
                         onClick={() => { router.get('/inventory-purchase') }}
                     >
-                        PURCHASE
+                        Add Purchase
                     </Button>
                 </Grid>
                 <Grid size={{ xs: 8, sm: 2 }}>
@@ -175,17 +176,14 @@ const Inventory = ({ inventory_items, stores }) => {
                 </Grid>
             </Grid>
 
-            <Box
-                className="py-6 w-full"
-                sx={{ display: "grid", gridTemplateColumns: "1fr", height: "calc(100vh - 200px)", }}
-            >
+            <DataGridContainer reserveBottom={80}>
                 <DataGrid
                     rows={dataInventoryItems?.data ?? []} //.}
                     columns={columns(handleRowClick)}
                     hideFooter
                 />
-            </Box>
-            <Grid size={12} container sx={{ justifyContent: "end" }}>
+            </DataGridContainer>
+            <Grid size={12} container sx={{ justifyContent: "end", mt: 2 }}>
                 {/* <Chip size="large" label={'Total:' + numeral(totalExpense).format('0,0')} color="primary" /> */}
                 <CustomPagination
                     refreshTable={refreshInventoryItems}

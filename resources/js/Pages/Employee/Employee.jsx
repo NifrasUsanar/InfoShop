@@ -9,9 +9,11 @@ import {
     TextField,
     IconButton,
     Chip,
+    InputAdornment,
 } from "@mui/material";
 import FindReplaceIcon from "@mui/icons-material/FindReplace";
-import AddCircleIcon from '@mui/icons-material/AddCircle';
+import SearchIcon from "@mui/icons-material/Search";
+import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/HighlightOff';
 import dayjs from "dayjs";
 import Swal from "sweetalert2";
@@ -20,11 +22,14 @@ import numeral from "numeral";
 
 import { DataGrid } from "@mui/x-data-grid";
 import CustomPagination from "@/Components/CustomPagination";
+import DataGridContainer from "@/Components/DataGridContainer";
 import EmployeeDialog from "./Partials/EmployeeDialog";
 import SalaryFormDialog from "./Partials/SalaryFormDialog";
 import EmployeeBalanceDialog from "./Partials/EmployeeBalanceDialog";
 import PrintIcon from "@mui/icons-material/Print";
 import { data } from "autoprefixer";
+import DateRangeFilter from "@/Components/ui/DateRangeFilter";
+import FilterDialog from "@/Components/FilterDialog";
 
 const columns = (handleRowClick) => [
     { field: "id", headerName: "ID", width: 80 },
@@ -220,82 +225,128 @@ export default function Employee({ employees, stores, }) {
         setEmployeeModalOpen(true);
     };
 
+    const activeFilterCount = [
+        Boolean(searchTerms.start_date || searchTerms.end_date),
+    ].filter(Boolean).length;
+
+    const clearFilters = () => {
+        setSearchTerms((prev) => ({
+            ...prev,
+            start_date: "",
+            end_date: "",
+            search_query: prev.search_query,
+        }));
+    };
+
     return (
         <AuthenticatedLayout>
             <Head title="Employees" />
-            <Grid
-                container
-                spacing={2}
-                sx={{ alignItems: "center", width: "100%", justifyContent: "end" }}
-                size={12}
+            <Box
+                sx={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "flex-end",
+                    flexWrap: "wrap",
+                    gap: 1.5,
+                    mt: 1,
+                    mb: 1,
+                }}
             >
+                {activeFilterCount > 0 && (
+                    <Box
+                        sx={{
+                            display: "flex",
+                            alignItems: "center",
+                            flexWrap: { xs: "nowrap", sm: "wrap" },
+                            gap: 1,
+                            width: { xs: "100%", sm: "auto" },
+                            overflowX: { xs: "auto", sm: "visible" },
+                            "& .MuiChip-root": { flexShrink: 0 },
+                        }}
+                    >
+                        {(searchTerms.start_date || searchTerms.end_date) && (
+                            <Chip
+                                size="small"
+                                label={`Date: ${searchTerms.start_date || "Any"} → ${searchTerms.end_date || "Any"}`}
+                                onDelete={() =>
+                                    setSearchTerms((prev) => ({
+                                        ...prev,
+                                        start_date: "",
+                                        end_date: "",
+                                    }))
+                                }
+                            />
+                        )}
+                    </Box>
+                )}
 
-                <Grid size={{ xs: 12, sm: 3 }}>
+                <Box
+                    sx={{
+                        display: "flex",
+                        alignItems: "center",
+                        flexWrap: "wrap",
+                        gap: 1,
+                        width: { xs: "100%", sm: "auto" },
+                        flex: { xs: "1 1 100%", sm: "0 0 auto" },
+                    }}
+                >
                     <TextField
-                        label="Search..."
                         name="search_query"
-                        placeholder="Start typing..."
+                        placeholder="Search employees by name"
                         value={searchTerms.search_query}
                         onChange={handleSearchChange}
                         size="small"
-                        fullWidth
-                    />
-                </Grid>
-                <Grid size={{ xs: 6, sm: 2 }}>
-                    <TextField
-                        label="Start Date"
-                        name="start_date"
-                        placeholder="Start Date"
-                        fullWidth
-                        size="small"
-                        type="date"
+                        sx={{
+                            flex: { xs: "1 1 170px", sm: "0 0 280px" },
+                            minWidth: 0,
+                            height: 40,
+                        }}
                         slotProps={{
-                            inputLabel: {
-                                shrink: true,
+                            input: {
+                                startAdornment: (
+                                    <InputAdornment position="start">
+                                        <SearchIcon fontSize="small" />
+                                    </InputAdornment>
+                                ),
                             },
                         }}
-                        value={searchTerms.start_date}
-                        onChange={handleSearchChange}
-                        required
                     />
-                </Grid>
-                <Grid size={{ xs: 6, sm: 2 }}>
-                    <TextField
-                        label="End Date"
-                        name="end_date"
-                        placeholder="End Date"
-                        fullWidth
-                        size="small"
-                        type="date"
-                        slotProps={{
-                            inputLabel: {
-                                shrink: true,
-                            },
-                        }}
-                        value={searchTerms.end_date}
-                        onChange={handleSearchChange}
-                        required
-                    />
-                </Grid>
-                <Grid size={{ xs: 8, sm: 3 }}>
+
+                    <FilterDialog
+                        title="Filter employees"
+                        activeFilterCount={activeFilterCount}
+                        onClear={clearFilters}
+                    >
+                        <DateRangeFilter
+                            startDate={searchTerms.start_date}
+                            endDate={searchTerms.end_date}
+                            onChange={(start, end) =>
+                                setSearchTerms((prev) => ({
+                                    ...prev,
+                                    start_date: start,
+                                    end_date: end,
+                                }))
+                            }
+                            periodSize={{ xs: 12, sm: 6 }}
+                            startSize={{ xs: 12, sm: 6 }}
+                            endSize={{ xs: 12, sm: 6 }}
+                        />
+                    </FilterDialog>
+
                     <Button
                         variant="contained"
                         onClick={() => handleEmployeeClickOpen()}
-                        sx={{ height: 40 }}
-                        startIcon={<AddCircleIcon />}
+                        sx={{ height: 40, whiteSpace: "nowrap" }}
+                        startIcon={<AddIcon />}
                         size="small"
-                        fullWidth
                         color="success"
                     >
-                        ADD EMPLOYEE
+                        Add Employee
                     </Button>
-                </Grid>
-            </Grid>
+                </Box>
+            </Box>
 
-            <Box
-                className="py-6 w-full"
-                sx={{ display: "grid", gridTemplateColumns: "1fr", height: "calc(100vh - 200px)", }}
-            >
+            <DataGridContainer reserveBottom={80}>
                 <DataGrid
                     rows={dataEmployees?.data}
                     columns={columns(handleRowClick)}
@@ -312,8 +363,8 @@ export default function Employee({ employees, stores, }) {
                     }}
                     hideFooter
                 />
-            </Box>
-            <Grid size={12} container spacing={2} sx={{ justifyContent: "end", alignItems: "center" }}>
+            </DataGridContainer>
+            <Grid size={12} container spacing={2} sx={{ justifyContent: "end", alignItems: "center", mt: 2 }}>
                 <Chip size="large" label={'Total Balance:' + numeral(totalEmployees).format('0,0')} color="primary" />
                 <CustomPagination
                     refreshTable={refreshEmployees}

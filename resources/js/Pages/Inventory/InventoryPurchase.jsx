@@ -17,7 +17,7 @@ import {
     InputAdornment
 } from "@mui/material";
 import FindReplaceIcon from "@mui/icons-material/FindReplace";
-import AddCircleIcon from '@mui/icons-material/AddCircle';
+import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/HighlightOff';
 import dayjs from "dayjs";
 import Swal from "sweetalert2";
@@ -25,6 +25,7 @@ import axios from "axios";
 import numeral from "numeral";
 import CustomPagination from "@/Components/CustomPagination";
 import InventoryItemDialog from "./Partials/InventoryItemDialog";
+import MUIDatePicker from "@/Components/ui/MUIDatePicker";
 
 const InventoryPurchase = ({ inventory_items, stores }) => {
     const [dataInventoryItems, setDataInventoryItems] = useState(inventory_items);
@@ -143,27 +144,21 @@ const InventoryPurchase = ({ inventory_items, stores }) => {
                 </Grid>
 
                 <Grid size={3}>
-                    <TextField
-                        fullWidth
-                        label="Purchase Date"
-                        variant="outlined"
+                    <MUIDatePicker
                         name="transaction_date"
-                        type="date"
+                        label="Purchase Date"
                         size="small"
                         value={purchaseForm.transaction_date}
-                        onChange={(e) => setPurchaseForm({ ...purchaseForm, transaction_date: e.target.value })}
-                        slotProps={{
-                            inputLabel: {
-                                shrink: true,
-                            },
-                        }}
+                        onChange={(value) =>
+                            setPurchaseForm({ ...purchaseForm, transaction_date: value })
+                        }
                     />
                 </Grid>
                 <Grid size={{ xs: 4, sm: 6, md: 3 }}>
                     <Button
                         variant="contained"
                         sx={{ height: 40 }}
-                        startIcon={<AddCircleIcon />}
+                        startIcon={<AddIcon />}
                         size="small"
                         fullWidth
                         color="success"
@@ -171,7 +166,7 @@ const InventoryPurchase = ({ inventory_items, stores }) => {
                             setInventoryItemModalOpen(true);
                         }}
                     >
-                        NEW INVENTORY ITEM
+                        Add Inventory Item
                     </Button>
                 </Grid>
             </Grid>
@@ -301,14 +296,6 @@ const InventoryPurchase = ({ inventory_items, stores }) => {
                     </Table>
                 </TableContainer>
             </Grid>
-
-            <Box
-                className="py-6 w-full"
-                sx={{ display: "grid", gridTemplateColumns: "1fr", height: "calc(100vh - 200px)", }}
-            >
-
-            </Box>
-
 
             <InventoryItemDialog
                 open={inventoryItemModalOpen}

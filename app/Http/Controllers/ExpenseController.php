@@ -7,6 +7,7 @@ use Inertia\Inertia;
 use App\Models\Expense;
 use App\Models\Store;
 use App\Support\Sql;
+use Illuminate\Support\Facades\DB;
 
 class ExpenseController extends Controller
 {
@@ -55,13 +56,21 @@ class ExpenseController extends Controller
 
     public function delete($id)
     {
+        if ($denied = $this->adminGuard()) {
+            return $denied;
+        }
+
         $expense = Expense::find($id);
 
         if (!$expense) {
             return response()->json(['message' => 'Expense not found'], 404);
         }
 
-        $expense->delete();
+        // The Expense model's deleted event removes the drawer CashLog; keep
+        // both in one transaction so a failure cannot leave a half-deleted pair.
+        DB::transaction(function () use ($expense) {
+            $expense->delete();
+        });
 
         return response()->json(['message' => 'Expense deleted successfully'], 200);
     }
