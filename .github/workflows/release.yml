@@ -100,6 +100,36 @@ jobs:
           EOF
           cat version.json
 
+      - name: Extract release notes from CHANGELOG.md
+        env:
+          VERSION: ${{ steps.version.outputs.tag }}
+        run: |
+          node - <<'JS'
+          const fs = require("fs");
+
+          const version = String(process.env.VERSION || "").replace(/^v/, "");
+          const text = fs.readFileSync("CHANGELOG.md", "utf8");
+          const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          const heading = text.match(new RegExp(`^## \\[?${escaped}\\]?.*$`, "m"));
+
+          let notes;
+
+          if (!heading) {
+            notes =
+              `Release ${version}\n\n` +
+              `See [CHANGELOG.md](https://github.com/${process.env.GITHUB_REPOSITORY}/blob/main/CHANGELOG.md) for details.\n`;
+          } else {
+            const rest = text.slice(heading.index);
+            const after = rest.slice(heading[0].length);
+            const following = after.match(/^## /m);
+            const section = following ? rest.slice(0, heading[0].length + following.index) : rest;
+            notes = section.split("\n").slice(1).join("\n").trim() + "\n";
+          }
+
+          fs.writeFileSync("release-notes.md", notes, "utf8");
+          console.log(notes);
+          JS
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -108,7 +138,7 @@ jobs:
           files: |
             infoshop-${{ steps.version.outputs.tag }}.zip
             version.json
-          generate_release_notes: true
+          body_path: release-notes.md
           draft: false
           prerelease: false
         env:
