@@ -301,8 +301,22 @@ class UpgradeController extends Controller
         }
     }
 
+    /**
+     * Replacing the application files is a super administrator's job.
+     *
+     * Both upload handlers write new PHP over app/, routes/, config/,
+     * bootstrap/, database/ and public/ (and the V2 one runs migrations), so
+     * an ordinary staff account must never reach them.
+     */
+    private function ensureSuperAdmin(Request $request): void
+    {
+        abort_unless($request->user()?->hasRole('super-admin'), 403, 'Only a super administrator may upload an update.');
+    }
+
     public function handleUpload(Request $request)
     {
+        $this->ensureSuperAdmin($request);
+
         // Validate the uploaded file
         $request->validate([
             'zip_file' => 'required|file|mimes:zip',
@@ -385,6 +399,8 @@ class UpgradeController extends Controller
      */
     public function handleUploadV2(Request $request)
     {
+        $this->ensureSuperAdmin($request);
+
         // Validate the uploaded file
         $request->validate([
             'zip_file' => 'required|file|mimes:zip|max:51200', // 50MB max
