@@ -16,7 +16,7 @@ import {
 } from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
 import MasterOnly from "@/Components/MasterOnly";
-import DeleteIcon from "@mui/icons-material/HighlightOff";
+import { IconTrash } from "@tabler/icons-react";
 import Swal from "sweetalert2";
 import { useState, useEffect } from "react";
 import ChargeDialog from "./Partials/ChargeDialog";
@@ -129,7 +129,7 @@ export default function ChargesIndex({
                             title="Delete"
                             color="error"
                         >
-                            <DeleteIcon sx={{ fontSize: 22 }} />
+                            <IconTrash size={19} stroke={1.8} />
                         </IconButton>
                     </MasterOnly>
                 </Box>

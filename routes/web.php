@@ -37,6 +37,9 @@ use App\Http\Controllers\BackupController;
 use App\Http\Controllers\DevDatabaseController;
 use App\Http\Controllers\ChargeController;
 use App\Http\Controllers\ActivityLogController;
+use App\Http\Controllers\ShiftController;
+use App\Http\Controllers\HeldCartController;
+use App\Http\Controllers\LoyaltyController;
 
 // Installer routes (must be before auth routes)
 require __DIR__ . '/installer.php';
@@ -94,11 +97,26 @@ Route::middleware(['auth'])->group(function () {
     Route::get('/api/products/{product_id}/batches', [ProductController::class, 'getBatches'])->name('products.getBatches');
 
     Route::get('/pos', [POSController::class, 'index'])->name('pos.index');
-    Route::get('/pos/{sale_id}/return', [POSController::class, 'returnIndex'])->name('pos.return');
-    Route::post('/pos/checkout', [POSController::class, 'checkout'])->name('pos.checkout');
-    Route::post('/pos/filter', [POSController::class, 'getProductsByFilter']);
-    Route::post('/pos/register', [POSController::class, 'switchRegister'])->name('pos.register');
-    Route::get('/pos/{id}/edit', [POSController::class, 'editSale'])->name('pos.edit');
+    Route::middleware('shift.required')->group(function () {
+        Route::get('/pos/{sale_id}/return', [POSController::class, 'returnIndex'])->name('pos.return');
+        Route::post('/pos/checkout', [POSController::class, 'checkout'])->name('pos.checkout');
+        Route::post('/pos/filter', [POSController::class, 'getProductsByFilter']);
+        Route::post('/pos/register', [POSController::class, 'switchRegister'])->name('pos.register');
+        Route::get('/pos/{id}/edit', [POSController::class, 'editSale'])->name('pos.edit');
+
+        Route::get('/pos/held-carts', [HeldCartController::class, 'index'])->name('held-carts.index');
+        Route::post('/pos/held-carts', [HeldCartController::class, 'store'])->name('held-carts.store');
+        Route::post('/pos/held-carts/{heldCart}/resume', [HeldCartController::class, 'resume'])->name('held-carts.resume');
+        Route::delete('/pos/held-carts/{heldCart}', [HeldCartController::class, 'destroy'])->name('held-carts.destroy');
+    });
+
+    Route::get('/shifts', [ShiftController::class, 'index'])->name('shifts.index');
+    Route::post('/shifts/open', [ShiftController::class, 'open'])->name('shifts.open');
+    Route::post('/shifts/{shift}/close', [ShiftController::class, 'close'])->name('shifts.close');
+    Route::get('/shifts/{shift}/report', [ShiftController::class, 'report'])->name('shifts.report');
+
+    Route::get('/loyalty/{contact}', [LoyaltyController::class, 'history'])->name('loyalty.history');
+    Route::post('/loyalty/{contact}/adjust', [LoyaltyController::class, 'adjust'])->name('loyalty.adjust');
 
     // The counter's view on the replication: what is still waiting, and a sync
     // the cashier starts by hand.
@@ -319,6 +337,8 @@ Route::get('/update', [UpgradeController::class, 'showUploadForm'])->name('uploa
         // Settings
         Route::post('/settings-update', [SettingController::class, 'update'])->name('settings.update');
 Route::post('/settings/receipt-template', [SettingController::class, 'saveReceiptTemplate'])->name('settings.receipt-template');
+        Route::post('/api/barcode-template/designer', [SettingController::class, 'saveBarcodeDesignerTemplate'])->name('barcode.template.designer.save');
+        Route::post('/api/email-template/sale-receipt', [SettingController::class, 'saveSaleReceiptEmailTemplate'])->name('email.template.sale-receipt.save');
         Route::post('/settings/save-template', [SettingController::class, 'updateTemplate']);
         Route::post('/settings/save-template', [SettingController::class, 'saveTemplate'])->name('settings.savetemplate');
         Route::post('/settings/custom-css', [SettingController::class, 'updateCustomCSS']);

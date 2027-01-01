@@ -27,6 +27,53 @@ select:focus {
   z-index: 9999;
 }
 
+@keyframes navWaterFlow {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes navWaterSheen {
+  0% {
+    transform: translateX(-140%) skewX(-18deg);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.85;
+  }
+  65% {
+    opacity: 0.45;
+  }
+  100% {
+    transform: translateX(320%) skewX(-18deg);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-item:hover,
+  .nav-item:hover .nav-icon-tile {
+    transition: none !important;
+  }
+
+  .nav-item:hover::before {
+    animation: none !important;
+    transition: none !important;
+    transform: translateX(0) !important;
+  }
+
+  .nav-item:hover::after {
+    animation: none !important;
+    opacity: 0 !important;
+  }
+}
+
 #btn-manage-stock button.MuiButtonBase-root.MuiToggleButtonGroup-grouped.MuiToggleButtonGroup-groupedHorizontal.MuiToggleButton-root.Mui-selected.MuiToggleButton-fullWidth.MuiToggleButton-sizeMedium.MuiToggleButton-primary.p-5.css-uobg7u-MuiButtonBase-root-MuiToggleButton-root {
   padding: 15px;
 }

@@ -47,6 +47,15 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/sync/cash-logs', [SyncController::class, 'pushCashLogs'])
         ->middleware('pos.sync-client');
 
+    Route::post('/sync/shifts', [SyncController::class, 'pushShifts'])
+        ->middleware('pos.sync-client');
+
+    Route::post('/sync/held-carts', [SyncController::class, 'pushHeldCarts'])
+        ->middleware('pos.sync-client');
+
+    Route::post('/sync/loyalty-transactions', [SyncController::class, 'pushLoyaltyTransactions'])
+        ->middleware('pos.sync-client');
+
     // The pictures of the products.
     Route::get('/sync/files', [SyncController::class, 'files'])
         ->middleware('pos.sync-client');

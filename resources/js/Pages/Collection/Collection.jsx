@@ -12,7 +12,7 @@ import { DataGrid } from '@mui/x-data-grid';
 
 import FormDialog from './Partial/FormDialog';
 import MasterOnly from '@/Components/MasterOnly';
-import DeleteIcon from '@mui/icons-material/HighlightOff';
+import { IconTrash } from '@tabler/icons-react';
 import axios from 'axios';
 import Swal from 'sweetalert2';
 
@@ -48,7 +48,7 @@ const columns = (handleAction) => [
       <>
         <MasterOnly>
           <IconButton onClick={() => handleAction(params.row, 'delete')} color='error' variant="filled">
-            <DeleteIcon sx={{ fontSize: 22 }} />
+            <IconTrash size={19} stroke={1.8} />
           </IconButton>
         </MasterOnly>
       </>

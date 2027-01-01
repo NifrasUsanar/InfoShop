@@ -1,5 +1,5 @@
-import { useReducer, useEffect, useMemo } from 'react';
-import dayjs from 'dayjs';
+import { useReducer, useEffect } from 'react';
+import axios from 'axios';
 
 // Define a generic cart reducer
 const cartReducer = (state, action) => {
@@ -80,12 +80,8 @@ const cartReducer = (state, action) => {
     }
 
     case 'HOLD_CART': {
-      const heldCarts = JSON.parse(localStorage.getItem('heldCarts')) || {};
-      const currentDateTime = dayjs().format('YYYY-MM-DD HH:mm:ss');
-      const newKey = currentDateTime; // Unique key for the held cart
-      heldCarts[newKey] = [...state];
-      localStorage.setItem('heldCarts', JSON.stringify(heldCarts));
-      return []; // Clear the current cart state
+      // Held carts now live in the database through the held-cart API.
+      return [];
     }
 
     case 'SET_HELD_CART_TO_CART': {
@@ -128,32 +124,51 @@ const useCartBase = (initialStateKey) => {
     });
   };
 
-  const holdCart = () => {
-    dispatch({ type: 'HOLD_CART' });
+  const holdCart = async (meta = {}) => {
+    const response = await axios.post('/pos/held-carts', {
+      contact_id: meta.contact_id ?? null,
+      note: meta.note ?? null,
+      label: meta.label ?? null,
+      deposit: meta.deposit ?? 0,
+      expires_in_hours: meta.expires_in_hours ?? null,
+      items: cartState,
+    });
+    dispatch({ type: 'EMPTY_CART' });
+    return response.data;
   };
 
   const emptyCart = () => {
     dispatch({ type: 'EMPTY_CART' });
   };
 
+  // Set a held cart as the current cart from the items returned by the API.
+  // An array of items is the normal path; a legacy localStorage key is kept
+  // only as a fallback for carts held before the upgrade.
+  const setHeldCartToCart = (itemsOrKey) => {
+    if (Array.isArray(itemsOrKey)) {
+      if (itemsOrKey.length > 0) {
+        dispatch({ type: 'SET_HELD_CART_TO_CART', payload: { cart: itemsOrKey } });
+      }
+      return;
+    }
 
-  // Set a held cart as the current cart by retrieving the cart items using a key
-  const setHeldCartToCart = (key) => {
     const heldCarts = JSON.parse(localStorage.getItem('heldCarts')) || {};
-    const cart = heldCarts[key] || [];
+    const cart = heldCarts[itemsOrKey] || [];
     if (cart.length > 0) {
-      // Set the current cart to the retrieved cart
       dispatch({ type: 'SET_HELD_CART_TO_CART', payload: { cart } });
-
-      // Remove the held cart from localStorage
-      delete heldCarts[key];
+      delete heldCarts[itemsOrKey];
       localStorage.setItem('heldCarts', JSON.stringify(heldCarts));
     }
   };
 
-  const removeHeldItem = (key) => {
+  const removeHeldItem = async (id) => {
+    if (typeof id === 'number' || /^\d+$/.test(String(id))) {
+      await axios.delete(`/pos/held-carts/${id}`);
+      return;
+    }
+
     const heldCarts = JSON.parse(localStorage.getItem('heldCarts')) || {};
-    delete heldCarts[key];
+    delete heldCarts[id];
     localStorage.setItem('heldCarts', JSON.stringify(heldCarts));
   };
 

@@ -16,9 +16,10 @@ export default function BatchModal({
     selectedBatch,
     refreshProducts,
     selectedProduct,
-    contacts,
+    contacts = [],
     initialIsNew = false
 }) {
+    const supplierOptions = Array.isArray(contacts) ? contacts : [];
 
     const initialFormState = {
         batch_id: "",
@@ -359,9 +360,9 @@ export default function BatchModal({
                                         zIndex: 9999, // Set z-index for the dropdown menu to ensure it appears on top of other elements
                                     }),
                                 }}
-                                value={contacts.find((contact) => contact.id === formState.contact_id) || null}
+                                value={supplierOptions.find((contact) => contact.id === formState.contact_id) || null}
                                 onChange={(selectedOption) => handleSelectChange(selectedOption)}
-                                options={contacts} // Options to display in the dropdown
+                                options={supplierOptions} // Options to display in the dropdown
                                 // onChange={(selectedOption) => handleChange(selectedOption)}
                                 isClearable // Allow the user to clear the selected option
                                 getOptionLabel={(option) => option.name}

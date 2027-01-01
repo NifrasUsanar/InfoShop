@@ -42,6 +42,9 @@ class Sale extends Model
         'sale_date',       // Sale date
         'total_amount',    //Net total (total after discount)
         'discount',        // Discount
+        'loyalty_points_redeemed',
+        'loyalty_discount',
+        'loyalty_points_earned',
         'amount_received',  // Amount received
         'profit_amount',   // Profit amount
         'status',          // Sale status ['completed', 'pending', 'refunded']
@@ -52,6 +55,7 @@ class Sale extends Model
         // The counter the sale is invoiced under. The invoice number carries
         // the register number anyway; this is the same fact as a column.
         'register_id',
+        'shift_id',
         'cart_snapshot',
         'sale_time',
         'public_token',
@@ -156,6 +160,11 @@ class Sale extends Model
     // {
     //     return \Carbon\Carbon::parse($value)->format('Y-m-d'); // Adjust the format as needed
     // }
+
+    public function shift()
+    {
+        return $this->belongsTo(Shift::class, 'shift_id');
+    }
 
     // Relationship to transactions
     public function transactions()

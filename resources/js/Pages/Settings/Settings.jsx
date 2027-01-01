@@ -37,8 +37,10 @@ import TelegramSetting from "./Partials/TelegramSetting";
 import LoyaltyPointsSetting from "./Partials/LoyaltyPointsSetting";
 import CurrencySetting from "./Partials/CurrencySetting";
 import BarcodeTemplateEditor from "./Partials/BarcodeTemplateEditor";
+import BarcodeTemplateDesigner from "./Partials/BarcodeTemplateDesigner";
 import ReceiptSettingsPreview from "./Partials/ReceiptSettingsPreview";
 import ReceiptTemplateDesigner from "./Partials/ReceiptTemplateDesigner";
+import EmailTemplateDesigner from "./Partials/EmailTemplateDesigner";
 import MasterOnly from "@/Components/MasterOnly";
 
 const VisuallyHiddenInput = styled("input")({
@@ -53,7 +55,7 @@ const VisuallyHiddenInput = styled("input")({
     width: 1,
 });
 
-const SETTINGS_TABS = ["shop", "receipt", "barcode", "currency", "misc", "modules", "mail", "telegram"];
+const SETTINGS_TABS = ["shop", "receipt", "email", "barcode", "currency", "misc", "modules", "loyalty", "mail", "telegram"];
 
 // The selected tab lives in the address (?tab=currency), so a refresh opens the
 // same tab again. Anything else falls back to the first tab.
@@ -312,10 +314,12 @@ export default function Setting({ settings }) {
                     <Tabs value={tabValue} onChange={handleTabChange} variant="scrollable" scrollButtons="auto">
                         <Tab label="SHOP" value="shop" />
                         <Tab label="RECEIPT" value="receipt" />
+                        <Tab label="EMAIL" value="email" />
                         <Tab label="BARCODE" value="barcode" />
                         <Tab label="CURRENCY" value="currency" />
                         <Tab label="MISC" value="misc" />
                         <Tab label="MODULES" value="modules" />
+                        <Tab label="LOYALTY" value="loyalty" />
                         <Tab label="MAIL" value="mail" />
                         <Tab label="TELEGRAM" value="telegram" />
                     </Tabs>
@@ -635,111 +639,133 @@ export default function Setting({ settings }) {
                         </AccordionDetails>
                     </Accordion>
                 </TabPanel>
+                <TabPanel value={tabValue} index={'email'}>
+                    <Box sx={{ width: "100%" }}>
+                        <EmailTemplateDesigner
+                            initialTemplate={settings.sale_receipt_email_template}
+                            settings={settings}
+                            fontOptions={fontOptions}
+                        />
+                    </Box>
+                </TabPanel>
                 <TabPanel value={tabValue} index={'barcode'}>
                     <Box
                         sx={{
-                            justifyContent: "center",
-                            alignItems: "center",
                             width: "100%",
                             display: "flex",
                             flexDirection: "column",
+                            gap: 2,
                         }}
                     >
-                        <Grid
-                            container
-                            sx={{ width: { xs: "100%", sm: "60%" } }}
-                        >
-                            <form
-                                encType="multipart/form-data"
-                                onSubmit={handleSubmit}
-                                method="post"
-                                style={{ marginBottom: '2rem', width: '100%' }}
-                            >
-                                <input type="hidden" name="setting_type" value={'barcode'} />
-                                <Paper elevation={3} sx={{ padding: 2, marginBottom: 2 }}>
-                                    <Typography variant="h6" sx={{ mb: 2, fontWeight: 600 }}>
-                                        Barcode Display Options
-                                    </Typography>
-                                    <Grid
-                                        container
-                                        spacing={2}
-                                        sx={{
-                                            display: "flex",
-                                            width: "100%",
-                                        }}
-                                    >
-                                        <Grid size={{ xs: 12, sm: 6 }}>
-                                            <FormControlLabel
-                                                control={
-                                                    <Switch
-                                                        name="show_barcode_store"
-                                                        value={settingFormData.show_barcode_store}
-                                                        onChange={handleChange}
-                                                        checked={settingFormData.show_barcode_store === "on"}
-                                                    />
-                                                }
-                                                label="STORE NAME"
-                                            />
-                                        </Grid>
-                                        <Grid size={{ xs: 12, sm: 6 }}>
-                                            <FormControlLabel
-                                                control={
-                                                    <Switch
-                                                        name="show_barcode_product_price"
-                                                        value={settingFormData.show_barcode_product_price}
-                                                        onChange={handleChange}
-                                                        checked={settingFormData.show_barcode_product_price === "on"}
-                                                    />
-                                                }
-                                                label="PRODUCT PRICE"
-                                            />
-                                        </Grid>
-                                        <Grid size={{ xs: 12, sm: 6 }}>
-                                            <FormControlLabel
-                                                control={
-                                                    <Switch
-                                                        name="show_barcode_product_name"
-                                                        value={settingFormData.show_barcode_product_name}
-                                                        onChange={handleChange}
-                                                        checked={settingFormData.show_barcode_product_name === "on"}
-                                                    />
-                                                }
-                                                label="PRODUCT NAME"
-                                            />
-                                        </Grid>
-                                    </Grid>
-                                    <Grid spacing={2} container sx={{ mt: 2 }}>
-                                        {[...barcodeSettings.keys()].map((key) => (
-                                            <Grid size={{ xs: 12, sm: 6, md: 3 }} key={key}>
-                                                <TextField
-                                                    fullWidth
-                                                    variant="outlined"
-                                                    label={key.replace(/_/g, ' ').replace(/\b\w/g, char => char.toUpperCase())}
-                                                    name={key}
-                                                    value={barcodeSettings.get(key)}
-                                                    onChange={handleBarcodeFieldChange}
-                                                    size="small"
-                                                />
-                                            </Grid>
-                                        ))}
-                                    </Grid>
-                                    <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 2, mt: 2 }}>
-                                        <Button
-                                            type="submit"
-                                            variant="outlined"
-                                            size="large"
-                                            color="success"
-                                        >
-                                            UPDATE OPTIONS
-                                        </Button>
-                                    </Box>
-                                </Paper>
-                            </form>
+                        <Box sx={{ width: "100%" }}>
+                            <BarcodeTemplateDesigner
+                                initialTemplate={settings.barcode_template_json}
+                                settings={settings}
+                                fontOptions={fontOptions}
+                            />
+                        </Box>
 
-                            <Box sx={{ width: '100%' }}>
-                                <BarcodeTemplateEditor settings={settings} />
-                            </Box>
-                        </Grid>
+                        <Accordion
+                            slotProps={{ transition: { unmountOnExit: true } }}
+                            sx={{ borderRadius: 2, "&:before": { display: "none" } }}
+                        >
+                            <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+                                <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+                                    Barcode display options & legacy HTML template
+                                </Typography>
+                            </AccordionSummary>
+                            <AccordionDetails>
+                                <Grid container sx={{ width: "100%" }}>
+                                    <form
+                                        encType="multipart/form-data"
+                                        onSubmit={handleSubmit}
+                                        method="post"
+                                        style={{ marginBottom: "2rem", width: "100%" }}
+                                    >
+                                        <input type="hidden" name="setting_type" value={"barcode"} />
+                                        <Paper elevation={0} variant="outlined" sx={{ padding: 2, marginBottom: 2 }}>
+                                            <Typography variant="h6" sx={{ mb: 2, fontWeight: 600 }}>
+                                                Barcode Display Options
+                                            </Typography>
+                                            <Grid
+                                                container
+                                                spacing={2}
+                                                sx={{ display: "flex", width: "100%" }}
+                                            >
+                                                <Grid size={{ xs: 12, sm: 6 }}>
+                                                    <FormControlLabel
+                                                        control={
+                                                            <Switch
+                                                                name="show_barcode_store"
+                                                                value={settingFormData.show_barcode_store}
+                                                                onChange={handleChange}
+                                                                checked={settingFormData.show_barcode_store === "on"}
+                                                            />
+                                                        }
+                                                        label="STORE NAME"
+                                                    />
+                                                </Grid>
+                                                <Grid size={{ xs: 12, sm: 6 }}>
+                                                    <FormControlLabel
+                                                        control={
+                                                            <Switch
+                                                                name="show_barcode_product_price"
+                                                                value={settingFormData.show_barcode_product_price}
+                                                                onChange={handleChange}
+                                                                checked={settingFormData.show_barcode_product_price === "on"}
+                                                            />
+                                                        }
+                                                        label="PRODUCT PRICE"
+                                                    />
+                                                </Grid>
+                                                <Grid size={{ xs: 12, sm: 6 }}>
+                                                    <FormControlLabel
+                                                        control={
+                                                            <Switch
+                                                                name="show_barcode_product_name"
+                                                                value={settingFormData.show_barcode_product_name}
+                                                                onChange={handleChange}
+                                                                checked={settingFormData.show_barcode_product_name === "on"}
+                                                            />
+                                                        }
+                                                        label="PRODUCT NAME"
+                                                    />
+                                                </Grid>
+                                            </Grid>
+                                            <Grid spacing={2} container sx={{ mt: 2 }}>
+                                                {[...barcodeSettings.keys()].map((key) => (
+                                                    <Grid size={{ xs: 12, sm: 6, md: 3 }} key={key}>
+                                                        <TextField
+                                                            fullWidth
+                                                            variant="outlined"
+                                                            label={key.replace(/_/g, " ").replace(/\b\w/g, (char) => char.toUpperCase())}
+                                                            name={key}
+                                                            value={barcodeSettings.get(key)}
+                                                            onChange={handleBarcodeFieldChange}
+                                                            size="small"
+                                                        />
+                                                    </Grid>
+                                                ))}
+                                            </Grid>
+                                            <Box sx={{ display: "flex", justifyContent: "flex-end", gap: 2, mt: 2 }}>
+                                                <Button
+                                                    type="submit"
+                                                    variant="outlined"
+                                                    size="large"
+                                                    color="success"
+                                                >
+                                                    UPDATE OPTIONS
+                                                </Button>
+                                            </Box>
+                                        </Paper>
+                                    </form>
+
+                                    <Box sx={{ width: "100%" }}>
+                                        <BarcodeTemplateEditor settings={settings} />
+                                    </Box>
+                                </Grid>
+                            </AccordionDetails>
+                        </Accordion>
                     </Box>
                 </TabPanel>
 

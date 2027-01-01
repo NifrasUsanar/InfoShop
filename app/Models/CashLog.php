@@ -27,6 +27,17 @@ class CashLog extends Model
     protected static function booted(): void
     {
         static::creating(function (CashLog $log) {
+            if (! $log->shift_id) {
+                $shift = \App\Models\Shift::activeForUser(
+                    $log->created_by ?: \Illuminate\Support\Facades\Auth::id(),
+                    $log->store_id ? (int) $log->store_id : null
+                );
+
+                if ($shift) {
+                    $log->shift_id = $shift->id;
+                }
+            }
+
             if (! $log->register_id) {
                 // A movement that arrived from a counter without a register
                 // has to stay unassigned rather than be guessed at.
@@ -85,6 +96,11 @@ class CashLog extends Model
         return $this->belongsTo(Register::class, 'register_id');
     }
 
+    public function shift()
+    {
+        return $this->belongsTo(Shift::class, 'shift_id');
+    }
+
     public function getActivitylogOptions(): LogOptions
     {
         return LogOptions::defaults()
@@ -108,6 +124,7 @@ class CashLog extends Model
         'description',
         'store_id',
         'register_id',
+        'shift_id',
         'created_by',
         // The id a counter gives the movement, so it goes up only once.
         'sync_id',

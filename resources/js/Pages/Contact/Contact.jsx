@@ -7,22 +7,19 @@ import Grid from '@mui/material/Grid';
 import { Button, Box, TextField, IconButton, Alert, AlertTitle, Tooltip, Menu, MenuItem, ListItemIcon, ListItemText, InputAdornment, Paper, Stack, Typography } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import SearchIcon from '@mui/icons-material/Search';
-import PrintIcon from "@mui/icons-material/Print";
-import HourglassTopIcon from '@mui/icons-material/HourglassTop';
+import { IconClock, IconCreditCard, IconDotsVertical, IconFileText, IconHourglass, IconStar, IconTrash } from "@tabler/icons-react";
 import { DataGrid } from '@mui/x-data-grid';
 import FormDialog from './Partial/FormDialog';
 import CustomPagination from '@/Components/CustomPagination';
 import DataGridContainer from '@/Components/DataGridContainer';
 import AddPaymentDialog from '@/Components/AddPaymentDialog';
 import PaymentsIcon from "@mui/icons-material/Payments";
-import DeleteIcon from '@mui/icons-material/HighlightOff';
-import MoreVertIcon from '@mui/icons-material/MoreVert';
-import PendingActionsIcon from '@mui/icons-material/PendingActions';
 import Swal from 'sweetalert2';
 
 import { useTheme } from "@mui/material/styles";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import MobileContactsList from './Partial/MobileContactsList';
+import LoyaltyDialog from './Partial/LoyaltyDialog';
 import { usePosMode } from '@/hooks/usePosMode';
 import { useCurrencyFormatter } from '@/lib/currencyFormatter';
 import { balanceMeaning, totalBalanceLabel } from '@/lib/contactBalance';
@@ -89,7 +86,7 @@ const columns = (handleRowClick, handleDelete, isClient, openMenu, type, formatC
                     aria-label="Contact actions"
                     onClick={(event) => openMenu(event.currentTarget, params.row)}
                 >
-                    <MoreVertIcon />
+                    <IconDotsVertical size={20} stroke={1.8} />
                 </IconButton>
             </Tooltip>
         ),
@@ -100,6 +97,8 @@ export default function Contact({ contacts, type, stores, total_balance }) {
     const [open, setOpen] = useState(false);
     const [selectedContact, setSelectedContact] = useState(null);
     const [paymentModalOpen, setPaymentModalOpen] = useState(false)
+    const [loyaltyOpen, setLoyaltyOpen] = useState(false)
+    const [loyaltyContact, setLoyaltyContact] = useState(null)
 
     const [dataContacts, setDataContacts] = useState(contacts);
     const [menuAnchor, setMenuAnchor] = useState(null);
@@ -225,7 +224,7 @@ export default function Contact({ contacts, type, stores, total_balance }) {
                             href={"/reports/" + menuContact.id + "/" + menuContact.type}
                             onClick={closeMenu}
                         >
-                            <ListItemIcon><PrintIcon sx={{ fontSize: 22, color: "primary.main" }} /></ListItemIcon>
+                            <ListItemIcon><IconFileText size={18} stroke={1.8} color="#1976d2" /></ListItemIcon>
                             <ListItemText>Report</ListItemText>
                         </MenuItem>,
                         menuContact.type === "customer" ? (
@@ -235,8 +234,22 @@ export default function Contact({ contacts, type, stores, total_balance }) {
                                 href={"/pending-sales-receipt/" + menuContact.id}
                                 onClick={closeMenu}
                             >
-                                <ListItemIcon><PendingActionsIcon sx={{ fontSize: 22, color: "warning.main" }} /></ListItemIcon>
+                                <ListItemIcon><IconHourglass size={18} stroke={1.8} color="#ed6c02" /></ListItemIcon>
                                 <ListItemText>Pending Receipt</ListItemText>
+                            </MenuItem>
+                        ) : null,
+                        menuContact.type === "customer" ? (
+                            <MenuItem
+                                key="loyalty"
+                                onClick={() => {
+                                    const contact = menuContact;
+                                    closeMenu();
+                                    setLoyaltyContact(contact);
+                                    setLoyaltyOpen(true);
+                                }}
+                            >
+                                <ListItemIcon><IconStar size={18} stroke={1.8} color="#ed6c02" /></ListItemIcon>
+                                <ListItemText>Loyalty Points</ListItemText>
                             </MenuItem>
                         ) : null,
                         <MenuItem
@@ -245,7 +258,7 @@ export default function Contact({ contacts, type, stores, total_balance }) {
                             href={`${basePath}?contact_id=${menuContact.id}&end_date=&query=&start_date=&status=pending&store=0`}
                             onClick={closeMenu}
                         >
-                            <ListItemIcon><HourglassTopIcon sx={{ fontSize: 22, color: "info.main" }} /></ListItemIcon>
+                            <ListItemIcon><IconClock size={18} stroke={1.8} color="#0288d1" /></ListItemIcon>
                             <ListItemText>Credit Sale</ListItemText>
                         </MenuItem>,
                         <MenuItem
@@ -254,7 +267,7 @@ export default function Contact({ contacts, type, stores, total_balance }) {
                             href={`/payments${basePath}?contact_id=${menuContact.id}&store=0`}
                             onClick={closeMenu}
                         >
-                            <ListItemIcon><PaymentsIcon sx={{ fontSize: 22, color: "success.main" }} /></ListItemIcon>
+                            <ListItemIcon><IconCreditCard size={18} stroke={1.8} color="#2e7d32" /></ListItemIcon>
                             <ListItemText>Payments</ListItemText>
                         </MenuItem>,
                         <MenuItem
@@ -266,7 +279,7 @@ export default function Contact({ contacts, type, stores, total_balance }) {
                             }}
                             sx={{ color: "error.main" }}
                         >
-                            <ListItemIcon sx={{ color: "error.main" }}><DeleteIcon sx={{ fontSize: 22, color: "error.main" }} /></ListItemIcon>
+                            <ListItemIcon sx={{ color: "error.main" }}><IconTrash size={18} stroke={1.8} /></ListItemIcon>
                             <ListItemText>Delete</ListItemText>
                         </MenuItem>,
                     ];
@@ -401,6 +414,12 @@ export default function Contact({ contacts, type, stores, total_balance }) {
                 is_customer={type === "customer" ? true : false}
                 stores={stores}
                 refreshTable={refreshContacts}
+            />
+            <LoyaltyDialog
+                open={loyaltyOpen}
+                onClose={() => setLoyaltyOpen(false)}
+                contact={loyaltyContact}
+                onChanged={() => refreshContacts(window.location.pathname)}
             />
         </AuthenticatedLayout>
     );

@@ -3,6 +3,7 @@ import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
 import { DatePicker } from "@mui/x-date-pickers/DatePicker";
 import "dayjs/locale/en-gb";
 import dayjs from "dayjs";
+import CalendarPickerIcon from "./CalendarPickerIcon";
 
 export default function MUIDatePicker({ name, label, value, onChange, format = "DD/MM/YYYY", returnFormat = "YYYY-MM-DD", size = "medium" }) {
     const parsed = value
@@ -18,6 +19,7 @@ export default function MUIDatePicker({ name, label, value, onChange, format = "
                     className="w-full"
                     format={format}
                     size={size}
+                    slots={{ openPickerIcon: CalendarPickerIcon }}
                     slotProps={{
                         textField: {
                             size: size,

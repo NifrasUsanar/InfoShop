@@ -14,10 +14,14 @@ import {
     useTheme,
 } from "@mui/material";
 import { styled } from "@mui/material/styles";
-import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
-import GridOnIcon from "@mui/icons-material/GridOn";
-import HomeIcon from "@mui/icons-material/Home";
-import TableChartIcon from "@mui/icons-material/TableChart";
+import {
+    IconChevronLeft,
+    IconClock,
+    IconHome,
+    IconLayoutGrid,
+    IconTable,
+} from "@tabler/icons-react";
+import axios from "axios";
 
 import CartItems from "./Partial/CartItem";
 import CartSummary from "./Partial/CartSummary";
@@ -32,6 +36,7 @@ import { SalesProvider } from "@/Context/SalesContext";
 import { useLocalStorage } from "@/hooks/useLocalStorage";
 import { useEditSaleCartSnapshot } from "@/hooks/useEditSaleCartSnapshot";
 import CartItemsTop from "./Partial/CartItemsTop";
+import OpenShiftDialog from "@/Components/OpenShiftDialog";
 import Swal from "sweetalert2";
 
 const drawerWidth = 530;
@@ -62,8 +67,9 @@ function EditSaleCartLoader() {
     return null;
 }
 
-function POS({ products, customers, return_sale, categories, edit_sale, sale_data, default_charges, all_collections, register, registers }) {
+function POS({ products, customers, return_sale, categories, edit_sale, sale_data, default_charges, all_collections, register, registers, currentStore, currentStoreId, shift }) {
     const cartType = edit_sale ? 'sale_edit_cart' : (return_sale ? 'sales_return_cart' : 'sales_cart');
+    const shiftRequired = Boolean(shift?.requires_shift && !shift?.active);
     const [mobileOpen, setMobileOpen] = useState(false);
     const [isClosing, setIsClosing] = useState(false);
     const [dataProducts, setDataProducts] = useState(products);
@@ -112,7 +118,7 @@ function POS({ products, customers, return_sale, categories, edit_sale, sale_dat
     }, [cartType])
 
     useEffect(() => {
-        if (edit_sale && !sale_data.cart_snapshot) {
+        if (edit_sale && !sale_data?.cart_snapshot) {
             Swal.fire({
                 title: 'Only recent sales can be edited',
                 text: 'Please select a recent sale to edit',
@@ -125,7 +131,7 @@ function POS({ products, customers, return_sale, categories, edit_sale, sale_dat
                 router.get("/sales")
             })
         }
-    })
+    }, [edit_sale, sale_data?.cart_snapshot])
 
 
     // useEffect(() => {
@@ -296,7 +302,23 @@ function POS({ products, customers, return_sale, categories, edit_sale, sale_dat
                                 }}
                                 type="button"
                             >
-                                {isTableLayout ? <GridOnIcon /> : <TableChartIcon />}
+                                {isTableLayout ? (
+                                    <IconLayoutGrid size={24} stroke={1.8} />
+                                ) : (
+                                    <IconTable size={24} stroke={1.8} />
+                                )}
+                            </IconButton>
+                        </Tooltip>
+
+                        <Tooltip title={shift?.active ? "Shift open. Manage shifts" : "Shifts"}>
+                            <IconButton
+                                component={Link}
+                                href="/shifts"
+                                aria-label="Shifts"
+                                color="inherit"
+                                sx={{ ml: 0, p: "10px" }}
+                            >
+                                <IconClock size={24} stroke={1.8} />
                             </IconButton>
                         </Tooltip>
 
@@ -314,7 +336,7 @@ function POS({ products, customers, return_sale, categories, edit_sale, sale_dat
                                 },
                             }}
                         >
-                            <HomeIcon />
+                            <IconHome size={24} stroke={1.8} />
                         </IconButton>
 
                     </Toolbar>
@@ -366,7 +388,7 @@ function POS({ products, customers, return_sale, categories, edit_sale, sale_dat
                                 <DrawerHeader>
                                     <CartItemsTop customers={customers} />
                                     <IconButton onClick={handleDrawerClose}>
-                                        <ChevronLeftIcon />
+                                        <IconChevronLeft size={22} stroke={1.8} />
                                     </IconButton>
                                 </DrawerHeader>
                                 {drawer}
@@ -392,6 +414,13 @@ function POS({ products, customers, return_sale, categories, edit_sale, sale_dat
                 )}
             </Box>
 
+            <OpenShiftDialog
+                open={shiftRequired}
+                required
+                currentStoreId={currentStoreId}
+                storeName={currentStore}
+                registers={registers}
+            />
         </SalesProvider>
     );
 }

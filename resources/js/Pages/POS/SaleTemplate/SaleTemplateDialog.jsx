@@ -5,7 +5,7 @@ import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
 import { IconButton, TextField,  Grid, } from "@mui/material";
-import CloseIcon from "@mui/icons-material/Close";
+import { IconX } from "@tabler/icons-react";
 import { usePage } from "@inertiajs/react";
 import axios from "axios";
 import Swal from "sweetalert2";
@@ -87,7 +87,7 @@ export default function SaleTemplateDialog({open, setOpen}) {
                         color: theme.palette.grey[500],
                     })}
                 >
-                    <CloseIcon />
+                    <IconX size={20} stroke={1.8} />
                 </IconButton>
                 <DialogContent>
                     <Grid container spacing={2}>

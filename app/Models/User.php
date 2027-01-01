@@ -72,6 +72,24 @@ class User extends Authenticatable
     const ROLE_USER = 'user';
 
     /**
+     * Does any role of this user require an open shift before selling?
+     */
+    public function requiresOpenShift(): bool
+    {
+        if ($this->roles()->where('requires_open_shift', true)->exists()) {
+            return true;
+        }
+
+        if (! empty($this->user_role)) {
+            return (bool) \Spatie\Permission\Models\Role::where('name', $this->user_role)
+                ->where('requires_open_shift', true)
+                ->exists();
+        }
+
+        return false;
+    }
+
+    /**
      * The id of the local admin of a counter.
      *
      * A counter that has not reached its master yet has nobody to sign in as,

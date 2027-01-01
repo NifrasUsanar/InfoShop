@@ -572,6 +572,37 @@ export function ReceiptDisplay({
                                         </TableRow>
                                     )}
 
+                                    {parseFloat(sale.loyalty_points_redeemed || 0) > 0 && (
+                                        <TableRow
+                                            sx={{ border: "none" }}
+                                            className="receipt-summary-row"
+                                        >
+                                            <TableCell
+                                                sx={styles.receiptSummaryText}
+                                                colSpan={4}
+                                                align="right"
+                                            >
+                                                <Typography
+                                                    sx={styles.receiptSummaryTyp}
+                                                    color="black"
+                                                >
+                                                    Loyalty Points ({Number(sale.loyalty_points_redeemed)} pts):
+                                                </Typography>
+                                            </TableCell>
+                                            <TableCell
+                                                sx={styles.receiptSummaryText}
+                                                align="right"
+                                            >
+                                                <Typography
+                                                    sx={styles.receiptSummaryTyp}
+                                                    color="black"
+                                                >
+                                                    -{formatCurrency(sale.loyalty_discount)}
+                                                </Typography>
+                                            </TableCell>
+                                        </TableRow>
+                                    )}
+
                                     <TableRow
                                         sx={{ border: "none" }}
                                         className="receipt-summary-row"
@@ -596,7 +627,7 @@ export function ReceiptDisplay({
                                                 sx={styles.receiptSummaryTyp}
                                                 color="black"
                                             >
-                                                {formatCurrency(productLineTotal - parseFloat(sale.discount))}
+                                                {formatCurrency(productLineTotal - parseFloat(sale.discount) - parseFloat(sale.loyalty_discount || 0))}
                                             </Typography>
                                         </TableCell>
                                     </TableRow>
@@ -696,6 +727,36 @@ export function ReceiptDisplay({
                                             </Typography>
                                         </TableCell>
                                     </TableRow>
+                                    {parseFloat(sale.loyalty_points_earned || 0) > 0 && (
+                                        <TableRow
+                                            sx={{ border: "none" }}
+                                            className="receipt-summary-row"
+                                        >
+                                            <TableCell
+                                                sx={styles.receiptSummaryText}
+                                                colSpan={4}
+                                                align="right"
+                                            >
+                                                <Typography
+                                                    sx={styles.receiptSummaryTyp}
+                                                    color="black"
+                                                >
+                                                    Points earned:
+                                                </Typography>
+                                            </TableCell>
+                                            <TableCell
+                                                sx={styles.receiptSummaryText}
+                                                align="right"
+                                            >
+                                                <Typography
+                                                    sx={styles.receiptSummaryTyp}
+                                                    color="black"
+                                                >
+                                                    {Number(sale.loyalty_points_earned)}
+                                                </Typography>
+                                            </TableCell>
+                                        </TableRow>
+                                    )}
                                     <TableRow
                                         sx={{ border: "none" }}
                                         className="receipt-summary-row"

@@ -66,6 +66,10 @@ class Transaction extends Model
                 $transactionType = 'cash_in';
             }
 
+            // A sale pushed from a counter already carries its shift. Carry it
+            // onto the cash movement too so the master shift report matches.
+            $shiftId = \App\Models\Sale::whereKey($this->sales_id)->value('shift_id');
+
             // Create the cash log entry using the values from the transaction
             CashLog::create([
                 'transaction_date' => $this->transaction_date,  // Use transaction_date as transaction_date
@@ -76,6 +80,7 @@ class Transaction extends Model
                 'source' => 'sales',  // Source is 'transactions'
                 'description' => $description,  // Set description based on the transaction type
                 'store_id' => $this->store_id,  // Store ID from transaction
+                'shift_id' => $shiftId,
             ]);
         }
     }

@@ -3,6 +3,8 @@ import { Head, usePage } from '@inertiajs/react';
 import { Box, Button, CircularProgress } from '@mui/material';
 import { Printer } from 'lucide-react';
 import BarcodePreview from '@/Components/BarcodePreview';
+import BarcodeLabelRenderer from '@/designer/renderers/BarcodeLabelRenderer';
+import { normalizeBarcodeTemplate } from '@/lib/barcodeTemplate';
 
 export default function ProductBarcodeV2({ product }) {
     const [barcodeSettings, setBarcodeSettings] = useState({
@@ -12,6 +14,7 @@ export default function ProductBarcodeV2({ product }) {
         fontSize: 14,
     });
     const [template, setTemplate] = useState('');
+    const [designerTemplate, setDesignerTemplate] = useState(null);
     const [loading, setLoading] = useState(true);
     const shop_name = usePage().props.settings.shop_name;
 
@@ -22,6 +25,11 @@ export default function ProductBarcodeV2({ product }) {
                 const response = await fetch('/api/barcode-template');
                 const data = await response.json();
                 setTemplate(data.template || '');
+                setDesignerTemplate(
+                    data.designer_template
+                        ? normalizeBarcodeTemplate(data.designer_template)
+                        : null
+                );
                 if (data.barcode_settings) {
                     setBarcodeSettings(data.barcode_settings);
                 }
@@ -95,14 +103,21 @@ export default function ProductBarcodeV2({ product }) {
                         },
                     }}
                 >
-                    <BarcodePreview
-                        template={template}
-                        barcodeSettings={barcodeSettings}
-                        templateData={templateData}
-                        maxHeight="none"
-                        maxWidth="400px"
-                        isPrint={true}
-                    />
+                    {designerTemplate ? (
+                        <BarcodeLabelRenderer
+                            template={designerTemplate}
+                            data={templateData}
+                        />
+                    ) : (
+                        <BarcodePreview
+                            template={template}
+                            barcodeSettings={barcodeSettings}
+                            templateData={templateData}
+                            maxHeight="none"
+                            maxWidth="400px"
+                            isPrint={true}
+                        />
+                    )}
                 </Box>
             </Box>
         </>

@@ -17,12 +17,15 @@ import {
 import dayjs from "dayjs";
 import { Card, CardContent } from "@/Components/ui/card"
 
-import AccountBalanceWalletIcon from "@mui/icons-material/AccountBalanceWallet";
-import PaidIcon from "@mui/icons-material/Paid";
-import PaymentsIcon from "@mui/icons-material/Payments";
-import RefreshIcon from "@mui/icons-material/Refresh";
-import BuildIcon from "@mui/icons-material/Build";
-import ShoppingCartCheckoutIcon from '@mui/icons-material/ShoppingCartCheckout';
+import {
+    IconCashBanknoteFilled,
+    IconDatabaseFilled,
+    IconReceipt2Filled,
+    IconReceiptFilled,
+    IconRefresh,
+    IconShoppingCartFilled,
+    IconToolFilled,
+} from "@tabler/icons-react";
 import axios, { Axios } from "axios";
 import numeral from "numeral";
 
@@ -31,7 +34,6 @@ import { SalesChart } from "./Partials/SalesChart";
 import { OverViewCards } from "./Partials/OverViewCards";
 import { DatePicker } from "@mui/x-date-pickers";
 import DateRangeFilter from "@/Components/ui/DateRangeFilter";
-import { DatabaseBackup } from "lucide-react";
 
 export default function Dashboard({ data, logo, version, store_name }) {
     const auth = usePage().props.auth.user;
@@ -155,7 +157,7 @@ export default function Dashboard({ data, logo, version, store_name }) {
                                         >
                                             <ListItemButton>
                                                 <ListItemIcon>
-                                                    <PaidIcon />
+                                                    <IconReceiptFilled size={22} />
                                                 </ListItemIcon>
                                                 <ListItemText primary="Sales" />
                                             </ListItemButton>
@@ -170,7 +172,7 @@ export default function Dashboard({ data, logo, version, store_name }) {
                                         >
                                             <ListItemButton>
                                                 <ListItemIcon>
-                                                    <PaymentsIcon />
+                                                    <IconCashBanknoteFilled size={22} />
                                                 </ListItemIcon>
                                                 <ListItemText primary="Cash" />
                                             </ListItemButton>
@@ -187,7 +189,7 @@ export default function Dashboard({ data, logo, version, store_name }) {
                                                 >
                                                     <ListItemButton>
                                                         <ListItemIcon>
-                                                            <ShoppingCartCheckoutIcon />
+                                                            <IconShoppingCartFilled size={22} />
                                                         </ListItemIcon>
                                                         <ListItemText primary="Inventory Purchase" />
                                                     </ListItemButton>
@@ -204,7 +206,7 @@ export default function Dashboard({ data, logo, version, store_name }) {
                                         >
                                             <ListItemButton>
                                                 <ListItemIcon>
-                                                    <AccountBalanceWalletIcon />
+                                                    <IconReceipt2Filled size={22} />
                                                 </ListItemIcon>
                                                 <ListItemText primary="Expenses" />
                                             </ListItemButton>
@@ -239,21 +241,21 @@ export default function Dashboard({ data, logo, version, store_name }) {
                     <Grid>
                         <a href="/clear-cache" title="Refresh cache">
                             <IconButton>
-                                <RefreshIcon />
+                                <IconRefresh size={22} />
                             </IconButton>
                         </a>
                     </Grid>
                     <Grid>
                         <a href="/backup-now" title="Backup now" target="_blank">
                             <IconButton>
-                                <DatabaseBackup />
+                                <IconDatabaseFilled size={22} />
                             </IconButton>
                         </a>
                     </Grid>
                     <Grid>
                         <a href="/maintenance" title="Maintenance">
                             <IconButton>
-                                <BuildIcon />
+                                <IconToolFilled size={22} />
                             </IconButton>
                         </a>
                     </Grid>

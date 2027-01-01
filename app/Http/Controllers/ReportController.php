@@ -30,8 +30,25 @@ class ReportController extends Controller
         $transaction_date = $request->only(['transaction_date']);
         $user = $request->user;
         $store_id = $request->store_id;
+        $shift_id = $request->input('shift_id', 'All');
+        $isAdmin = in_array(Auth::user()->user_role, ['admin', 'super-admin'], true);
 
         if (empty($transaction_date)) $transaction_date = Carbon::today()->toDateString();
+        if (is_array($transaction_date)) {
+            $transaction_date = $transaction_date['transaction_date'] ?? Carbon::today()->toDateString();
+        }
+
+        // The page shows the signed-in cashier and their store for non-admin
+        // users. Apply those defaults on the first load too, so the list of
+        // shifts in the dropdown matches the report it is filtering.
+        if (! $isAdmin) {
+            if ($user === null || $user === '') {
+                $user = Auth::id();
+            }
+            if ($store_id === null || $store_id === '') {
+                $store_id = Auth::user()->store_id;
+            }
+        }
 
         $stores = Store::forCurrentUser()->select('id', 'name')->get();
         if (Auth::user()->user_role !== 'admin' && Auth::user()->user_role !== 'super-admin') {
@@ -89,8 +106,26 @@ class ReportController extends Controller
             }
         }
 
+        if ($shift_id !== 'All' && $shift_id !== null && $shift_id !== '') {
+            $cashLogs = $cashLogs->where('cash_logs.shift_id', $shift_id);
+        }
 
         $cashLogs = $cashLogs->get();
+
+        $shifts = \App\Models\Shift::with(['user:id,name', 'register:id,register_no,label,code'])
+            ->whereDate('opened_at', $transaction_date)
+            ->when($store_id && $store_id !== 'All', fn ($q) => $q->where('store_id', $store_id))
+            ->when($user && $user !== 'All', fn ($q) => $q->where('user_id', $user))
+            ->orderBy('opened_at')
+            ->get()
+            ->map(fn ($shift) => [
+                'id' => $shift->id,
+                'label' => ($shift->user?->name ?? 'Cashier')
+                    .' · '.($shift->opened_at?->format('h:i A') ?? '')
+                    .' · '.($shift->status === 'open' ? 'Open' : 'Closed')
+                    .($shift->register ? ' · '.$shift->register->invoiceCode() : ''),
+            ])
+            ->values();
 
         $registers = Register::query()
             ->where(function ($query) use ($stores) {
@@ -114,6 +149,7 @@ class ReportController extends Controller
             'logs' => $cashLogs,
             'users' => $users,
             'registers' => $registers,
+            'shifts' => $shifts,
             'pageLabel' => 'Daily Cash Report',
         ]);
     }
@@ -191,7 +227,10 @@ class ReportController extends Controller
     {
         $start_date = $request->input('start_date', Carbon::now()->toDateString());
         $end_date = $request->input('end_date', Carbon::today()->toDateString());
-        $store_id = $request->input('store');
+        $store_id = $request->input('store', 'All');
+        if ($store_id === null || $store_id === '') {
+            $store_id = 'All';
+        }
 
         // Filter Sales within the specified date range
         $salesQuery = Sale::with(['transactions' => function ($query) use ($start_date, $end_date) {
@@ -218,6 +257,7 @@ class ReportController extends Controller
             $report[] = [
                 'date' => $sale->sale_date,
                 'description' => "Sale #{$sale->invoice_number}",
+                'type' => 'sale',
                 'receivable' => $sale->total_amount,
                 'settled' => 0, // To be calculated based on transactions
                 'profit' => $sale->profit_amount,
@@ -230,6 +270,7 @@ class ReportController extends Controller
                 $report[] = [
                     'date' => $transaction->transaction_date,
                     'description' => $transactionDescription,
+                    'type' => 'payment',
                     'receivable' => 0, // Transactions don’t affect receivables
                     'settled' => $transaction->amount, // Amount settled in the transaction
                     'profit' => 0, // Transactions don’t affect profit directly
@@ -248,6 +289,11 @@ class ReportController extends Controller
         return Inertia::render('Report/SalesReport', [
             'stores' => $stores,
             'report' => $report,
+            'filters' => [
+                'start_date' => $start_date,
+                'end_date' => $end_date,
+                'store' => $store_id,
+            ],
             'pageLabel' => 'Sales Report',
         ]);
     }
@@ -516,7 +562,10 @@ class ReportController extends Controller
             'contacts.name as contact_name',
             'total_amount',
             'discount',
-            DB::raw(($type === 'sale') ? 'sales.sale_date as date' : 'purchases.purchase_date as date')
+            DB::raw(($type === 'sale') ? 'sales.invoice_number as reference' : 'purchases.reference_no as reference'),
+            DB::raw(($type === 'sale') ? 'sales.status as status' : 'purchases.status as status'),
+            DB::raw(($type === 'sale') ? 'sales.sale_date as date' : 'purchases.purchase_date as date'),
+            DB::raw(($type === 'sale') ? 'sales.created_at as created_at' : 'purchases.created_at as created_at')
         );
         $detailsQuery = $detailsQuery->leftJoin('contacts', ($type === 'sale') ? 'sales.contact_id' : 'purchases.contact_id', '=', 'contacts.id');
         $detailsQuery = $detailsQuery->where(($type === 'sale') ? 'sales.id' : 'purchases.id', $transaction_id);
@@ -568,10 +617,87 @@ class ReportController extends Controller
         $report['cash_purchase'] = PurchaseTransaction::StoreId($store_id)->DateFilter($start_date, $end_date)->where('payment_method', 'cash')->sum('amount');
         $report['salary_expense'] = SalaryRecord::StoreId($store_id)->DateFilter($start_date, $end_date)->sum('net_salary');
         $report['total_expenses'] += $report['salary_expense'];
+
         return Inertia::render('Report/SummaryReport', [
             'pageLabel' => 'Summary Report',
             'stores' => $stores,
             'report' => $report,
+            'trend' => $this->buildDailyTrend($store_id, $start_date, $end_date),
         ]);
+    }
+
+    /**
+     * Daily sales, gross profit and expenses for the summary report's trend chart.
+     *
+     * Expenses combine operating expenses and salary records, matching how
+     * total_expenses is calculated above. When the selected period is known the
+     * days without activity are filled with zeros so the line does not jump
+     * across gaps.
+     */
+    private function buildDailyTrend($storeId, $startDate, $endDate): array
+    {
+        $dayKey = fn ($row) => Carbon::parse($row->day)->toDateString();
+
+        $salesByDay = Sale::StoreId($storeId)
+            ->DateFilter($startDate, $endDate)
+            ->selectRaw('DATE(sale_date) as day, SUM(total_amount) as sales, SUM(profit_amount) as profit')
+            ->groupBy('day')
+            ->get()
+            ->keyBy($dayKey);
+
+        $expensesByDay = Expense::StoreId($storeId)
+            ->DateFilter($startDate, $endDate)
+            ->selectRaw('DATE(expense_date) as day, SUM(amount) as total')
+            ->groupBy('day')
+            ->get()
+            ->keyBy($dayKey);
+
+        $salaryByDay = SalaryRecord::StoreId($storeId)
+            ->DateFilter($startDate, $endDate)
+            ->selectRaw('DATE(salary_date) as day, SUM(net_salary) as total')
+            ->groupBy('day')
+            ->get()
+            ->keyBy($dayKey);
+
+        $days = collect();
+
+        if (! empty($startDate) && ! empty($endDate)) {
+            $start = Carbon::parse($startDate)->startOfDay();
+            $end = Carbon::parse($endDate)->startOfDay();
+
+            if ($start->gt($end)) {
+                [$start, $end] = [$end, $start];
+            }
+
+            // A year of daily points is plenty for a line chart. Longer
+            // ranges fall back to the days that actually have activity.
+            if ($start->diffInDays($end) <= 366) {
+                for ($date = $start->copy(); $date->lte($end); $date->addDay()) {
+                    $days->push($date->toDateString());
+                }
+            }
+        }
+
+        if ($days->isEmpty()) {
+            $days = $salesByDay->keys()
+                ->merge($expensesByDay->keys())
+                ->merge($salaryByDay->keys())
+                ->unique()
+                ->sort()
+                ->values();
+        }
+
+        return $days->map(function ($day) use ($salesByDay, $expensesByDay, $salaryByDay) {
+            $sale = $salesByDay->get($day);
+            $expenses = (float) ($expensesByDay->get($day)->total ?? 0)
+                + (float) ($salaryByDay->get($day)->total ?? 0);
+
+            return [
+                'date' => $day,
+                'sales' => (float) ($sale->sales ?? 0),
+                'profit' => (float) ($sale->profit ?? 0),
+                'expenses' => round($expenses, 2),
+            ];
+        })->values()->all();
     }
 }

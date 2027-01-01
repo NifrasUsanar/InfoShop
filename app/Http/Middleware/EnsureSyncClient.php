@@ -91,7 +91,10 @@ class EnsureSyncClient
         // What the counter comes for: the data of the shop, or its own sales.
         if (str_starts_with($path, 'api/sync/sales')
             || str_starts_with($path, 'api/sync/contacts')
-            || str_starts_with($path, 'api/sync/cash-logs')) {
+            || str_starts_with($path, 'api/sync/cash-logs')
+            || str_starts_with($path, 'api/sync/shifts')
+            || str_starts_with($path, 'api/sync/held-carts')
+            || str_starts_with($path, 'api/sync/loyalty-transactions')) {
             $times['last_push_at'] = now();
         } elseif (str_starts_with($path, 'api/sync/changes')
             || str_starts_with($path, 'api/sync/files')

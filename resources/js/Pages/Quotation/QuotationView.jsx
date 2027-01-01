@@ -7,7 +7,7 @@ import Swal from 'sweetalert2';
 import Alpine from 'alpinejs';
 import numeral from 'numeral';
 import Mustache from 'mustache';
-const QuotationView = ({ quotation, template }) => {
+const QuotationView = ({ quotation, template, shop_name, shop_logo }) => {
     const [renderedTemplate, setRenderedTemplate] = useState('');
 
     useEffect(() => {
@@ -15,7 +15,11 @@ const QuotationView = ({ quotation, template }) => {
             try {
                 // e.g. {{quotation.name}} will render "Sample Quotation"
                 // e.g. {{#quotation.items}}<p>{{name}}: {{price}}</p>{{/quotation.items}}
-                const renderedTemplate = Mustache.render(template, {quotation:quotation});
+                const renderedTemplate = Mustache.render(template, {
+                    quotation: quotation,
+                    shop_name: shop_name,
+                    shop_logo: shop_logo,
+                });
                 setRenderedTemplate(renderedTemplate);
                 if (!window.Alpine || !window.Alpine.version) {
                     window.Alpine = Alpine
@@ -27,7 +31,7 @@ const QuotationView = ({ quotation, template }) => {
             }
         };
         renderTemplate();
-    }, [quotation.template]);
+    }, [quotation, template]);
 
     return (
         <>

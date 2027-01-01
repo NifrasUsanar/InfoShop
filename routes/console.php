@@ -10,6 +10,9 @@ Artisan::command('inspire', function () {
 
 Schedule::command('activitylog:clean --days=90')->dailyAt('02:00');
 
+// Loyalty batches earn an expiry date when they are awarded.
+Schedule::command('loyalty:expire-points')->dailyAt('02:30');
+
 // A counter pulls from its master and pushes its sales up. The command decides
 // by itself when the next round is due, so the interval the counter was
 // configured with is the one that counts.

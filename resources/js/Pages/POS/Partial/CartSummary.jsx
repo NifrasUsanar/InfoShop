@@ -3,8 +3,7 @@ import List from "@mui/material/List";
 import { ListItem, TextField, Divider, Typography, Button, Box, IconButton, Dialog, DialogTitle, DialogContent, DialogActions, MenuItem } from "@mui/material";
 import ListItemText from "@mui/material/ListItemText";
 import { useSales as useCart } from '@/Context/SalesContext';
-import AddIcon from "@mui/icons-material/Add";
-import DeleteIcon from "@mui/icons-material/Delete";
+import { IconPlus, IconTrash } from "@tabler/icons-react";
 import axios from "axios";
 import { useCurrencyFormatter } from '@/lib/currencyFormatter';
 import { useCurrencyStore } from '@/stores/currencyStore';
@@ -129,7 +128,7 @@ export default function CartSummary() {
                                         onClick={() => handleRemoveCharge(charge.id)}
                                         color="error"
                                     >
-                                        <DeleteIcon sx={{ fontSize: "1rem" }} />
+                                        <IconTrash size={16} stroke={1.8} />
                                     </IconButton>
                                 </Box>
                             </Box>
@@ -146,7 +145,7 @@ export default function CartSummary() {
                         variant="outlined"
                         color="success"
                         size="small"
-                        startIcon={<AddIcon />}
+                        startIcon={<IconPlus size={18} stroke={1.8} />}
                         onClick={() => setOpenChargesDialog(true)}
                         fullWidth
                     >

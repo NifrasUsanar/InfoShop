@@ -15,8 +15,7 @@ import {
     TextField,
 } from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
-import VisibilityIcon from '@mui/icons-material/Visibility';
-import DeleteIcon from '@mui/icons-material/HighlightOff';
+import { IconEye, IconTrash } from '@tabler/icons-react';
 import dayjs from "dayjs";
 import numeral from "numeral";
 import axios from "axios";
@@ -88,14 +87,14 @@ const columns = (handleRowClick, canDelete) => [
                     color="primary"
                     onClick={() => handleRowClick(params.row, "view_details")}
                 >
-                    <VisibilityIcon />
+                    <IconEye size={19} stroke={1.8} />
                 </IconButton>
                 {canDelete && (
                     <IconButton
                         color="error"
                         onClick={() => handleRowClick(params.row, "delete")}
                     >
-                        <DeleteIcon />
+                        <IconTrash size={19} stroke={1.8} />
                     </IconButton>
                 )}
             </>

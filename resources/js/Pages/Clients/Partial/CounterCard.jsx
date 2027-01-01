@@ -250,7 +250,7 @@ export default function CounterCard({
                     )}
                 </Fact>
 
-                <Fact label="Invoices">
+                <Fact label="Invoice series">
                     <Typography variant="body2" sx={{ fontVariantNumeric: "tabular-nums" }}>
                         Series #{till.register_no}
                     </Typography>

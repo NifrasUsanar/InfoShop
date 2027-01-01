@@ -13,7 +13,7 @@ import {
     IconButton
 } from "@mui/material";
 import dayjs from "dayjs";
-import HighlightOffIcon from '@mui/icons-material/HighlightOff';
+import { IconTrash } from '@tabler/icons-react';
 import Swal from "sweetalert2";
 import { useCurrencyFormatter } from '@/lib/currencyFormatter';
 
@@ -84,7 +84,7 @@ const columns = (handleRowClick, formatCurrency) => [
             return (
                 <>
                     <IconButton disabled={params.row.payment_method === 'Credit' || params.row.parent_id !== null} color="error" onClick={() => handleRowClick('delete', params.row.id)}>
-                        <HighlightOffIcon sx={{ fontSize: 22 }} />
+                        <IconTrash size={19} stroke={1.8} />
                     </IconButton>
                 </>
             )

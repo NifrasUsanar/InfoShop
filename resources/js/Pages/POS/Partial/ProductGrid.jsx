@@ -7,8 +7,7 @@ import {
     Typography,
     Link as MuiLink,
 } from "@mui/material";
-import HomeIcon from "@mui/icons-material/Home";
-import { Folder, FolderOpen } from "lucide-react";
+import { IconFolder, IconFolderOpen, IconHome } from "@tabler/icons-react";
 
 import ProductItem from "./ProductItem";
 import CollectionItem from "./CollectionItem";
@@ -65,7 +64,7 @@ export default function ProductGrid({
                             }}
                             sx={{ cursor: 'pointer', color: 'primary.main', display: 'flex', alignItems: 'center', gap: 0.5 }}
                         >
-                            <HomeIcon sx={{ fontSize: '18px' }} />
+                            <IconHome size={18} stroke={1.8} />
                             Home
                         </MuiLink>
                         {selectedCollection.parent_id && (
@@ -81,12 +80,12 @@ export default function ProductGrid({
                                 }}
                                 sx={{ cursor: 'pointer', color: 'primary.main', display: 'flex', alignItems: 'center', gap: 0.5 }}
                             >
-                                <Folder size={18} />
+                                <IconFolder size={18} stroke={1.8} />
                                 {all_collections?.find(c => c.id === selectedCollection.parent_id)?.name}
                             </MuiLink>
                         )}
                         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, color: 'text.primary', fontWeight: 'bold' }}>
-                            <FolderOpen size={18} />
+                            <IconFolderOpen size={18} stroke={1.8} />
                             {selectedCollection.name}
                         </Box>
                     </Breadcrumbs>

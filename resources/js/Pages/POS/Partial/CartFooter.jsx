@@ -1,18 +1,20 @@
 import React, { useContext, useEffect, useState } from "react";
 import Button from "@mui/material/Button";
-import BackHandIcon from "@mui/icons-material/BackHand";
-import DeleteForeverIcon from "@mui/icons-material/DeleteForever";
-import AddCardIcon from "@mui/icons-material/AddCard";
-import ShoppingCartIcon from "@mui/icons-material/ShoppingCart";
-import ReceiptIcon from '@mui/icons-material/Receipt';
+import {
+    IconCreditCard,
+    IconDotsVertical,
+    IconFolder,
+    IconHandStop,
+    IconReceipt,
+    IconShoppingCart,
+    IconTrash,
+} from "@tabler/icons-react";
 import Grid from "@mui/material/Grid";
 
 import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
 import Divider from '@mui/material/Divider';
-import MoreVertIcon from '@mui/icons-material/MoreVert';
 import { useTheme, useMediaQuery } from '@mui/material';
-import { FolderCopy } from "@mui/icons-material";
 import { styled, alpha } from '@mui/material/styles';
 
 import { useSales as useCart } from "@/Context/SalesContext";
@@ -55,10 +57,10 @@ const StyledMenu = styled((props) => (
             padding: '4px 0',
         },
         '& .MuiMenuItem-root': {
-            '& .MuiSvgIcon-root': {
-                fontSize: 18,
+            gap: theme.spacing(1.5),
+            '& svg': {
+                flexShrink: 0,
                 color: theme.palette.text.secondary,
-                marginRight: theme.spacing(1.5),
             },
             '&:active': {
                 backgroundColor: alpha(
@@ -100,12 +102,32 @@ export default function CartFooter() {
         handleClose();
         Swal.fire({
             title: "Do you want to hold this cart?",
+            input: "text",
+            inputLabel: "Note (optional)",
+            inputPlaceholder: "Customer name, table or reminder",
             showDenyButton: true,
             confirmButtonText: "YES",
             denyButtonText: `NO`,
-        }).then((result) => {
+        }).then(async (result) => {
             if (result.isConfirmed) {
-                holdCart();
+                try {
+                    await holdCart({
+                        contact_id: selectedCustomer?.id ?? null,
+                        note: result.value || null,
+                    });
+                    Swal.fire({
+                        title: "Cart held",
+                        icon: "success",
+                        showConfirmButton: false,
+                        timer: 1500,
+                    });
+                } catch (error) {
+                    Swal.fire({
+                        title: "Could not hold cart",
+                        text: error?.response?.data?.message || "Please try again.",
+                        icon: "error",
+                    });
+                }
             }
         });
     };
@@ -135,7 +157,7 @@ export default function CartFooter() {
                         <Button
                             variant="contained"
                             color="error"
-                            endIcon={<DeleteForeverIcon />}
+                            endIcon={<IconTrash size={18} stroke={1.8} />}
                             disabled={
                                 cartState.length === 0 || selectedCustomer === null
                             }
@@ -159,7 +181,7 @@ export default function CartFooter() {
                         fullWidth
                         disableElevation
                         onClick={handleClick}
-                        endIcon={<MoreVertIcon />}
+                        endIcon={<IconDotsVertical size={18} stroke={1.8} />}
                         sx={{
                             bgcolor: "#1A2027",
                             '&:hover': {
@@ -186,7 +208,7 @@ export default function CartFooter() {
                                     disabled={cartState.length === 0 || selectedCustomer === null || return_sale}
                                     onClick={onCartEmpty}
                                 >
-                                    <DeleteForeverIcon />
+                                    <IconTrash size={18} stroke={1.8} />
                                     EMPTY
                                 </MenuItem>
                                 <MenuItem
@@ -197,7 +219,7 @@ export default function CartFooter() {
                                         handleClose();
                                     }}
                                 >
-                                    <AddCardIcon />
+                                    <IconCreditCard size={18} stroke={1.8} />
                                     PAYMENT
                                 </MenuItem>
                             </div>
@@ -206,16 +228,16 @@ export default function CartFooter() {
                         <MenuItem disableRipple disabled={
                             cartState.length === 0 || selectedCustomer === null || return_sale
                         } onClick={onCartHold} sx={{ width: '100%' }}>
-                            <BackHandIcon />
+                            <IconHandStop size={18} stroke={1.8} />
                             HOLD
                         </MenuItem>
                         <MenuItem disableRipple onClick={() => { setHeldModalOpen(true); handleClose(); }} disabled={return_sale}>
-                            <ShoppingCartIcon />
+                            <IconShoppingCart size={18} stroke={1.8} />
                             HOLD ITEMS
                         </MenuItem>
                         <Divider sx={{ my: 0.5 }} />
                         <MenuItem disabled={cartState.length === 0} onClick={() => { setSaleTemplateModalOpen(true); handleClose(); }}>
-                            <FolderCopy />
+                            <IconFolder size={18} stroke={1.8} />
                             GROUP ITEMS
                         </MenuItem>
                         <Divider sx={{ my: 0.5 }} />
@@ -227,7 +249,7 @@ export default function CartFooter() {
                         </Link> */}
                         <MenuItem onClick={() => setQuotationModalOpen(true)} disableRipple disabled={selectedCustomer?.id === 1 || cartState.length === 0 || selectedCustomer === null}
                         >
-                            <ReceiptIcon />
+                            <IconReceipt size={18} stroke={1.8} />
                             QUOTATION
                         </MenuItem>
                     </StyledMenu>
@@ -238,7 +260,7 @@ export default function CartFooter() {
                     <Grid size={{ xs: 6, sm: 6 }}>
                         <Button
                             variant="contained"
-                            endIcon={<AddCardIcon />}
+                            endIcon={<IconCreditCard size={18} stroke={1.8} />}
                             disabled={
                                 cartState.length === 0 || selectedCustomer === null || !saleDate
                             }

@@ -71,6 +71,7 @@ class UserController extends Controller
         // Validation
         $validator = Validator::make($request->all(), [
             'user_role' => 'required|unique:roles,name',
+            'requires_open_shift' => 'nullable|boolean',
         ]);
 
         if ($validator->fails()) {
@@ -79,6 +80,7 @@ class UserController extends Controller
 
         $role = Role::create([
             'name' => $request->user_role,  // Set the role name from the request
+            'requires_open_shift' => $request->boolean('requires_open_shift'),
         ]);
 
         $permissions = collect($request->permissions)->map(function ($permission) {
@@ -98,6 +100,7 @@ class UserController extends Controller
         // Validation
         $validator = Validator::make($request->all(), [
             'user_role' => 'required|exists:roles,name',  // Ensure the role exists
+            'requires_open_shift' => 'nullable|boolean',
         ]);
 
         if ($validator->fails()) {
@@ -107,11 +110,13 @@ class UserController extends Controller
         // Find role by ID
         $role = Role::findOrFail($roleId);
 
-         // Sync permissions to the role (replace the existing permissions with the new ones)
-         $permissions = collect($request->permissions)->map(function ($permission) {
+        // Sync permissions to the role (replace the existing permissions with the new ones)
+        $permissions = collect($request->permissions ?? [])->map(function ($permission) {
             return Permission::firstOrCreate(['name' => $permission]);
         });
         $role->syncPermissions($permissions);
+        $role->requires_open_shift = $request->boolean('requires_open_shift');
+        $role->save();
 
         // Redirect back to the user roles page with success message
         return redirect()->route('user.role')

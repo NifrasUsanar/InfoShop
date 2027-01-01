@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Autocomplete, TextField, Box, Typography, Chip } from '@mui/material';
+import { Autocomplete, TextField, Box, Typography, Chip, InputAdornment } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import QuickAddCollectionDialog from './QuickAddCollectionDialog';
 
@@ -14,6 +14,7 @@ export default function CollectionSelector({
     collectionType,
     label,
     placeholder,
+    icon,
     onCollectionCreated // Callback to refresh collections in parent
 }) {
     const [dialogOpen, setDialogOpen] = useState(false);
@@ -113,6 +114,22 @@ export default function CollectionSelector({
                         label={label}
                         size="small"
                         placeholder={placeholder}
+                        slotProps={{
+                            ...params.slotProps,
+                            input: {
+                                ...params.slotProps.input,
+                                startAdornment: (
+                                    <>
+                                        {icon && (
+                                            <InputAdornment position="start" sx={{ ml: 0.5 }}>
+                                                {icon}
+                                            </InputAdornment>
+                                        )}
+                                        {params.slotProps.input.startAdornment}
+                                    </>
+                                ),
+                            },
+                        }}
                     />
                 )}
                 renderTags={(value, getTagProps) =>

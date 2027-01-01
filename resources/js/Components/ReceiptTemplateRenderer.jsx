@@ -2,7 +2,16 @@ import React from "react";
 import { Box } from "@mui/material";
 import { useCurrencyFormatter } from "@/lib/currencyFormatter";
 import { resolveReceiptBinding } from "@/lib/receiptTemplate";
+import {
+    FIELD_LABELS,
+    TOTAL_ROW_LABELS,
+    labeledValue,
+    resolveBlockLabel,
+    resolveRowLabel,
+} from "@/lib/blockLabels";
 import Barcode from "@/Pages/Sale/Barcode";
+import ColumnsLayout from "@/designer/renderers/ColumnsLayout";
+import { advancedStyle } from "@/designer/core/advancedStyle";
 
 const MM_TO_PX = 3.7795275591;
 
@@ -12,8 +21,36 @@ const ALIGN_MARGIN = {
     right: { ml: "auto" },
 };
 
+function numeric(value, fallback = 0) {
+    if (value === "" || value === null || value === undefined) return fallback;
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function boxPadding(style) {
+    const sides = ["padding_top", "padding_right", "padding_bottom", "padding_left"];
+    if (sides.some((key) => style[key] !== undefined && style[key] !== "")) {
+        return `${numeric(style.padding_top)}px ${numeric(
+            style.padding_right
+        )}px ${numeric(style.padding_bottom)}px ${numeric(
+            style.padding_left
+        )}px`;
+    }
+    if (style.padding !== undefined && style.padding !== "") {
+        return `${numeric(style.padding)}px`;
+    }
+    return undefined;
+}
+
 function blockStyle(element, page) {
     const style = element.style || {};
+    const hasBorder = style.border_style && style.border_style !== "none";
+    const radius =
+        style.border_radius !== undefined && style.border_radius !== ""
+            ? `${numeric(style.border_radius)}px`
+            : hasBorder
+              ? 2
+              : undefined;
 
     return {
         textAlign: style.align || "left",
@@ -26,23 +63,32 @@ function blockStyle(element, page) {
             style.letter_spacing !== undefined && style.letter_spacing !== ""
                 ? `${style.letter_spacing}px`
                 : undefined,
-        textTransform: style.uppercase ? "uppercase" : "none",
-        marginTop: `${style.margin_top ?? 0}px`,
-        marginBottom: `${style.margin_bottom ?? 0}px`,
-        padding: style.padding ? `${style.padding}px` : undefined,
+        fontStyle: style.italic ? "italic" : "normal",
+        textDecoration:
+            style.text_decoration && style.text_decoration !== "none"
+                ? style.text_decoration
+                : "none",
+        textTransform:
+            style.text_transform ||
+            (style.uppercase ? "uppercase" : "none"),
+        marginTop: `${numeric(style.margin_top)}px`,
+        marginRight: `${numeric(style.margin_right)}px`,
+        marginBottom: `${numeric(style.margin_bottom)}px`,
+        marginLeft: `${numeric(style.margin_left)}px`,
+        padding: boxPadding(style),
         backgroundColor:
             style.background && style.background !== "transparent"
                 ? style.background
                 : undefined,
-        border:
-            element.type === "box" && style.border_style && style.border_style !== "none"
-                ? `${style.border_width ?? 1}px ${style.border_style} ${
-                      style.border_color || page.color
-                  }`
-                : undefined,
-        borderRadius: element.type === "box" && style.border_style ? 2 : undefined,
+        border: hasBorder
+            ? `${numeric(style.border_width, 1)}px ${style.border_style} ${
+                  style.border_color || page.color
+              }`
+            : undefined,
+        borderRadius: radius,
         whiteSpace: "pre-line",
         overflowWrap: "anywhere",
+        ...advancedStyle(style),
     };
 }
 
@@ -67,6 +113,27 @@ function ItemsTable({ element, data, formatCurrency }) {
     const cellPadding = `${style.cell_padding ?? 1}px 0`;
     const align = style.align || "left";
     const isLegacyLayout = element.layout !== "single";
+    const rowBorderWidth =
+        style.table_row_border_width !== undefined &&
+        style.table_row_border_width !== ""
+            ? Math.max(0, Math.min(10, Number(style.table_row_border_width)))
+            : 0;
+    const rowBorder =
+        rowBorderWidth > 0
+            ? `${rowBorderWidth}px solid ${
+                  style.table_row_border_color || style.color || "#000000"
+              }`
+            : undefined;
+    const headerBackground =
+        style.table_header_background &&
+        style.table_header_background !== "transparent"
+            ? style.table_header_background
+            : undefined;
+    const headerColor = style.table_header_color || undefined;
+    const striped = Boolean(style.table_striped);
+    const stripeColor = style.table_stripe_color || "#f8fafc";
+    const rowBackground = (index) =>
+        striped && index % 2 === 1 ? stripeColor : undefined;
     const hasDiscountColumn = columns.some(
         (column) => column.field === "discount"
     );
@@ -119,6 +186,9 @@ function ItemsTable({ element, data, formatCurrency }) {
                                         fontWeight: 700,
                                         padding: cellPadding,
                                         verticalAlign: "top",
+                                        backgroundColor: headerBackground,
+                                        color: headerColor,
+                                        borderBottom: rowBorder,
                                     }}
                                 >
                                     {column.label}
@@ -131,7 +201,12 @@ function ItemsTable({ element, data, formatCurrency }) {
                     {(data.items || []).map((item, index) => {
                         if (!isLegacyLayout) {
                             return (
-                                <tr key={`${item.name}-${index}`}>
+                                <tr
+                                    key={`${item.name}-${index}`}
+                                    style={{
+                                        backgroundColor: rowBackground(index),
+                                    }}
+                                >
                                     {columns.map((column) => {
                                         let value = item[column.field];
 
@@ -152,6 +227,7 @@ function ItemsTable({ element, data, formatCurrency }) {
                                                     padding: cellPadding,
                                                     verticalAlign: "top",
                                                     overflowWrap: "anywhere",
+                                                    borderBottom: rowBorder,
                                                 }}
                                             >
                                                 {value}
@@ -171,7 +247,11 @@ function ItemsTable({ element, data, formatCurrency }) {
 
                         return (
                             <React.Fragment key={`${item.name}-${index}`}>
-                                <tr>
+                                <tr
+                                    style={{
+                                        backgroundColor: rowBackground(index),
+                                    }}
+                                >
                                     <td
                                         colSpan={columns.length || 5}
                                         style={{
@@ -187,7 +267,11 @@ function ItemsTable({ element, data, formatCurrency }) {
                                             : ""}
                                     </td>
                                 </tr>
-                                <tr>
+                                <tr
+                                    style={{
+                                        backgroundColor: rowBackground(index),
+                                    }}
+                                >
                                     {detailColumns.map((column, detailIndex) => {
                                         if (column.field === "qty") {
                                             return (
@@ -204,10 +288,11 @@ function ItemsTable({ element, data, formatCurrency }) {
                                                             column.align || "right",
                                                         padding: cellPadding,
                                                         fontWeight: 700,
+                                                        borderBottom: rowBorder,
                                                     }}
                                                 >
                                                     {item.qty}
-                                                    {Number(item.free_quantity) !== 0
+                                                    {Number(item.free_quantity) > 0
                                                         ? ` + [Free: ${item.free_quantity}]`
                                                         : ""}
                                                 </td>
@@ -240,6 +325,7 @@ function ItemsTable({ element, data, formatCurrency }) {
                                                     padding: cellPadding,
                                                     fontWeight: 700,
                                                     overflowWrap: "anywhere",
+                                                    borderBottom: rowBorder,
                                                 }}
                                             >
                                                 {value}
@@ -261,34 +347,61 @@ function SummaryRows({ element, data, formatCurrency, prefix = "" }) {
     const entries = [];
 
     if (prefix === "totals") {
-        if (rows.subtotal) entries.push(["Subtotal", data.subtotal]);
-        if (rows.discount) entries.push(["Discount", data.discount]);
-        if (rows.total) entries.push(["Total", data.total]);
+        if (rows.subtotal) entries.push(["subtotal", "Subtotal", data.subtotal]);
+        if (rows.discount) entries.push(["discount", "Discount", data.discount]);
+        if (rows.total) entries.push(["total", "Total", data.total]);
     } else {
-        if (rows.paid) entries.push(["Paid", data.paid]);
-        if (rows.balance) entries.push(["Balance", data.balance]);
-        if (rows.change) entries.push(["Change", data.change]);
+        if (rows.paid) entries.push(["paid", "Paid", data.paid]);
+        if (rows.balance) entries.push(["balance", "Balance", data.balance]);
+        if (rows.change) entries.push(["change", "Change", data.change]);
     }
 
     const bold = element.style?.font_weight === 700;
     const rightAligned = element.style?.align === "right";
+    const totalBackground = element.style?.total_row_background;
+    const totalColor = element.style?.total_row_color;
+    const totalBold = element.style?.total_row_bold !== false;
 
     return (
         <Box>
-            {entries.map(([label, value], index) => {
-                const isTotalRow = prefix === "totals" && label === "Total";
+            {entries.map(([key, defaultLabel, value], index) => {
+                const label = resolveRowLabel(
+                    element,
+                    key,
+                    defaultLabel
+                );
+                const isTotalRow = prefix === "totals" && key === "total";
+                const totalStyled =
+                    isTotalRow && (totalBackground || totalColor);
 
                 return (
                     <Box
-                        key={label}
+                        key={key}
                         sx={{
                             display: "flex",
                             justifyContent: rightAligned
                                 ? "flex-end"
                                 : "space-between",
                             gap: rightAligned ? 1.5 : 1.5,
-                            fontWeight: isTotalRow || bold ? 700 : "inherit",
-                            pb: index === entries.length - 1 ? 0 : "1px",
+                            fontWeight:
+                                (isTotalRow && totalBold) || bold
+                                    ? 700
+                                    : "inherit",
+                            bgcolor: isTotalRow
+                                ? totalBackground || undefined
+                                : undefined,
+                            color: isTotalRow
+                                ? totalColor || undefined
+                                : undefined,
+                            px: totalStyled ? 0.75 : 0,
+                            py: totalStyled ? 0.5 : 0,
+                            borderRadius: totalStyled ? "4px" : undefined,
+                            pb:
+                                totalStyled || index === entries.length - 1
+                                    ? totalStyled
+                                        ? 0.5
+                                        : 0
+                                    : "1px",
                         }}
                     >
                         <span>{label}</span>
@@ -364,12 +477,30 @@ function BlockContent({ element, data, formatCurrency, page }) {
             );
 
         case "shop_name":
-            return <TextValue element={{ ...element, binding: "shop_name" }} data={data} page={page} />;
+            return (
+                <TextValue
+                    element={{
+                        ...element,
+                        binding: "custom",
+                        text: labeledValue(
+                            resolveBlockLabel(element, ""),
+                            resolveReceiptBinding("shop_name", data)
+                        ),
+                    }}
+                    data={data}
+                    page={page}
+                />
+            );
 
         case "shop_info":
             return (
                 <Box>
-                    <div>{data.shop_address}</div>
+                    <div>
+                        {labeledValue(
+                            resolveBlockLabel(element, ""),
+                            data.shop_address
+                        )}
+                    </div>
                     {data.shop_contact ? <div>{data.shop_contact}</div> : null}
                 </Box>
             );
@@ -377,23 +508,81 @@ function BlockContent({ element, data, formatCurrency, page }) {
         case "meta":
             return (
                 <Box>
-                    <div>Receipt No: {data.receipt_number}</div>
-                    <div>Date: {data.receipt_date}</div>
-                    <div>Cashier: {data.cashier}</div>
+                    <div>
+                        {labeledValue(
+                            resolveRowLabel(
+                                element,
+                                "receipt_number",
+                                FIELD_LABELS.receipt_number
+                            ),
+                            data.receipt_number
+                        )}
+                    </div>
+                    <div>
+                        {labeledValue(
+                            resolveRowLabel(
+                                element,
+                                "receipt_date",
+                                FIELD_LABELS.receipt_date
+                            ),
+                            data.receipt_date
+                        )}
+                    </div>
+                    <div>
+                        {labeledValue(
+                            resolveRowLabel(
+                                element,
+                                "cashier",
+                                FIELD_LABELS.cashier
+                            ),
+                            data.cashier
+                        )}
+                    </div>
                 </Box>
             );
 
         case "receipt_number":
-            return <Box>Receipt No: {data.receipt_number}</Box>;
+            return (
+                <Box>
+                    {labeledValue(
+                        resolveBlockLabel(
+                            element,
+                            FIELD_LABELS.receipt_number
+                        ),
+                        data.receipt_number
+                    )}
+                </Box>
+            );
 
         case "receipt_date":
-            return <Box>Date: {data.receipt_date}</Box>;
+            return (
+                <Box>
+                    {labeledValue(
+                        resolveBlockLabel(element, FIELD_LABELS.receipt_date),
+                        data.receipt_date
+                    )}
+                </Box>
+            );
 
         case "cashier":
-            return <Box>Cashier: {data.cashier}</Box>;
+            return (
+                <Box>
+                    {labeledValue(
+                        resolveBlockLabel(element, FIELD_LABELS.cashier),
+                        data.cashier
+                    )}
+                </Box>
+            );
 
         case "customer":
-            return <Box>Customer: {data.customer}</Box>;
+            return (
+                <Box>
+                    {labeledValue(
+                        resolveBlockLabel(element, FIELD_LABELS.customer),
+                        data.customer
+                    )}
+                </Box>
+            );
 
         case "items_table":
             return (
@@ -500,10 +689,52 @@ export default function ReceiptTemplateRenderer({
     template,
     data,
     renderBlockWrapper,
+    onDropIntoColumn,
     rootSx,
 }) {
     const formatCurrency = useCurrencyFormatter();
     const page = template.page;
+
+    const renderElement = (element, index, siblings, nested = false) => {
+        const content =
+            element.type === "columns" ? (
+                <Box sx={blockStyle(element, page)}>
+                    <ColumnsLayout
+                        element={element}
+                        renderBlockWrapper={renderBlockWrapper}
+                        onDropIntoColumn={onDropIntoColumn}
+                        renderBlock={(child, childIndex, children) =>
+                            renderElement(child, childIndex, children, true)
+                        }
+                    />
+                </Box>
+            ) : (
+                <Box sx={blockStyle(element, page)}>
+                    <BlockContent
+                        element={element}
+                        data={data}
+                        formatCurrency={formatCurrency}
+                        page={page}
+                    />
+                </Box>
+            );
+
+        if (renderBlockWrapper) {
+            return (
+                <React.Fragment key={element.id}>
+                    {renderBlockWrapper(
+                        element,
+                        content,
+                        index,
+                        siblings,
+                        nested ? { nested: true } : undefined
+                    )}
+                </React.Fragment>
+            );
+        }
+
+        return <React.Fragment key={element.id}>{content}</React.Fragment>;
+    };
 
     return (
         <Box
@@ -522,28 +753,9 @@ export default function ReceiptTemplateRenderer({
                 ...rootSx,
             }}
         >
-            {template.elements.map((element, index) => {
-                const content = (
-                    <Box sx={blockStyle(element, page)}>
-                        <BlockContent
-                            element={element}
-                            data={data}
-                            formatCurrency={formatCurrency}
-                            page={page}
-                        />
-                    </Box>
-                );
-
-                if (renderBlockWrapper) {
-                    return (
-                        <React.Fragment key={element.id}>
-                            {renderBlockWrapper(element, content, index)}
-                        </React.Fragment>
-                    );
-                }
-
-                return <React.Fragment key={element.id}>{content}</React.Fragment>;
-            })}
+            {(template.elements || []).map((element, index) =>
+                renderElement(element, index, template.elements)
+            )}
         </Box>
     );
 }

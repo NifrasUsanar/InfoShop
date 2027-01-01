@@ -418,21 +418,37 @@ class SettingController extends Controller
     /**
      * Keep the stored receipt template to the block schema the renderer knows.
      */
-    private function cleanReceiptTemplate(array $template): array
+    private function cleanReceiptTemplate(array $template, bool $allowColumns = true): array
     {
         $allowedTypes = [
             'logo', 'shop_name', 'shop_info', 'meta', 'receipt_number',
             'receipt_date', 'cashier', 'customer', 'items_table', 'totals',
             'charges', 'payments', 'barcode', 'divider', 'spacer', 'text', 'box',
         ];
+        if ($allowColumns) {
+            $allowedTypes[] = 'columns';
+        }
 
         $allowedStyleKeys = [
             'align', 'font_family', 'font_size', 'font_weight', 'color',
-            'line_height', 'letter_spacing', 'margin_top', 'margin_bottom',
-            'padding', 'uppercase', 'logo_width', 'logo_height', 'line_style',
-            'line_width', 'height', 'border_style', 'border_width',
-            'border_color', 'background', 'cell_padding', 'barcode_width',
-            'barcode_height',
+            'line_height', 'letter_spacing', 'margin_top', 'margin_right',
+            'margin_bottom', 'margin_left', 'padding', 'padding_top',
+            'padding_right', 'padding_bottom', 'padding_left', 'uppercase',
+            'logo_width', 'logo_height', 'line_style', 'line_width', 'height',
+            'border_style', 'border_width', 'border_color', 'border_radius',
+            'background', 'cell_padding', 'barcode_width', 'barcode_height',
+            'barcode_font_size', 'barcode_format', 'barcode_show_value',
+            'column_count', 'column_gap', 'stack_on_mobile',
+            'width', 'max_width', 'min_height', 'opacity',
+            'box_shadow_enabled', 'box_shadow_x', 'box_shadow_y',
+            'box_shadow_blur', 'box_shadow_spread', 'box_shadow_color',
+            'background_image', 'background_size', 'background_position',
+            'italic', 'text_decoration', 'text_transform',
+            'table_header_background', 'table_header_color',
+            'table_row_border_color', 'table_row_border_width',
+            'table_striped', 'table_stripe_color',
+            'total_row_background', 'total_row_color', 'total_row_bold',
+            'column_valign',
         ];
 
         $aligns = ['left', 'center', 'right'];
@@ -478,6 +494,20 @@ class SettingController extends Controller
                 $clean['text'] = substr((string) $element['text'], 0, 2000);
             }
 
+            if (isset($element['label'])) {
+                $clean['label'] = substr((string) $element['label'], 0, 120);
+            }
+
+            if (isset($element['labels']) && is_array($element['labels'])) {
+                $labels = [];
+                foreach ($element['labels'] as $labelKey => $labelValue) {
+                    if (is_string($labelKey) && preg_match('/^[a-z0-9_]{1,40}$/', $labelKey) && count($labels) < 20) {
+                        $labels[$labelKey] = substr((string) $labelValue, 0, 120);
+                    }
+                }
+                $clean['labels'] = $labels;
+            }
+
             if (isset($element['show_header'])) {
                 $clean['show_header'] = (bool) $element['show_header'];
             }
@@ -495,11 +525,41 @@ class SettingController extends Controller
                     $value = in_array($value, $aligns, true) ? $value : 'left';
                 } elseif (in_array($key, ['line_style', 'border_style'], true)) {
                     $value = in_array($value, $lineStyles, true) ? $value : 'solid';
-                } elseif (in_array($key, ['uppercase'], true)) {
+                } elseif (in_array($key, ['uppercase', 'barcode_show_value', 'stack_on_mobile', 'box_shadow_enabled', 'italic', 'table_striped', 'total_row_bold'], true)) {
                     $value = (bool) $value;
+                } elseif ($key === 'text_decoration') {
+                    $value = in_array($value, ['none', 'underline', 'line-through'], true) ? $value : 'none';
+                } elseif ($key === 'text_transform') {
+                    $value = in_array($value, ['none', 'uppercase', 'lowercase', 'capitalize'], true) ? $value : 'none';
+                } elseif ($key === 'column_valign') {
+                    $value = in_array($value, ['top', 'middle', 'bottom'], true) ? $value : 'top';
+                } elseif ($key === 'table_row_border_width') {
+                    $value = max(0, min(10, (float) $value));
+                } elseif (in_array($key, ['width', 'max_width', 'min_height'], true)) {
+                    $value = max(0, min(2000, (float) $value));
+                } elseif ($key === 'opacity') {
+                    $value = max(0, min(100, (float) $value));
+                } elseif (in_array($key, ['box_shadow_x', 'box_shadow_y', 'box_shadow_spread'], true)) {
+                    $value = max(-200, min(200, (float) $value));
+                } elseif ($key === 'box_shadow_blur') {
+                    $value = max(0, min(200, (float) $value));
+                } elseif ($key === 'background_size') {
+                    $value = in_array($value, ['cover', 'contain', 'auto'], true) ? $value : 'cover';
+                } elseif ($key === 'background_position') {
+                    $value = in_array($value, ['center', 'top', 'bottom', 'left', 'right', 'top left', 'top right', 'bottom left', 'bottom right'], true) ? $value : 'center';
+                } elseif ($key === 'background_image') {
+                    $value = substr(trim((string) $value), 0, 500);
+                } elseif ($key === 'barcode_format') {
+                    $value = in_array($value, ['CODE128', 'EAN13', 'CODE39', 'UPC'], true)
+                        ? $value
+                        : 'CODE128';
+                } elseif ($key === 'column_count') {
+                    $value = (int) $value === 3 ? 3 : 2;
+                } elseif ($key === 'column_gap') {
+                    $value = max(0, min(100, (float) $value));
                 } elseif ($key === 'font_weight') {
                     $value = max(100, min(900, (int) round((float) $value)));
-                } elseif (in_array($key, ['font_family', 'color', 'border_color', 'background'], true)) {
+                } elseif (in_array($key, ['font_family', 'color', 'border_color', 'background', 'box_shadow_color', 'table_header_background', 'table_header_color', 'table_row_border_color', 'table_stripe_color', 'total_row_background', 'total_row_color'], true)) {
                     $value = substr(trim((string) $value), 0, 100);
                 } elseif ($value === '' || $value === null) {
                     $value = null;
@@ -520,7 +580,7 @@ class SettingController extends Controller
 
                     $columns[] = [
                         'field' => $column['field'],
-                        'label' => substr((string) ($column['label'] ?? $column['field']), 0, 30),
+                        'label' => substr((string) ($column['label'] ?? $column['field']), 0, 60),
                         'width' => substr((string) ($column['width'] ?? '20%'), 0, 20),
                         'align' => in_array($column['align'] ?? 'left', $aligns, true) ? $column['align'] : 'left',
                     ];
@@ -534,6 +594,455 @@ class SettingController extends Controller
                     : ['paid', 'balance', 'change'];
                 $rows = [];
                 foreach ($allowedRows as $row) {
+                    $rows[$row] = (bool) ($element['rows'][$row] ?? false);
+                }
+                $clean['rows'] = $rows;
+            }
+
+            if ($type === 'columns') {
+                $count = ((int) ($clean['style']['column_count'] ?? 2)) === 3 ? 3 : 2;
+                $clean['style']['column_count'] = $count;
+                $cells = [];
+                foreach (array_slice((array) ($element['columns'] ?? []), 0, 3) as $cell) {
+                    $cell = is_array($cell) ? $cell : [];
+                    $cleanedCell = $this->cleanReceiptTemplate(['elements' => $cell], false);
+                    $cells[] = $cleanedCell['elements'];
+                }
+                while (count($cells) < $count) {
+                    $cells[] = [];
+                }
+                $clean['columns'] = array_slice($cells, 0, $count);
+            }
+
+            $cleanElements[] = $clean;
+        }
+
+        return [
+            'version' => 1,
+            'page' => $cleanPage,
+            'elements' => $cleanElements,
+        ];
+    }
+
+    /**
+     * Save the structured barcode label template designed in Settings > Barcode.
+     */
+    public function saveBarcodeDesignerTemplate(Request $request)
+    {
+        $template = $request->input('template');
+
+        if (is_string($template)) {
+            $template = json_decode($template, true);
+        }
+
+        if (! is_array($template)) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'The barcode template is not valid JSON.',
+            ], 422);
+        }
+
+        $template = $this->cleanBarcodeTemplate($template);
+
+        Setting::updateOrCreate(
+            ['meta_key' => 'barcode_template_json'],
+            ['meta_value' => json_encode($template)]
+        );
+
+        return response()->json([
+            'status' => 'success',
+            'message' => 'Barcode label saved.',
+            'template' => $template,
+        ]);
+    }
+
+    /**
+     * Keep the stored barcode label template to the block schema the renderer knows.
+     */
+    private function cleanBarcodeTemplate(array $template, bool $allowColumns = true): array
+    {
+        $allowedTypes = [
+            'barcode', 'product_name', 'price', 'store_name', 'barcode_code',
+            'date', 'divider', 'spacer', 'text', 'box',
+        ];
+        if ($allowColumns) {
+            $allowedTypes[] = 'columns';
+        }
+
+        $allowedStyleKeys = [
+            'align', 'font_family', 'font_size', 'font_weight', 'color',
+            'line_height', 'letter_spacing', 'margin_top', 'margin_right',
+            'margin_bottom', 'margin_left', 'padding', 'padding_top',
+            'padding_right', 'padding_bottom', 'padding_left', 'uppercase',
+            'line_style', 'line_width', 'height', 'border_style',
+            'border_width', 'border_color', 'border_radius', 'background',
+            'barcode_width', 'barcode_height', 'barcode_font_size',
+            'barcode_format', 'barcode_show_value',
+            'column_count', 'column_gap', 'stack_on_mobile',
+            'width', 'max_width', 'min_height', 'opacity',
+            'box_shadow_enabled', 'box_shadow_x', 'box_shadow_y',
+            'box_shadow_blur', 'box_shadow_spread', 'box_shadow_color',
+            'background_image', 'background_size', 'background_position',
+            'italic', 'text_decoration', 'text_transform',
+            'table_header_background', 'table_header_color',
+            'table_row_border_color', 'table_row_border_width',
+            'table_striped', 'table_stripe_color',
+            'total_row_background', 'total_row_color', 'total_row_bold',
+            'column_valign',
+        ];
+
+        $aligns = ['left', 'center', 'right'];
+        $lineStyles = ['solid', 'dashed', 'dotted', 'none'];
+        $barcodeFormats = ['CODE128', 'EAN13', 'CODE39', 'UPC'];
+
+        $page = is_array($template['page'] ?? null) ? $template['page'] : [];
+
+        $cleanPage = [
+            'width_mm' => max(20, min(120, (int) round((float) ($page['width_mm'] ?? 40)))),
+            'padding_mm' => max(0, min(20, (float) ($page['padding_mm'] ?? 2))),
+            'font_family' => substr(trim((string) ($page['font_family'] ?? 'Arial, sans-serif')), 0, 100) ?: 'Arial, sans-serif',
+            'font_size' => max(8, min(30, (float) ($page['font_size'] ?? 11))),
+            'color' => substr(trim((string) ($page['color'] ?? '#000000')), 0, 30) ?: '#000000',
+            'background' => substr(trim((string) ($page['background'] ?? '#ffffff')), 0, 30) ?: '#ffffff',
+        ];
+
+        $cleanElements = [];
+
+        foreach ((array) ($template['elements'] ?? []) as $element) {
+            if (! is_array($element)) {
+                continue;
+            }
+
+            $type = (string) ($element['type'] ?? '');
+
+            if (! in_array($type, $allowedTypes, true)) {
+                continue;
+            }
+
+            $clean = [
+                'id' => substr((string) ($element['id'] ?? uniqid($type.'-')), 0, 80),
+                'type' => $type,
+                'style' => [],
+            ];
+
+            if (isset($element['binding'])) {
+                $clean['binding'] = substr((string) $element['binding'], 0, 60);
+            }
+
+            if (isset($element['text'])) {
+                $clean['text'] = substr((string) $element['text'], 0, 2000);
+            }
+
+            if (isset($element['label'])) {
+                $clean['label'] = substr((string) $element['label'], 0, 120);
+            }
+
+            if (isset($element['labels']) && is_array($element['labels'])) {
+                $labels = [];
+                foreach ($element['labels'] as $labelKey => $labelValue) {
+                    if (is_string($labelKey) && preg_match('/^[a-z0-9_]{1,40}$/', $labelKey) && count($labels) < 20) {
+                        $labels[$labelKey] = substr((string) $labelValue, 0, 120);
+                    }
+                }
+                $clean['labels'] = $labels;
+            }
+
+            $style = is_array($element['style'] ?? null) ? $element['style'] : [];
+
+            foreach ($allowedStyleKeys as $key) {
+                if (! array_key_exists($key, $style)) {
+                    continue;
+                }
+
+                $value = $style[$key];
+
+                if (in_array($key, ['align'], true)) {
+                    $value = in_array($value, $aligns, true) ? $value : 'left';
+                } elseif (in_array($key, ['line_style', 'border_style'], true)) {
+                    $value = in_array($value, $lineStyles, true) ? $value : 'solid';
+                } elseif (in_array($key, ['uppercase', 'barcode_show_value', 'stack_on_mobile', 'box_shadow_enabled', 'italic', 'table_striped', 'total_row_bold'], true)) {
+                    $value = (bool) $value;
+                } elseif ($key === 'text_decoration') {
+                    $value = in_array($value, ['none', 'underline', 'line-through'], true) ? $value : 'none';
+                } elseif ($key === 'text_transform') {
+                    $value = in_array($value, ['none', 'uppercase', 'lowercase', 'capitalize'], true) ? $value : 'none';
+                } elseif ($key === 'column_valign') {
+                    $value = in_array($value, ['top', 'middle', 'bottom'], true) ? $value : 'top';
+                } elseif ($key === 'table_row_border_width') {
+                    $value = max(0, min(10, (float) $value));
+                } elseif (in_array($key, ['width', 'max_width', 'min_height'], true)) {
+                    $value = max(0, min(2000, (float) $value));
+                } elseif ($key === 'opacity') {
+                    $value = max(0, min(100, (float) $value));
+                } elseif (in_array($key, ['box_shadow_x', 'box_shadow_y', 'box_shadow_spread'], true)) {
+                    $value = max(-200, min(200, (float) $value));
+                } elseif ($key === 'box_shadow_blur') {
+                    $value = max(0, min(200, (float) $value));
+                } elseif ($key === 'background_size') {
+                    $value = in_array($value, ['cover', 'contain', 'auto'], true) ? $value : 'cover';
+                } elseif ($key === 'background_position') {
+                    $value = in_array($value, ['center', 'top', 'bottom', 'left', 'right', 'top left', 'top right', 'bottom left', 'bottom right'], true) ? $value : 'center';
+                } elseif ($key === 'background_image') {
+                    $value = substr(trim((string) $value), 0, 500);
+                } elseif ($key === 'barcode_format') {
+                    $value = in_array($value, $barcodeFormats, true) ? $value : 'CODE128';
+                } elseif ($key === 'column_count') {
+                    $value = (int) $value === 3 ? 3 : 2;
+                } elseif ($key === 'column_gap') {
+                    $value = max(0, min(100, (float) $value));
+                } elseif ($key === 'font_weight') {
+                    $value = max(100, min(900, (int) round((float) $value)));
+                } elseif (in_array($key, ['font_family', 'color', 'border_color', 'background', 'box_shadow_color', 'table_header_background', 'table_header_color', 'table_row_border_color', 'table_stripe_color', 'total_row_background', 'total_row_color'], true)) {
+                    $value = substr(trim((string) $value), 0, 100);
+                } elseif ($value === '' || $value === null) {
+                    $value = null;
+                } else {
+                    $value = max(-200, min(500, (float) $value));
+                }
+
+                $clean['style'][$key] = $value;
+            }
+
+            if ($type === 'columns') {
+                $count = ((int) ($clean['style']['column_count'] ?? 2)) === 3 ? 3 : 2;
+                $clean['style']['column_count'] = $count;
+                $cells = [];
+                foreach (array_slice((array) ($element['columns'] ?? []), 0, 3) as $cell) {
+                    $cell = is_array($cell) ? $cell : [];
+                    $cleanedCell = $this->cleanBarcodeTemplate(['elements' => $cell], false);
+                    $cells[] = $cleanedCell['elements'];
+                }
+                while (count($cells) < $count) {
+                    $cells[] = [];
+                }
+                $clean['columns'] = array_slice($cells, 0, $count);
+            }
+
+            $cleanElements[] = $clean;
+        }
+
+        return [
+            'version' => 1,
+            'page' => $cleanPage,
+            'elements' => $cleanElements,
+        ];
+    }
+
+    /**
+     * Save the structured sale receipt email template designed in Settings > Email.
+     */
+    public function saveSaleReceiptEmailTemplate(Request $request)
+    {
+        $template = $request->input('template');
+
+        if (is_string($template)) {
+            $template = json_decode($template, true);
+        }
+
+        if (! is_array($template)) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'The email template is not valid JSON.',
+            ], 422);
+        }
+
+        $template = $this->cleanEmailTemplate($template);
+
+        Setting::updateOrCreate(
+            ['meta_key' => 'sale_receipt_email_template'],
+            ['meta_value' => json_encode($template)]
+        );
+
+        return response()->json([
+            'status' => 'success',
+            'message' => 'Sale receipt email saved.',
+            'template' => $template,
+        ]);
+    }
+
+    /**
+     * Keep the stored email template to the block schema the renderer knows.
+     */
+    private function cleanEmailTemplate(array $template, bool $allowColumns = true): array
+    {
+        $allowedTypes = [
+            'logo', 'shop_name', 'shop_info', 'receipt_number', 'receipt_date',
+            'cashier', 'customer', 'heading', 'text', 'button',
+            'items_table', 'totals', 'divider', 'spacer',
+        ];
+        if ($allowColumns) {
+            $allowedTypes[] = 'columns';
+        }
+
+        $allowedStyleKeys = [
+            'align', 'font_family', 'font_size', 'font_weight', 'color',
+            'line_height', 'letter_spacing', 'margin_top', 'margin_right',
+            'margin_bottom', 'margin_left', 'padding', 'padding_top',
+            'padding_right', 'padding_bottom', 'padding_left', 'uppercase',
+            'line_style', 'line_width', 'height', 'border_style',
+            'border_width', 'border_color', 'border_radius', 'background',
+            'logo_width', 'cell_padding',
+            'column_count', 'column_gap', 'stack_on_mobile',
+            'width', 'max_width', 'min_height', 'opacity',
+            'box_shadow_enabled', 'box_shadow_x', 'box_shadow_y',
+            'box_shadow_blur', 'box_shadow_spread', 'box_shadow_color',
+            'background_image', 'background_size', 'background_position',
+            'italic', 'text_decoration', 'text_transform',
+            'table_header_background', 'table_header_color',
+            'table_row_border_color', 'table_row_border_width',
+            'table_striped', 'table_stripe_color',
+            'total_row_background', 'total_row_color', 'total_row_bold',
+            'column_valign',
+        ];
+
+        $aligns = ['left', 'center', 'right'];
+        $lineStyles = ['solid', 'dashed', 'dotted', 'none'];
+        $columnFields = ['name', 'qty', 'price', 'discount', 'total'];
+        $rowKeys = ['subtotal', 'discount', 'total', 'paid', 'balance', 'change'];
+
+        $page = is_array($template['page'] ?? null) ? $template['page'] : [];
+        $cleanPage = [
+            'width_px' => max(480, min(720, (int) round((float) ($page['width_px'] ?? 600)))),
+            'padding_px' => max(0, min(64, (float) ($page['padding_px'] ?? 28))),
+            'font_family' => substr(trim((string) ($page['font_family'] ?? 'Arial, sans-serif')), 0, 100) ?: 'Arial, sans-serif',
+            'font_size' => max(8, min(32, (float) ($page['font_size'] ?? 14))),
+            'color' => substr(trim((string) ($page['color'] ?? '#1f2937')), 0, 30) ?: '#1f2937',
+            'background' => substr(trim((string) ($page['background'] ?? '#f3f4f6')), 0, 30) ?: '#f3f4f6',
+            'card_background' => substr(trim((string) ($page['card_background'] ?? '#ffffff')), 0, 30) ?: '#ffffff',
+            'card_radius' => max(0, min(40, (float) ($page['card_radius'] ?? 12))),
+        ];
+
+        $cleanElements = [];
+
+        foreach ((array) ($template['elements'] ?? []) as $element) {
+            if (! is_array($element)) {
+                continue;
+            }
+
+            $type = (string) ($element['type'] ?? '');
+            if (! in_array($type, $allowedTypes, true)) {
+                continue;
+            }
+
+            $clean = [
+                'id' => substr((string) ($element['id'] ?? uniqid($type.'-')), 0, 80),
+                'type' => $type,
+                'style' => [],
+            ];
+
+            if (isset($element['binding'])) {
+                $clean['binding'] = substr((string) $element['binding'], 0, 60);
+            }
+            if (isset($element['text'])) {
+                $clean['text'] = substr((string) $element['text'], 0, 2000);
+            }
+            if (isset($element['label'])) {
+                $clean['label'] = substr((string) $element['label'], 0, 120);
+            }
+            if (isset($element['labels']) && is_array($element['labels'])) {
+                $labels = [];
+                foreach ($element['labels'] as $labelKey => $labelValue) {
+                    if (is_string($labelKey) && preg_match('/^[a-z0-9_]{1,40}$/', $labelKey) && count($labels) < 20) {
+                        $labels[$labelKey] = substr((string) $labelValue, 0, 120);
+                    }
+                }
+                $clean['labels'] = $labels;
+            }
+            if (isset($element['url_binding'])) {
+                $clean['url_binding'] = substr((string) $element['url_binding'], 0, 60);
+            }
+            if (isset($element['url'])) {
+                $clean['url'] = substr((string) $element['url'], 0, 500);
+            }
+            if (isset($element['show_header'])) {
+                $clean['show_header'] = (bool) $element['show_header'];
+            }
+
+            $style = is_array($element['style'] ?? null) ? $element['style'] : [];
+            foreach ($allowedStyleKeys as $key) {
+                if (! array_key_exists($key, $style)) {
+                    continue;
+                }
+
+                $value = $style[$key];
+                if (in_array($key, ['align'], true)) {
+                    $value = in_array($value, $aligns, true) ? $value : 'left';
+                } elseif (in_array($key, ['line_style', 'border_style'], true)) {
+                    $value = in_array($value, $lineStyles, true) ? $value : 'solid';
+                } elseif (in_array($key, ['uppercase', 'stack_on_mobile', 'box_shadow_enabled', 'italic', 'table_striped', 'total_row_bold'], true)) {
+                    $value = (bool) $value;
+                } elseif ($key === 'text_decoration') {
+                    $value = in_array($value, ['none', 'underline', 'line-through'], true) ? $value : 'none';
+                } elseif ($key === 'text_transform') {
+                    $value = in_array($value, ['none', 'uppercase', 'lowercase', 'capitalize'], true) ? $value : 'none';
+                } elseif ($key === 'column_valign') {
+                    $value = in_array($value, ['top', 'middle', 'bottom'], true) ? $value : 'top';
+                } elseif ($key === 'table_row_border_width') {
+                    $value = max(0, min(10, (float) $value));
+                } elseif (in_array($key, ['width', 'max_width', 'min_height'], true)) {
+                    $value = max(0, min(2000, (float) $value));
+                } elseif ($key === 'opacity') {
+                    $value = max(0, min(100, (float) $value));
+                } elseif (in_array($key, ['box_shadow_x', 'box_shadow_y', 'box_shadow_spread'], true)) {
+                    $value = max(-200, min(200, (float) $value));
+                } elseif ($key === 'box_shadow_blur') {
+                    $value = max(0, min(200, (float) $value));
+                } elseif ($key === 'background_size') {
+                    $value = in_array($value, ['cover', 'contain', 'auto'], true) ? $value : 'cover';
+                } elseif ($key === 'background_position') {
+                    $value = in_array($value, ['center', 'top', 'bottom', 'left', 'right', 'top left', 'top right', 'bottom left', 'bottom right'], true) ? $value : 'center';
+                } elseif ($key === 'background_image') {
+                    $value = substr(trim((string) $value), 0, 500);
+                } elseif ($key === 'column_count') {
+                    $value = (int) $value === 3 ? 3 : 2;
+                } elseif ($key === 'column_gap') {
+                    $value = max(0, min(100, (float) $value));
+                } elseif ($key === 'font_weight') {
+                    $value = max(100, min(900, (int) round((float) $value)));
+                } elseif (in_array($key, ['font_family', 'color', 'border_color', 'background', 'box_shadow_color', 'table_header_background', 'table_header_color', 'table_row_border_color', 'table_stripe_color', 'total_row_background', 'total_row_color'], true)) {
+                    $value = substr(trim((string) $value), 0, 100);
+                } elseif ($value === '' || $value === null) {
+                    $value = null;
+                } else {
+                    $value = max(-200, min(500, (float) $value));
+                }
+                $clean['style'][$key] = $value;
+            }
+
+            if ($type === 'columns') {
+                $count = ((int) ($clean['style']['column_count'] ?? 2)) === 3 ? 3 : 2;
+                $clean['style']['column_count'] = $count;
+                $cells = [];
+                foreach (array_slice((array) ($element['columns'] ?? []), 0, 3) as $cell) {
+                    $cell = is_array($cell) ? $cell : [];
+                    $cleanedCell = $this->cleanEmailTemplate(['elements' => $cell], false);
+                    $cells[] = $cleanedCell['elements'];
+                }
+                while (count($cells) < $count) {
+                    $cells[] = [];
+                }
+                $clean['columns'] = array_slice($cells, 0, $count);
+            }
+
+            if ($type === 'items_table') {
+                $columns = [];
+                foreach ((array) ($element['columns'] ?? []) as $column) {
+                    if (! is_array($column) || ! in_array($column['field'] ?? '', $columnFields, true)) {
+                        continue;
+                    }
+                    $columns[] = [
+                        'field' => $column['field'],
+                        'label' => substr((string) ($column['label'] ?? $column['field']), 0, 60),
+                        'width' => substr((string) ($column['width'] ?? '20%'), 0, 20),
+                        'align' => in_array($column['align'] ?? 'left', $aligns, true) ? $column['align'] : 'left',
+                    ];
+                }
+                $clean['columns'] = $columns;
+            }
+
+            if ($type === 'totals') {
+                $rows = [];
+                foreach ($rowKeys as $row) {
                     $rows[$row] = (bool) ($element['rows'][$row] ?? false);
                 }
                 $clean['rows'] = $rows;
@@ -581,6 +1090,11 @@ class SettingController extends Controller
         $setting = Setting::where('meta_key', $templateName)->first();
         $template = $setting && $setting->meta_value ? $setting->meta_value : '';
 
+        if ($template === '' && $templateName === 'quotation-template') {
+            $fallbackPath = resource_path('views/templates/quote-template.html');
+            $template = File::exists($fallbackPath) ? File::get($fallbackPath) : '';
+        }
+
         return response()->json(['template' => $template], 200);
     }
 
@@ -599,6 +1113,7 @@ class SettingController extends Controller
     {
         $template = Setting::where('meta_key', 'barcode_template')->first();
         $settings = Setting::where('meta_key', 'barcode_settings')->first();
+        $designer = Setting::where('meta_key', 'barcode_template_json')->first();
 
         $templateContent = $template && $template->meta_value ? $template->meta_value : '';
         $barcodeSettings = $settings && $settings->meta_value ? json_decode($settings->meta_value, true) : [
@@ -607,10 +1122,18 @@ class SettingController extends Controller
             'height' => 35,
             'fontSize' => 14,
         ];
+        $designerTemplate = null;
+        if ($designer && $designer->meta_value) {
+            $decoded = json_decode($designer->meta_value, true);
+            if (is_array($decoded)) {
+                $designerTemplate = $decoded;
+            }
+        }
 
         return response()->json([
             'template' => $templateContent,
             'barcode_settings' => $barcodeSettings,
+            'designer_template' => $designerTemplate,
             'message' => 'Barcode template retrieved successfully!'
         ], 200);
     }

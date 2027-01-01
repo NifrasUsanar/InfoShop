@@ -4,6 +4,7 @@ import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
 import {
+    Box,
     IconButton,
     TextField,
     Grid,
@@ -11,25 +12,28 @@ import {
     Table, TableBody, TableRow, TableCell,
     FormControlLabel,
     Checkbox,
+    Typography,
 } from "@mui/material";
+import { alpha } from "@mui/material/styles";
 import PrintReceiptModal from "@/Components/PrintReceiptModal";
 
-import PercentIcon from '@mui/icons-material/Percent';
-import PaymentsIcon from '@mui/icons-material/Payments';
-import CreditCardIcon from '@mui/icons-material/CreditCard';
-import PauseCircleOutlinedIcon from '@mui/icons-material/PauseCircleOutlined';
-import HighlightOffIcon from '@mui/icons-material/HighlightOff';
-import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faCreditCard } from "@fortawesome/free-solid-svg-icons";
+import {
+    IconCash,
+    IconCirclePause,
+    IconCreditCard,
+    IconPercentage,
+    IconTrash,
+    IconX,
+} from "@tabler/icons-react";
 import InputAdornment from "@mui/material/InputAdornment";
 import { router } from "@inertiajs/react";
 import axios from "axios";
 import Swal from "sweetalert2";
 import { usePage } from "@inertiajs/react";
-import { X } from "lucide-react";
 import React, { useState, useEffect, useContext, useMemo } from 'react';
 import { useCurrencyFormatter, toNumeric } from "@/lib/currencyFormatter";
 import { useCurrencyStore } from "@/stores/currencyStore";
+import LoyaltyRedeemField from "@/Components/LoyaltyRedeemField";
 
 export default function PaymentsCheckoutDialog({
     useCart,
@@ -54,20 +58,32 @@ export default function PaymentsCheckoutDialog({
     const autoOpenPrintSetting = usePage().props.settings?.auto_open_print_dialog ?? '1';
     const [openPrintDialog, setOpenPrintDialog] = useState(autoOpenPrintSetting === '1');
 
+    const loyaltySettings = usePage().props.loyalty ?? { enabled: false };
     const [amount, setAmount] = useState((finalTotal - discount))
     const [payments, setPayments] = useState([])
     const [amountReceived, setAmountReceived] = useState(0)
     const [recalculatedCharges, setRecalculatedCharges] = useState(totalChargeAmount)
+    const [loyaltyPointsRedeemed, setLoyaltyPointsRedeemed] = useState(0)
+    const [loyaltyDiscount, setLoyaltyDiscount] = useState(0)
 
-    // Calculate reactive final total with discount
-    const reactiveFinalTotal = (cartTotal - discount) + recalculatedCharges;
+    // Calculate reactive final total with bill discount, charges and loyalty redemption
+    const payableBeforeLoyalty = (cartTotal - discount) + recalculatedCharges;
+    const reactiveFinalTotal = Math.max(0, payableBeforeLoyalty - loyaltyDiscount);
+    const loyaltyEligible = is_sale && !return_sale && !edit_sale && cartTotal > 0;
+    const loyaltyMin = Number(loyaltySettings?.min_points_for_redeem || 0);
+    const loyaltyValid = loyaltyPointsRedeemed === 0 || loyaltyPointsRedeemed >= loyaltyMin;
 
-    // Initialize recalculated charges when charges/cartTotal/discount change
+    const handleLoyaltyChange = (points, discountAmount) => {
+        setLoyaltyPointsRedeemed(points);
+        setLoyaltyDiscount(discountAmount);
+    };
+
+    // Initialize recalculated charges when dialog opens or charges/cartTotal/discount change
     useEffect(() => {
         const initialCharges = calculateChargesWithDiscount(discount);
         setRecalculatedCharges(initialCharges);
-        setAmount((cartTotal - discount) + initialCharges);
-    }, [charges, cartTotal, discount]);
+        setAmount(Math.max(0, (cartTotal - discount) + initialCharges - loyaltyDiscount));
+    }, [charges, cartTotal, discount, loyaltyDiscount]);
 
     const [anchorEl, setAnchorEl] = React.useState(null);
     const openPayment = Boolean(anchorEl);
@@ -92,17 +108,21 @@ export default function PaymentsCheckoutDialog({
         setPayments([])
         setAmountReceived(0)
         setContextDiscount(0)
+        setLoyaltyPointsRedeemed(0)
+        setLoyaltyDiscount(0)
         setOpen(false);
     };
 
     useEffect(() => {
         if (open) {
             setContextDiscount(0);
+            setLoyaltyPointsRedeemed(0);
+            setLoyaltyDiscount(0);
         }
     }, [open])
 
     useEffect(() => {
-        const initialAmount = (cartTotal - discount) + recalculatedCharges;
+        const initialAmount = Math.max(0, (cartTotal - discount) + recalculatedCharges - loyaltyDiscount);
         setAmount(initialAmount);
         setAmountReceived(payments.reduce((sum, payment) => sum + payment.amount, 0));
     }, [])
@@ -122,6 +142,8 @@ export default function PaymentsCheckoutDialog({
 
         // Sanitize numeric fields
         formJson.discount = toNumeric(formJson.discount);
+        formJson.loyalty_points_redeemed = toNumeric(loyaltyPointsRedeemed);
+        formJson.loyalty_discount = toNumeric(loyaltyDiscount);
         formJson.net_total = toNumeric(reactiveFinalTotal);
 
         formJson.cartItems = cartState.map(item => ({
@@ -140,7 +162,7 @@ export default function PaymentsCheckoutDialog({
             amount: toNumeric(p.amount)
         }));
         formJson = { ...formJson, ...formData } //Form data from the POS / Purchase form
-        formJson.profit_amount = totalProfit - discount
+        formJson.profit_amount = totalProfit - discount - loyaltyDiscount
 
         formJson.return_sale = return_sale;
         formJson.return_sale_id = return_sale_id;
@@ -162,6 +184,8 @@ export default function PaymentsCheckoutDialog({
                 });
                 emptyCart(); //Clear the cart from the Context API
                 setContextDiscount(0);
+                setLoyaltyPointsRedeemed(0);
+                setLoyaltyDiscount(0);
                 setPayments([])
                 if (!is_sale) {
                     router.visit("/purchases");
@@ -198,7 +222,7 @@ export default function PaymentsCheckoutDialog({
 
     // Function to handle the addition of a payment
     const addPayment = (paymentMethod) => {
-        const netTotal = (cartTotal - discount) + recalculatedCharges;
+        const netTotal = reactiveFinalTotal;
         const balance = amountReceived + parseFloat(amount)
         if (netTotal < balance) {
             alert('Payment cannot be exceeded the total amount')
@@ -258,163 +282,185 @@ export default function PaymentsCheckoutDialog({
                         color: theme.palette.grey[600],
                     })}
                 >
-                    <X size={26} />
+                    <IconX size={22} stroke={1.8} />
                 </IconButton>
                 <DialogContent>
-                    <Grid container spacing={2} sx={{ alignItems: 'center' }}>
-                        <Grid size={{ xs: 12, sm: 6 }}>
-                            <TextField
-                                fullWidth
-                                type="number"
-                                name="discount"
-                                label="Discount"
-                                variant="outlined"
-                                value={discount}
-                                onChange={handleDiscountChange}
-                                onFocus={(event) => {
-                                    event.target.select();
-                                }}
-                                slotProps={{
-                                    inputLabel: {
-                                        shrink: true,
-                                    },
-                                    input: {
-                                        startAdornment: (
-                                            <InputAdornment position="start">
-                                                {currencySymbol}
-                                            </InputAdornment>
-                                        ),
-                                        endAdornment: (
-                                            <InputAdornment position="start">
-                                                <IconButton color="primary" onClick={discountPercentage}>
-                                                    <PercentIcon fontSize="small"></PercentIcon>
-                                                </IconButton>
-                                            </InputAdornment>
-                                        ),
-                                    },
-                                }}
-                            />
-                        </Grid>
+                    <Box
+                        sx={{
+                            display: "grid",
+                            gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" },
+                            gap: 2,
+                            alignItems: "stretch",
+                        }}
+                    >
+                        <TextField
+                            fullWidth
+                            type="number"
+                            name="discount"
+                            label="Discount"
+                            variant="outlined"
+                            value={discount}
+                            onChange={handleDiscountChange}
+                            onFocus={(event) => {
+                                event.target.select();
+                            }}
+                            slotProps={{
+                                inputLabel: {
+                                    shrink: true,
+                                },
+                                htmlInput: { min: 0, step: "0.01" },
+                                input: {
+                                    startAdornment: (
+                                        <InputAdornment position="start">
+                                            {currencySymbol}
+                                        </InputAdornment>
+                                    ),
+                                    endAdornment: (
+                                        <InputAdornment position="end">
+                                            <IconButton
+                                                color="primary"
+                                                onClick={discountPercentage}
+                                                aria-label="Apply discount as percentage"
+                                                size="small"
+                                            >
+                                                <IconPercentage size={18} stroke={1.8} />
+                                            </IconButton>
+                                        </InputAdornment>
+                                    ),
+                                },
+                            }}
+                        />
 
-                        <Grid size={{ xs: 12, sm: 6 }}>
-                            <TextField
-                                size="large"
-                                fullWidth
-                                name="net_total"
-                                label="Total"
-                                variant="outlined"
+                        <Box
+                            sx={{
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "space-between",
+                                gap: 1.5,
+                                height: 56,
+                                px: 2,
+                                border: 1,
+                                borderColor: "primary.light",
+                                borderRadius: 1,
+                                bgcolor: (theme) => alpha(theme.palette.primary.main, 0.06),
+                                minWidth: 0,
+                            }}
+                        >
+                            <Typography
+                                variant="body2"
+                                color="text.secondary"
+                                sx={{ fontWeight: 600, whiteSpace: "nowrap" }}
+                            >
+                                Total Payable
+                            </Typography>
+                            <Typography
+                                variant="h6"
+                                component="div"
                                 sx={{
-                                    input: { fontWeight: 'bold' },
-                                    '& .MuiOutlinedInput-root': {
-                                        backgroundColor: 'rgba(25, 118, 210, 0.08)'
-                                    }
+                                    fontWeight: 700,
+                                    lineHeight: 1.2,
+                                    fontVariantNumeric: "tabular-nums",
+                                    color: "primary.main",
+                                    whiteSpace: "nowrap",
+                                    textAlign: "right",
                                 }}
-                                value={String(formatCurrency(reactiveFinalTotal, false)) || '0'}
-                                onFocus={(event) => {
-                                    event.target.select();
-                                }}
-                                slotProps={{
-                                    inputLabel: {
-                                        shrink: true,
-                                    },
-                                    input: {
-                                        startAdornment: (
-                                            <InputAdornment position="start">
-                                                {currencySymbol}
-                                            </InputAdornment>
-                                        ),
-                                        readOnly: true,
-                                    },
-                                }}
+                            >
+                                {formatCurrency(reactiveFinalTotal)}
+                            </Typography>
+                            <input type="hidden" name="net_total" value={reactiveFinalTotal} />
+                        </Box>
+                    </Box>
+
+                    {loyaltyEligible && (
+                        <Box sx={{ mt: 1.5 }}>
+                            <LoyaltyRedeemField
+                                contact={selectedContact}
+                                settings={loyaltySettings}
+                                points={loyaltyPointsRedeemed}
+                                maxAmount={payableBeforeLoyalty}
+                                onChange={handleLoyaltyChange}
                             />
-                        </Grid>
+                        </Box>
+                    )}
 
-                        <Grid container size={12} sx={{ flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
-                            <Grid size={12} sx={{ mt: '1rem' }}>
-                                <TextField
-                                    autoFocus
-                                    fullWidth
-                                    type="number"
-                                    name="amount"
-                                    label="Amount"
-                                    variant="outlined"
-                                    value={amount}
-                                    onChange={(e) => setAmount(e.target.value)}
-                                    onFocus={(event) => {
-                                        event.target.select();
-                                    }}
-                                    sx={{ input: { fontSize: '1.4rem' } }}
-                                    slotProps={{
-                                        inputLabel: {
-                                            shrink: true,
-                                        },
-                                        input: {
-                                            startAdornment: (
-                                                <InputAdornment position="start">
-                                                    {currencySymbol}
-                                                </InputAdornment>
-                                            ),
-                                        },
-                                    }}
-                                />
-                            </Grid>
+                    <Box sx={{ mt: 2 }}>
+                        <TextField
+                            autoFocus
+                            fullWidth
+                            type="number"
+                            name="amount"
+                            label="Amount"
+                            variant="outlined"
+                            value={amount}
+                            onChange={(e) => setAmount(e.target.value)}
+                            onFocus={(event) => {
+                                event.target.select();
+                            }}
+                            sx={{ input: { fontSize: "1.4rem" } }}
+                            slotProps={{
+                                inputLabel: {
+                                    shrink: true,
+                                },
+                                htmlInput: { min: 0, step: "0.01" },
+                                input: {
+                                    startAdornment: (
+                                        <InputAdornment position="start">
+                                            {currencySymbol}
+                                        </InputAdornment>
+                                    ),
+                                },
+                            }}
+                        />
 
-                            <Grid size={12} spacing={1} container sx={{ justifyContent: 'center' }}>
-                                <Grid size={{xs:6,sm:4}}>
-                                    <Button
+                        <Box
+                            sx={{
+                                display: "grid",
+                                gridTemplateColumns: {
+                                    xs: "repeat(2, minmax(0, 1fr))",
+                                    sm: "repeat(3, minmax(0, 1fr))",
+                                },
+                                gap: 1,
+                                mt: 1.5,
+                            }}
+                        >
+                            <Button
+                                fullWidth
+                                variant="contained"
+                                startIcon={<IconCash size={18} stroke={1.8} />}
+                                onClick={() => addPayment("Cash")}
+                                color="success"
+                            >
+                                CASH
+                            </Button>
+                            {selectedContact?.id !== 1 && (
+                                <Button
                                     fullWidth
-                                        component="label"
-                                        role={undefined}
-                                        variant="contained"
-                                        startIcon={<PaymentsIcon />}
-                                        onClick={() => addPayment('Cash')}
-                                        color="success"
-                                    >
-                                        CASH
-                                    </Button>
-                                </Grid>
-                                {selectedContact?.id !== 1 && (
-                                    <Grid size={{xs:6,sm:4}}>
-                                        <Button
-                                        fullWidth
-                                            component="label"
-                                            role={undefined}
-                                            variant="contained"
-                                            startIcon={<PauseCircleOutlinedIcon />}
-                                            onClick={() => addPayment('Credit')}
-                                            color="error"
-                                        >
-                                            CREDIT
-                                        </Button>
-                                    </Grid>
-                                )}
-                                <Grid size={{xs:6,sm:4}}>
-                                    <Button
-                                    fullWidth
-                                        component="label"
-                                        role={undefined}
-                                        variant="contained"
-                                        startIcon={<CreditCardIcon />}
-                                        onClick={() => addPayment('Cheque')}
-                                    >
-                                        CHEQUE
-                                    </Button>
-                                </Grid>
-                                <Grid size={{xs:6,sm:4}}>
-                                    <Button
-                                    fullWidth
-                                        component="label"
-                                        role={undefined}
-                                        variant="contained"
-                                        startIcon={<FontAwesomeIcon icon={faCreditCard} size={"2xl"} />}
-                                        onClick={() => addPayment('Card')}
-                                    >
-                                        CARD
-                                    </Button>
-                                </Grid>
-                            </Grid>
-                        </Grid>
-                    </Grid>
+                                    variant="contained"
+                                    startIcon={<IconCirclePause size={18} stroke={1.8} />}
+                                    onClick={() => addPayment("Credit")}
+                                    color="error"
+                                >
+                                    CREDIT
+                                </Button>
+                            )}
+                            <Button
+                                fullWidth
+                                variant="contained"
+                                startIcon={<IconCreditCard size={18} stroke={1.8} />}
+                                onClick={() => addPayment("Cheque")}
+                            >
+                                CHEQUE
+                            </Button>
+                            <Button
+                                fullWidth
+                                variant="contained"
+                                startIcon={<IconCreditCard size={18} stroke={1.8} />}
+                                onClick={() => addPayment("Card")}
+                            >
+                                CARD
+                            </Button>
+                        </Box>
+                    </Box>
 
                     <Divider sx={{ py: '0.5rem' }}></Divider>
 
@@ -424,9 +470,9 @@ export default function PaymentsCheckoutDialog({
                                 <TableRow key={index}>
                                     {/* Display Payment Method Icon */}
                                     <TableCell sx={{ padding: '5px 16px' }}>
-                                        {payment.payment_method === 'Cash' && <PaymentsIcon />}
-                                        {payment.payment_method === 'Cheque' && <CreditCardIcon />}
-                                        {payment.payment_method === 'Credit' && <PauseCircleOutlinedIcon />}
+                                        {payment.payment_method === 'Cash' && <IconCash size={18} stroke={1.8} />}
+                                        {payment.payment_method === 'Cheque' && <IconCreditCard size={18} stroke={1.8} />}
+                                        {payment.payment_method === 'Credit' && <IconCirclePause size={18} stroke={1.8} />}
                                         <span className="ml-2"><strong>{payment.payment_method}</strong></span>
                                     </TableCell>
 
@@ -438,7 +484,7 @@ export default function PaymentsCheckoutDialog({
                                     {/* Action Button to delete payment */}
                                     <TableCell align="center">
                                         <IconButton edge="end" color="error" onClick={() => deletePayment(index)}>
-                                            <HighlightOffIcon sx={{ fontSize: 22 }} />
+                                            <IconTrash size={18} stroke={1.8} />
                                         </IconButton>
                                     </TableCell>
                                 </TableRow>
@@ -475,7 +521,7 @@ export default function PaymentsCheckoutDialog({
                         fullWidth
                         sx={{ paddingY: "15px", fontSize: "1.5rem" }}
                         type="submit"
-                        disabled={amountReceived - ((cartTotal - discount) + recalculatedCharges) < 0 || loading || amountReceived > ((cartTotal - discount) + recalculatedCharges)}
+                        disabled={!loyaltyValid || amountReceived - reactiveFinalTotal < 0 || loading || amountReceived > reactiveFinalTotal}
                     >
                         {loading ? 'Loading...' : 'PAY'}
                     </Button>

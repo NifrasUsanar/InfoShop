@@ -14,8 +14,7 @@ import {
     Tooltip,
     Typography,
 } from '@mui/material';
-import DeleteIcon from '@mui/icons-material/Delete';
-import MoreVertIcon from '@mui/icons-material/MoreVert';
+import { IconDotsVertical, IconTrash } from '@tabler/icons-react';
 
 import QuantityInput from './QuantityInput';
 import CartItemModal from './CartItemModal';
@@ -164,7 +163,7 @@ export default function CartTable() {
                                                 size="small"
                                                 onClick={() => removeFromCart(index)}
                                             >
-                                                <DeleteIcon fontSize="small" />
+                                                <IconTrash size={18} stroke={1.8} />
                                             </IconButton>
                                         </Tooltip>
                                         <Tooltip title="More actions">
@@ -176,7 +175,7 @@ export default function CartTable() {
                                                 aria-expanded={open && menuItem === item ? 'true' : undefined}
                                                 onClick={(e) => handleClick(e, item)}
                                             >
-                                                <MoreVertIcon fontSize="small" />
+                                                <IconDotsVertical size={18} stroke={1.8} />
                                             </IconButton>
                                         </Tooltip>
                                     </TableCell>

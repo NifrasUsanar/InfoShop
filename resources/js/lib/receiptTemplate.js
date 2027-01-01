@@ -20,6 +20,7 @@ export const RECEIPT_BLOCK_LIBRARY = [
     { type: "spacer", label: "Spacer", hint: "Empty vertical space" },
     { type: "text", label: "Text", hint: "Static text or a data field" },
     { type: "box", label: "Box", hint: "Bordered or shaded text box" },
+    { type: "columns", label: "Columns", hint: "2 or 3 column layout" },
 ];
 
 export const RECEIPT_BINDINGS = [
@@ -144,6 +145,13 @@ const DEFAULT_STYLE_BY_TYPE = {
         background: "transparent",
         margin_bottom: 4,
     },
+    columns: {
+        column_count: 2,
+        column_gap: 10,
+        stack_on_mobile: false,
+        margin_top: 4,
+        margin_bottom: 6,
+    },
 };
 
 const DEFAULT_ROWS = {
@@ -185,6 +193,10 @@ export function createReceiptBlock(type) {
 
     if (type === "logo") {
         block.binding = "shop_logo";
+    }
+
+    if (type === "columns") {
+        block.columns = [[], []];
     }
 
     return block;
@@ -439,6 +451,32 @@ function normalizeReceiptElement(element) {
     if (element.type === "text" || element.type === "box") {
         normalized.binding = element.binding || "custom";
         normalized.text = element.text ?? template.text ?? "";
+    }
+
+    if (element.type === "columns") {
+        const count = Number(normalized.style?.column_count) === 3 ? 3 : 2;
+        normalized.style = {
+            ...normalized.style,
+            column_count: count,
+            column_gap: clampNumber(normalized.style?.column_gap, 0, 100, 10),
+            stack_on_mobile: Boolean(normalized.style?.stack_on_mobile),
+        };
+        const sourceColumns = Array.isArray(element.columns)
+            ? element.columns
+            : [];
+        const childTypes = RECEIPT_BLOCK_LIBRARY.map((item) => item.type).filter(
+            (type) => type !== "columns"
+        );
+        normalized.columns = Array.from({ length: count }, (_, columnIndex) =>
+            (sourceColumns[columnIndex] || [])
+                .filter(
+                    (child) =>
+                        child &&
+                        typeof child === "object" &&
+                        childTypes.includes(child.type)
+                )
+                .map((child) => normalizeReceiptElement(child))
+        );
     }
 
     return normalized;

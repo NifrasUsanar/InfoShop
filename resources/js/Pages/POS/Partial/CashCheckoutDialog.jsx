@@ -4,11 +4,11 @@ import Dialog from "@mui/material/Dialog";
 import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
-import PaymentsIcon from "@mui/icons-material/Payments";
+import { IconCash, IconPercentage, IconX } from "@tabler/icons-react";
 import { Box, Grid, IconButton, TextField, FormControlLabel, Checkbox } from "@mui/material";
-import CloseIcon from "@mui/icons-material/Close";
+
 import PrintReceiptModal from "@/Components/PrintReceiptModal";
-import PercentIcon from '@mui/icons-material/Percent';
+
 import InputAdornment from '@mui/material/InputAdornment';
 import { router } from '@inertiajs/react';
 import axios from "axios";
@@ -20,6 +20,7 @@ import { useSales as useCart } from '@/Context/SalesContext';
 import { SharedContext } from "@/Context/SharedContext";
 import { useCurrencyFormatter, toNumeric } from "@/lib/currencyFormatter";
 import { useCurrencyStore } from "@/stores/currencyStore";
+import LoyaltyRedeemField from "@/Components/LoyaltyRedeemField";
 
 export default function CashCheckoutDialog({ disabled }) {
     const formatCurrency = useCurrencyFormatter();
@@ -38,12 +39,24 @@ export default function CashCheckoutDialog({ disabled }) {
     const autoOpenPrintSetting = usePage().props.settings?.auto_open_print_dialog ?? '1';
     const [openPrintDialog, setOpenPrintDialog] = useState(autoOpenPrintSetting === '1');
 
+    const loyaltySettings = usePage().props.loyalty ?? { enabled: false };
     const [amountReceived, setAmountReceived] = useState(0);
     const [recalculatedCharges, setRecalculatedCharges] = useState(totalChargeAmount);
+    const [loyaltyPointsRedeemed, setLoyaltyPointsRedeemed] = useState(0);
+    const [loyaltyDiscount, setLoyaltyDiscount] = useState(0);
     const isMobile = window.innerWidth < 768;
 
-    // Calculate reactive final total with discount
-    const reactiveFinalTotal = (cartTotal - discount) + recalculatedCharges;
+    // Calculate reactive final total with bill discount, charges and loyalty redemption
+    const payableBeforeLoyalty = (cartTotal - discount) + recalculatedCharges;
+    const reactiveFinalTotal = Math.max(0, payableBeforeLoyalty - loyaltyDiscount);
+    const loyaltyEligible = !return_sale && !edit_sale && cartTotal > 0;
+    const loyaltyMin = Number(loyaltySettings?.min_points_for_redeem || 0);
+    const loyaltyValid = loyaltyPointsRedeemed === 0 || loyaltyPointsRedeemed >= loyaltyMin;
+
+    const handleLoyaltyChange = (points, discountAmount) => {
+        setLoyaltyPointsRedeemed(points);
+        setLoyaltyDiscount(discountAmount);
+    };
 
     // Initialize recalculated charges when dialog opens or when charges/cartTotal/discount change
     useEffect(() => {
@@ -63,12 +76,16 @@ export default function CashCheckoutDialog({ disabled }) {
 
     const handleClickOpen = () => {
         setContextDiscount(0);
+        setLoyaltyPointsRedeemed(0);
+        setLoyaltyDiscount(0);
         setOpen(true);
     };
 
     const handleClose = () => {
         setAmountReceived(0)
         setContextDiscount(0)
+        setLoyaltyPointsRedeemed(0);
+        setLoyaltyDiscount(0);
         setOpen(false);
     };
 
@@ -83,8 +100,10 @@ export default function CashCheckoutDialog({ disabled }) {
         // Sanitize numeric fields
         formJson.amount_received = toNumeric(formJson.amount_received);
         formJson.discount = toNumeric(formJson.discount);
-        formJson.net_total = toNumeric((cartTotal - discount) + recalculatedCharges);
-        formJson.change_amount = toNumeric(amountReceived - ((cartTotal - discount) + recalculatedCharges));
+        formJson.loyalty_points_redeemed = toNumeric(loyaltyPointsRedeemed);
+        formJson.loyalty_discount = toNumeric(loyaltyDiscount);
+        formJson.net_total = toNumeric(reactiveFinalTotal);
+        formJson.change_amount = toNumeric(amountReceived - reactiveFinalTotal);
 
         formJson.cartItems = cartState.map(item => ({
             ...item,
@@ -96,7 +115,7 @@ export default function CashCheckoutDialog({ disabled }) {
             ...c,
             rate_value: toNumeric(c.rate_value)
         }));
-        formJson.profit_amount = totalProfit - discount; //total profit is from the sale items, but we apply discount for the bill also
+        formJson.profit_amount = totalProfit - discount - loyaltyDiscount; // total profit includes bill discount and loyalty redemption also
         formJson.sale_date = saleDate;
         formJson.sale_time = saleTime;
         formJson.payment_method = 'Cash'
@@ -119,6 +138,8 @@ export default function CashCheckoutDialog({ disabled }) {
                 emptyCart() //Clear the cart from the Context API
                 setAmountReceived(0)
                 setContextDiscount(0)
+                setLoyaltyPointsRedeemed(0)
+                setLoyaltyDiscount(0)
                 if (openPrintDialog && resp.data.receipt) {
                     setReceiptData(resp.data.receipt);
                     setShowPrintModal(true);
@@ -169,7 +190,7 @@ export default function CashCheckoutDialog({ disabled }) {
                 color="success"
                 sx={{ paddingY: "15px", flexGrow: "1" }}
                 size="large"
-                endIcon={<PaymentsIcon />}
+                endIcon={<IconCash size={20} stroke={1.8} />}
                 onClick={handleClickOpen}
                 disabled={disabled}
                 fullWidth
@@ -203,7 +224,7 @@ export default function CashCheckoutDialog({ disabled }) {
                         color: theme.palette.grey[500],
                     })}
                 >
-                    <CloseIcon />
+                    <IconX size={20} stroke={1.8} />
                 </IconButton>
                 <DialogContent>
                     <TextField
@@ -261,13 +282,23 @@ export default function CashCheckoutDialog({ disabled }) {
                                 endAdornment: (
                                     <InputAdornment position="start">
                                         <IconButton color="primary" onClick={discountPercentage}>
-                                            <PercentIcon fontSize="large"></PercentIcon>
+                                            <IconPercentage size={24} stroke={1.8} />
                                         </IconButton>
                                     </InputAdornment>
                                 ),
                             }
                         }}
                     />
+
+                    {loyaltyEligible && (
+                        <LoyaltyRedeemField
+                            contact={selectedCustomer}
+                            settings={loyaltySettings}
+                            points={loyaltyPointsRedeemed}
+                            maxAmount={payableBeforeLoyalty}
+                            onChange={handleLoyaltyChange}
+                        />
+                    )}
 
                     <Grid container spacing={{ xs: 2, md: 1 }} mt={3}>
                         <Grid size={{ xs: 12, sm: 6 }}>
@@ -277,7 +308,7 @@ export default function CashCheckoutDialog({ disabled }) {
                                 label="Payable Amount"
                                 variant="outlined"
                                 name="net_total"
-                                value={formatCurrency((cartTotal - discount) + recalculatedCharges, false)}
+                                value={formatCurrency(reactiveFinalTotal, false)}
                                 sx={{input: { textAlign: "center", fontSize: '2rem' }, }}
                                 slotProps={{
                                     input: {
@@ -296,7 +327,7 @@ export default function CashCheckoutDialog({ disabled }) {
                                 variant="outlined"
                                 name="change_amount"
                                 sx={{input: { textAlign: "center", fontSize: '2rem' } }}
-                                value={formatCurrency(amountReceived - ((cartTotal - discount) + recalculatedCharges), false)}
+                                value={formatCurrency(amountReceived - reactiveFinalTotal, false)}
                                 slotProps={{
                                     input: {
                                         readOnly: true,
@@ -339,9 +370,10 @@ export default function CashCheckoutDialog({ disabled }) {
                         // onClick={handleClose}
                         disabled={
                             !amountReceived ||
+                            !loyaltyValid ||
                             (cartTotal < 0 && amountReceived === 0) ||
-                            (cartTotal < 0 && amountReceived != ((cartTotal - discount) + recalculatedCharges)) ||
-                            (cartTotal >= 0 && (amountReceived - ((cartTotal - discount) + recalculatedCharges)) < 0) ||
+                            (cartTotal < 0 && amountReceived != reactiveFinalTotal) ||
+                            (cartTotal >= 0 && (amountReceived - reactiveFinalTotal) < 0) ||
                             loading
 
                         }

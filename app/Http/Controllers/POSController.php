@@ -30,6 +30,9 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Mail;
 use App\Models\Charge;
+use App\Models\Shift;
+use App\Models\LoyaltyPointTransaction;
+use App\Services\LoyaltyService;
 
 class POSController extends Controller
 {
@@ -132,9 +135,48 @@ class POSController extends Controller
         return response()->json($products);
     }
 
+    /**
+     * Props for the loyalty redemption controls in the checkout dialogs.
+     */
+    private function loyaltyProps(): array
+    {
+        $settings = LoyaltyService::settings();
+
+        return [
+            'loyalty' => [
+                'enabled' => $settings['amount_per_point'] > 0,
+                'amount_per_point' => $settings['amount_per_point'],
+                'max_points_per_purchase' => $settings['max_points_per_purchase'],
+                'points_expiration_days' => $settings['points_expiration_days'],
+                'min_points_for_redeem' => $settings['min_points_for_redeem'],
+            ],
+        ];
+    }
+
+    /**
+     * Props describing the active shift of the signed-in cashier.
+     */
+    private function shiftProps(?int $storeId): array
+    {
+        $active = Shift::activeForUser(Auth::id(), $storeId);
+
+        return [
+            'shift' => [
+                'requires_shift' => (bool) Auth::user()?->requiresOpenShift(),
+                'active' => $active ? [
+                    'id' => $active->id,
+                    'store_id' => (int) $active->store_id,
+                    'register_id' => $active->register_id,
+                    'opened_at' => $active->opened_at?->toDateTimeString(),
+                    'opening_float' => (float) $active->opening_float,
+                ] : null,
+            ],
+        ];
+    }
+
     public function index()
     {
-        $contacts = Contact::select('id', 'name', 'balance')->customers()->get();
+        $contacts = Contact::select('id', 'name', 'balance', 'loyalty_points')->customers()->get();
         $currentStore = Store::find(session('store_id', Auth::user()->store_id));
 
         if (!$currentStore) {
@@ -178,7 +220,10 @@ class POSController extends Controller
             'cart_first_focus' => $cart_first_focus,
             'misc_settings' => $miscSettings,
             'default_charges' => $defaultCharges,
+            'currentStoreId' => $currentStore->id,
             ...$this->registerProps($currentStore->id),
+            ...$this->loyaltyProps(),
+            ...$this->shiftProps($currentStore->id),
         ]);
     }
 
@@ -273,7 +318,7 @@ class POSController extends Controller
     public function editSale(Request $request, $sale_id)
     {
         $sale = Sale::findOrFail($sale_id);
-        $contacts = Contact::select('id', 'name', 'balance')->where('id', $sale->contact_id)->get();
+        $contacts = Contact::select('id', 'name', 'balance', 'loyalty_points')->where('id', $sale->contact_id)->get();
         $currentStore = Store::find($sale->store_id);
 
         $categories = Collection::where('collection_type', 'category')->get();
@@ -317,14 +362,17 @@ class POSController extends Controller
             'sale_data' => $sale,
             'misc_settings' => $miscSettings,
             'default_charges' => $defaultCharges,
+            'currentStoreId' => $sale->store_id,
             ...$this->registerProps((int) $sale->store_id),
+            ...$this->loyaltyProps(),
+            ...$this->shiftProps((int) $sale->store_id),
         ]);
     }
 
     public function returnIndex(Request $request, $sale_id)
     {
         $sale = Sale::find($sale_id);
-        $contacts = Contact::select('id', 'name', 'balance')->where('id', $sale->contact_id)->get();
+        $contacts = Contact::select('id', 'name', 'balance', 'loyalty_points')->where('id', $sale->contact_id)->get();
         $currentStore = Store::find($sale->store_id);
 
         $miscSettings = Setting::where('meta_key', 'misc_settings')->first();
@@ -410,7 +458,10 @@ class POSController extends Controller
             'cart_first_focus' => $cart_first_focus,
             'misc_settings' => $miscSettings,
             'default_charges' => $defaultCharges,
+            'currentStoreId' => $sale->store_id,
             ...$this->registerProps((int) $sale->store_id),
+            ...$this->loyaltyProps(),
+            ...$this->shiftProps((int) $sale->store_id),
         ]);
     }
 
@@ -441,6 +492,9 @@ class POSController extends Controller
             'sale_time' => $request->input('sale_time', Carbon::now()->format('H:i:s')),
             'total_amount' => $request->input('net_total'),
             'discount' => $request->input('discount'),
+            'loyalty_points_redeemed' => $request->input('loyalty_points_redeemed', 0) ?? 0,
+            'loyalty_discount' => $request->input('loyalty_discount', 0) ?? 0,
+            'loyalty_points_earned' => $request->input('loyalty_points_earned', 0) ?? 0,
             'amount_received' => $request->input('amount_received', 0),
             'profit_amount' => $request->input('profit_amount', 0),
             'status' => 'pending',
@@ -449,6 +503,15 @@ class POSController extends Controller
             'created_by' => $request->input('created_by') ?? Auth::id(),
             'cart_snapshot' => json_encode($request->input('cartItems')),
         ];
+
+        if ($request->boolean('from_sync') && $request->filled('shift_id')) {
+            $saleData['shift_id'] = $request->input('shift_id');
+        } else {
+            $activeShift = Shift::activeForUser(Auth::id(), $storeId ? (int) $storeId : null);
+            if ($activeShift && empty($edit_sale)) {
+                $saleData['shift_id'] = $activeShift->id;
+            }
+        }
 
         // Add sync_id if provided (for offline sync - Firebase invoice number)
         if ($request->has('sync_id') && !empty($request->input('sync_id'))) {
@@ -673,6 +736,23 @@ class POSController extends Controller
         $paymentMethod = $request->input('payment_method', 'none');
         $payments = $request->payments;
         $syncId = $request->input('sync_id');
+        $isReturnSale = filter_var($request->input('return_sale'), FILTER_VALIDATE_BOOLEAN);
+        $fromSync = $request->boolean('from_sync');
+        $loyaltyPointsRequested = round((float) $request->input('loyalty_points_redeemed', 0), 2);
+        $loyaltyContact = null;
+
+        if ($fromSync) {
+            $loyaltyPointsRequested = 0;
+        } elseif ($loyaltyPointsRequested > 0 && empty($request->input('edit_sale')) && ! $isReturnSale) {
+            $loyaltyContact = Contact::find($request->input('contact_id'));
+            $loyaltyCheck = LoyaltyService::validateRedemption($loyaltyContact, $loyaltyPointsRequested);
+
+            if (! $loyaltyCheck['ok']) {
+                return response()->json(['error' => $loyaltyCheck['error']], 422);
+            }
+        } else {
+            $loyaltyPointsRequested = 0;
+        }
 
         // Idempotency: a sale carries a sync_id so that a retried request (an
         // offline counter pushing the same sale again) never creates a second
@@ -688,6 +768,55 @@ class POSController extends Controller
         DB::beginTransaction();
         try {
             $sale = $this->prepareSaleData($request);
+
+            if ($loyaltyPointsRequested > 0 && $loyaltyContact) {
+                $loyaltyDiscount = LoyaltyService::redeem($loyaltyContact, $loyaltyPointsRequested, $sale, Auth::id());
+                $sale->loyalty_points_redeemed = $loyaltyPointsRequested;
+                $sale->loyalty_discount = $loyaltyDiscount;
+                $sale->save();
+            }
+
+            // A sale pushed from a counter already earned/redeemed its loyalty
+            // points locally. Mirror those ledger entries on the master once,
+            // keyed by the same sync id, and update the master contact balance.
+            if ($fromSync) {
+                foreach ((array) $request->input('loyalty_transactions', []) as $loyaltyRow) {
+                    $loyaltySyncId = is_array($loyaltyRow) ? ($loyaltyRow['sync_id'] ?? null) : null;
+
+                    if (empty($loyaltySyncId) || LoyaltyPointTransaction::where('sync_id', $loyaltySyncId)->exists()) {
+                        continue;
+                    }
+
+                    $contactId = $loyaltyRow['contact_id'] ?? $sale->contact_id;
+                    $contact = Contact::whereKey($contactId)->lockForUpdate()->first()
+                        ?? Contact::whereKey($sale->contact_id)->lockForUpdate()->first();
+
+                    if (! $contact || (int) $contact->id === LoyaltyService::GUEST_CONTACT_ID) {
+                        continue;
+                    }
+
+                    $points = (float) ($loyaltyRow['points'] ?? 0);
+
+                    LoyaltyPointTransaction::create([
+                        'contact_id' => $contact->id,
+                        'store_id' => $loyaltyRow['store_id'] ?? $sale->store_id,
+                        'points' => $points,
+                        'type' => $loyaltyRow['type'] ?? 'manual_adjustment',
+                        'description' => $loyaltyRow['description'] ?? null,
+                        'expires_at' => ! empty($loyaltyRow['expires_at'])
+                            ? \Carbon\Carbon::parse($loyaltyRow['expires_at'])
+                            : null,
+                        'reference_id' => $sale->id,
+                        'sync_id' => $loyaltySyncId,
+                        'created_by' => $loyaltyRow['created_by'] ?? $sale->created_by ?? Auth::id(),
+                    ]);
+
+                    $newBalance = max(0, (float) $contact->loyalty_points + $points);
+                    $contact->loyalty_points = $newBalance;
+                    $contact->loyalty_points_balance = $newBalance;
+                    $contact->save();
+                }
+            }
 
             if ($paymentMethod == 'Cash') {
                 Transaction::create([
@@ -926,6 +1055,16 @@ class POSController extends Controller
             if ($totalChargeAmount != 0) {
                 $sale->total_charge_amount = $totalChargeAmount;
                 $sale->save();
+            }
+
+            // Award loyalty points for completed, non-edited sales.
+            if (! $fromSync && empty($request->input('edit_sale')) && $sale->sale_type === 'sale' && ! $isReturnSale) {
+                $earnedPoints = LoyaltyService::earnForSale($sale->fresh());
+
+                if ($earnedPoints > 0) {
+                    $sale->loyalty_points_earned = $earnedPoints;
+                    $sale->save();
+                }
             }
 
             DB::commit();

@@ -19,16 +19,14 @@ import {
 } from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
 import SearchIcon from "@mui/icons-material/Search";
-import QrCode2Icon from "@mui/icons-material/QrCode2";
+import { IconArchiveOff, IconArchiveRestore, IconBarcode, IconHistory } from "@tabler/icons-react";
 import ErrorOutlineIcon from "@mui/icons-material/ErrorOutlined";
 import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 import EditIcon from "@mui/icons-material/Edit";
 import { Link, router } from "@inertiajs/react";
 import FindReplaceIcon from "@mui/icons-material/FindReplace";
-import HistoryIcon from '@mui/icons-material/History';
 import StarIcon from "@mui/icons-material/Star";
 import StarBorderIcon from "@mui/icons-material/StarBorder";
-import { Barcode, ArchiveX, ArchiveRestore } from 'lucide-react';
 import BatchModal from "./Partials/BatchModal";
 import QuantityModal from "./Partials/QuantityModal";
 import CustomPagination from "@/Components/CustomPagination";
@@ -296,8 +294,8 @@ const productColumns = (handleProductEdit, onToggleFeatured, onToggleActive, loa
     {
         field: "action",
         headerName: "Action",
-        align: "center",
-        headerAlign: "center",
+        align: "right",
+        headerAlign: "right",
         width: 200,
         renderCell: (params) => {
             return (
@@ -305,20 +303,25 @@ const productColumns = (handleProductEdit, onToggleFeatured, onToggleActive, loa
                     sx={{
                         display: "flex",
                         gap: 1,
-                        justifyContent: "center",
+                        justifyContent: "flex-end",
                         alignItems: "center",
                         flexWrap: "nowrap",
+                        width: "100%",
                     }}
                 >
                     {/* <Link href={`/product/${params.row.batch_id}/barcode`}>
                         <QrCode2Icon color="primary" />
                     </Link> */}
                     <Link href={`/product/${params.row.batch_id}/barcode-v2`}>
-                        <Barcode size={22} stroke="#1976d2" />
+                        <IconBarcode size={20} stroke={1.8} color="#1976d2" />
                     </Link>
-                    <Link href={`/quantity/${params.row.stock_id}/log`}>
-                        <HistoryIcon color="primary" sx={{ fontSize: 22 }} />
-                    </Link>
+                    {params.row.stock_id &&
+                        (params.row.is_stock_managed === undefined ||
+                            Number(params.row.is_stock_managed) === 1) && (
+                            <Link href={`/quantity/${params.row.stock_id}/log`}>
+                                <IconHistory size={20} stroke={1.8} color="#1976d2" />
+                            </Link>
+                        )}
                     {params.row.is_active === 1 && (
                         <MasterOnly>
                             <IconButton
@@ -326,7 +329,7 @@ const productColumns = (handleProductEdit, onToggleFeatured, onToggleActive, loa
                                 onClick={() => onToggleActive(params.row.batch_id)}
                                 sx={{ cursor: 'pointer' }}
                             >
-                                <ArchiveX size={22} stroke="#d32f2f" />
+                                <IconArchiveOff size={20} stroke={1.8} color="#d32f2f" />
                             </IconButton>
                         </MasterOnly>
                     )}
@@ -337,7 +340,7 @@ const productColumns = (handleProductEdit, onToggleFeatured, onToggleActive, loa
                                 onClick={() => onToggleActive(params.row.batch_id)}
                                 sx={{ cursor: 'pointer' }}
                             >
-                                <ArchiveRestore size={22} stroke="#4caf50" />
+                                <IconArchiveRestore size={20} stroke={1.8} color="#4caf50" />
                             </IconButton>
                         </MasterOnly>
                     )}

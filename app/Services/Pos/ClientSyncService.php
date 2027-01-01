@@ -49,6 +49,9 @@ class ClientSyncService
         'permissions',
         'role_has_permissions',
         'model_has_roles',
+        'shifts',
+        'held_carts',
+        'loyalty_point_transactions',
     ];
 
     /**
@@ -185,6 +188,38 @@ class ClientSyncService
             'conflict' => ['id'],
             'columns' => [
                 'id' => 'id', 'name' => 'name', 'guard_name' => 'guard_name',
+                'requires_open_shift' => 'requires_open_shift',
+            ],
+        ],
+        'shifts' => [
+            'conflict' => ['sync_id'],
+            'columns' => [
+                'sync_id' => 'sync_id', 'user_id' => 'user_id', 'store_id' => 'store_id',
+                'register_id' => 'register_id', 'opened_at' => 'opened_at', 'closed_at' => 'closed_at',
+                'opening_float' => 'opening_float', 'expected_cash' => 'expected_cash',
+                'counted_cash' => 'counted_cash', 'variance' => 'variance',
+                'closing_note' => 'closing_note', 'status' => 'status', 'created_at' => 'created_at',
+                'updated_at' => 'updated_at', 'synced_at' => 'updated_at',
+            ],
+        ],
+        'held_carts' => [
+            'conflict' => ['sync_id'],
+            'columns' => [
+                'sync_id' => 'sync_id', 'store_id' => 'store_id', 'register_id' => 'register_id',
+                'user_id' => 'user_id', 'contact_id' => 'contact_id', 'label' => 'label',
+                'note' => 'note', 'items' => 'items', 'item_count' => 'item_count',
+                'total' => 'total', 'deposit' => 'deposit', 'status' => 'status',
+                'expires_at' => 'expires_at', 'resumed_at' => 'resumed_at',
+                'created_at' => 'created_at', 'updated_at' => 'updated_at', 'synced_at' => 'updated_at',
+            ],
+        ],
+        'loyalty_point_transactions' => [
+            'conflict' => ['sync_id'],
+            'columns' => [
+                'sync_id' => 'sync_id', 'contact_id' => 'contact_id', 'store_id' => 'store_id',
+                'points' => 'points', 'type' => 'type', 'description' => 'description',
+                'expires_at' => 'expires_at', 'created_by' => 'created_by',
+                'created_at' => 'created_at', 'updated_at' => 'updated_at', 'synced_at' => 'updated_at',
             ],
         ],
         'permissions' => [
@@ -210,7 +245,10 @@ class ClientSyncService
     /**
      * The columns that carry a date.
      */
-    private const DATES = ['created_at', 'updated_at', 'expiry_date'];
+    private const DATES = [
+        'created_at', 'updated_at', 'expiry_date',
+        'opened_at', 'closed_at', 'expires_at', 'resumed_at', 'synced_at',
+    ];
 
     /**
      * How far the counter's clock may be from the master's before it is worth a
@@ -241,7 +279,7 @@ class ClientSyncService
     /**
      * The columns that carry a json value.
      */
-    private const JSONS = ['meta_data', 'meta_value'];
+    private const JSONS = ['meta_data', 'meta_value', 'items'];
 
     /**
      * The last time each table changed on either side of the replication.
@@ -369,6 +407,9 @@ class ClientSyncService
             'contacts' => ['pushed' => 0, 'errors' => []],
             'cash_logs' => ['pushed' => 0, 'errors' => []],
             'sales' => ['pushed' => 0, 'errors' => []],
+            'shifts' => ['pushed' => 0, 'errors' => []],
+            'held_carts' => ['pushed' => 0, 'errors' => []],
+            'loyalty_transactions' => ['pushed' => 0, 'errors' => []],
             'error' => null,
         ];
 
@@ -384,6 +425,10 @@ class ClientSyncService
         // has not heard of yet.
         $result['contacts'] = $this->pushContacts();
 
+        // Shifts go up before the cash movements and sales that point at them.
+        $result['shifts'] = $this->pushShifts();
+        $result['held_carts'] = $this->pushHeldCarts();
+
         // The cash movements a counter made while the master was away.
         $result['cash_logs'] = $this->pushCashLogs();
 
@@ -391,15 +436,207 @@ class ClientSyncService
         // master would not know the customer.
         $result['sales'] = $this->pushSales();
 
+        // Points from manual adjustments, expiries or other non-sale entries.
+        // Sale loyalty entries are mirrored with the sale itself and this push
+        // simply confirms them as duplicates.
+        $result['loyalty_transactions'] = $this->pushLoyaltyTransactions();
+
         $result['ok'] = $result['error'] === null;
 
         $this->rememberPushedTables([
             'contacts' => (int) ($result['contacts']['pushed'] ?? 0),
             'cash_logs' => (int) ($result['cash_logs']['pushed'] ?? 0),
             'sales' => (int) ($result['sales']['pushed'] ?? 0),
+            'shifts' => (int) ($result['shifts']['pushed'] ?? 0),
+            'held_carts' => (int) ($result['held_carts']['pushed'] ?? 0),
+            'loyalty_point_transactions' => (int) ($result['loyalty_transactions']['pushed'] ?? 0),
         ]);
 
         Cache::put('pos.last_push', now()->toIso8601String(), now()->addDays(30));
+
+        return $result;
+    }
+
+    /**
+     * Push shifts created or updated on the counter.
+     */
+    private function pushShifts(): array
+    {
+        $result = ['pushed' => 0, 'errors' => []];
+
+        $shifts = \App\Models\Shift::withTrashed()
+            ->whereNotNull('sync_id')
+            ->whereNull('synced_at')
+            ->limit(100)
+            ->get();
+
+        if ($shifts->isEmpty()) {
+            return $result;
+        }
+
+        $payload = $shifts->map(fn (\App\Models\Shift $shift) => [
+            'sync_id' => $shift->sync_id,
+            'user_id' => $shift->user_id,
+            'store_id' => $shift->store_id,
+            'register_id' => $shift->register_id,
+            'opened_at' => $shift->opened_at?->toDateTimeString(),
+            'closed_at' => $shift->closed_at?->toDateTimeString(),
+            'opening_float' => (float) $shift->opening_float,
+            'expected_cash' => $shift->expected_cash !== null ? (float) $shift->expected_cash : null,
+            'counted_cash' => $shift->counted_cash !== null ? (float) $shift->counted_cash : null,
+            'variance' => $shift->variance !== null ? (float) $shift->variance : null,
+            'closing_note' => $shift->closing_note,
+            'status' => $shift->status,
+            'deleted_at' => $shift->deleted_at?->toDateTimeString(),
+        ])->all();
+
+        try {
+            $answer = $this->master->pushShifts($payload);
+        } catch (MasterUnreachableException $e) {
+            $result['errors'][] = ['error' => $e->getMessage()];
+            return $result;
+        }
+
+        foreach ($answer['synced'] ?? [] as $synced) {
+            $shift = \App\Models\Shift::withTrashed()->where('sync_id', $synced['sync_id'] ?? null)->first();
+            if ($shift) {
+                $shift->synced_at = now();
+                $shift->saveQuietly();
+                $result['pushed']++;
+            }
+        }
+
+        foreach ($answer['errors'] ?? [] as $error) {
+            $result['errors'][] = $error;
+        }
+
+        return $result;
+    }
+
+    /**
+     * Push held carts created, resumed or removed on the counter.
+     */
+    private function pushHeldCarts(): array
+    {
+        $result = ['pushed' => 0, 'errors' => []];
+
+        $carts = \App\Models\HeldCart::withTrashed()
+            ->whereNotNull('sync_id')
+            ->whereNull('synced_at')
+            ->limit(100)
+            ->get();
+
+        if ($carts->isEmpty()) {
+            return $result;
+        }
+
+        $payload = $carts->map(fn (\App\Models\HeldCart $cart) => [
+            'sync_id' => $cart->sync_id,
+            'store_id' => $cart->store_id,
+            'register_id' => $cart->register_id,
+            'user_id' => $cart->user_id,
+            'contact_id' => $cart->contact_id ? $this->masterContactId($cart->contact_id) : null,
+            'label' => $cart->label,
+            'note' => $cart->note,
+            'items' => $cart->items ?? [],
+            'item_count' => (int) $cart->item_count,
+            'total' => (float) $cart->total,
+            'deposit' => (float) $cart->deposit,
+            'status' => $cart->status,
+            'expires_at' => $cart->expires_at?->toDateTimeString(),
+            'resumed_at' => $cart->resumed_at?->toDateTimeString(),
+            'deleted_at' => $cart->deleted_at?->toDateTimeString(),
+        ])->all();
+
+        try {
+            $answer = $this->master->pushHeldCarts($payload);
+        } catch (MasterUnreachableException $e) {
+            $result['errors'][] = ['error' => $e->getMessage()];
+            return $result;
+        }
+
+        foreach ($answer['synced'] ?? [] as $synced) {
+            $cart = \App\Models\HeldCart::withTrashed()->where('sync_id', $synced['sync_id'] ?? null)->first();
+            if ($cart) {
+                $cart->synced_at = now();
+                $cart->saveQuietly();
+                $result['pushed']++;
+            }
+        }
+
+        foreach ($answer['errors'] ?? [] as $error) {
+            $result['errors'][] = $error;
+        }
+
+        return $result;
+    }
+
+    /**
+     * Push loyalty point transactions created on the counter.
+     */
+    private function pushLoyaltyTransactions(): array
+    {
+        $result = ['pushed' => 0, 'errors' => []];
+
+        $transactions = \App\Models\LoyaltyPointTransaction::whereNotNull('sync_id')
+            ->whereNull('synced_at')
+            ->orderBy('id')
+            ->limit(100)
+            ->get();
+
+        if ($transactions->isEmpty()) {
+            return $result;
+        }
+
+        $payload = [];
+        $waiting = [];
+
+        foreach ($transactions as $transaction) {
+            $masterContactId = $this->masterContactId($transaction->contact_id);
+
+            if ($transaction->contact_id && $masterContactId === null) {
+                $waiting[] = ['error' => 'The customer of loyalty transaction #'.$transaction->id.' is not on the master yet.'];
+                continue;
+            }
+
+            $payload[] = [
+                'sync_id' => $transaction->sync_id,
+                'contact_id' => $masterContactId,
+                'store_id' => $transaction->store_id,
+                'points' => (float) $transaction->points,
+                'type' => $transaction->type,
+                'description' => $transaction->description,
+                'expires_at' => $transaction->expires_at?->toDateTimeString(),
+                'created_by' => $transaction->created_by,
+            ];
+        }
+
+        if ($payload === []) {
+            $result['errors'] = $waiting;
+            return $result;
+        }
+
+        try {
+            $answer = $this->master->pushLoyaltyTransactions($payload);
+        } catch (MasterUnreachableException $e) {
+            $result['errors'] = array_merge($waiting, [['error' => $e->getMessage()]]);
+            return $result;
+        }
+
+        foreach ($answer['synced'] ?? [] as $synced) {
+            $transaction = \App\Models\LoyaltyPointTransaction::where('sync_id', $synced['sync_id'] ?? null)->first();
+            if ($transaction) {
+                $transaction->synced_at = now();
+                $transaction->saveQuietly();
+                $result['pushed']++;
+            }
+        }
+
+        foreach ($answer['errors'] ?? [] as $error) {
+            $result['errors'][] = $error;
+        }
+
+        $result['errors'] = array_merge($result['errors'], $waiting);
 
         return $result;
     }
@@ -1162,7 +1399,7 @@ class ClientSyncService
             return ['register_no' => Pos::registerNo()];
         }
 
-        if ($table === 'settings') {
+        if ($table === 'settings' || $table === 'shifts' || $table === 'held_carts' || $table === 'loyalty_point_transactions') {
             return ['store_id' => Pos::storeId()];
         }
 
@@ -1204,6 +1441,10 @@ class ClientSyncService
             return $this->storeRoleHasPermissions($rows);
         }
 
+        if ($table === 'loyalty_point_transactions') {
+            return $this->storeLoyaltyPointTransactions($rows);
+        }
+
         $now = now()->format('Y-m-d H:i:s');
 
         // Some tables are pivots without a time of their own.
@@ -1215,7 +1456,25 @@ class ClientSyncService
         // writes over them.
         $own = $table === 'users' ? $this->localUsers() : [];
 
+        // A shift or held cart the counter changed locally but has not pushed
+        // yet must survive the next pull. Otherwise the master's older copy
+        // would overwrite a close/resume before the counter gets to push it.
+        $pendingSyncIds = [];
+        if (in_array($table, ['shifts', 'held_carts'], true)
+            && Schema::hasColumn($target, 'sync_id')
+            && Schema::hasColumn($target, 'synced_at')) {
+            $pendingSyncIds = DB::table($target)
+                ->whereNotNull('sync_id')
+                ->whereNull('synced_at')
+                ->pluck('sync_id')
+                ->all();
+        }
+
         foreach ($rows as $row) {
+            if ($pendingSyncIds !== [] && ! empty($row['sync_id']) && in_array($row['sync_id'], $pendingSyncIds, true)) {
+                continue;
+            }
+
             $values = [];
 
             foreach ($spec['columns'] as $column => $source) {
@@ -1292,6 +1551,62 @@ class ClientSyncService
     }
 
     /**
+     * Store loyalty ledger rows from the master, resolving the master's
+     * customer id to the counter's local customer row.
+     */
+    private function storeLoyaltyPointTransactions(array $rows): int
+    {
+        $now = now()->format('Y-m-d H:i:s');
+        $written = 0;
+
+        foreach ($rows as $row) {
+            $syncId = $row['sync_id'] ?? null;
+
+            if (empty($syncId)) {
+                continue;
+            }
+
+            // A counter change waiting to go up is not overwritten by the
+            // master's older copy of the same transaction.
+            $existing = DB::table('loyalty_point_transactions')->where('sync_id', $syncId)->first();
+            if ($existing && $existing->synced_at === null) {
+                continue;
+            }
+
+            $masterContactId = (int) ($row['contact_id'] ?? 0);
+            $contact = Contact::where('master_id', $masterContactId)->first()
+                ?? Contact::where('id', $masterContactId)->first();
+
+            if (! $contact) {
+                continue;
+            }
+
+            $values = [
+                'sync_id' => $syncId,
+                'contact_id' => $contact->id,
+                'store_id' => (int) ($row['store_id'] ?? 1),
+                'points' => (float) ($row['points'] ?? 0),
+                'type' => $row['type'] ?? 'manual_adjustment',
+                'description' => $row['description'] ?? null,
+                'expires_at' => $this->date($row['expires_at'] ?? null),
+                'created_by' => $row['created_by'] ?? 1,
+                'created_at' => $this->date($row['created_at'] ?? null) ?? $now,
+                'updated_at' => $this->date($row['updated_at'] ?? null) ?? $now,
+                'synced_at' => $this->date($row['updated_at'] ?? null) ?? $now,
+            ];
+
+            DB::table('loyalty_point_transactions')->updateOrInsert(
+                ['sync_id' => $syncId],
+                $values
+            );
+
+            $written++;
+        }
+
+        return $written;
+    }
+
+    /**
      * Write the master's roles with the master's own ids.
      *
      * A counter seeds its roles independently, so the same role may already
@@ -1316,6 +1631,7 @@ class ClientSyncService
                 'id' => (int) $row['id'],
                 'name' => (string) $row['name'],
                 'guard_name' => (string) ($row['guard_name'] ?? 'web'),
+                'requires_open_shift' => (bool) ($row['requires_open_shift'] ?? false),
                 'created_at' => $now,
                 'updated_at' => $now,
             ];
@@ -2317,6 +2633,7 @@ class ClientSyncService
                 'store_id' => $log->store_id,
                 'register_no' => $register?->register_no ?? \App\Helpers\Pos::registerNo(),
                 'register_code' => $register?->invoiceCode(),
+                'shift_sync_id' => $log->shift?->sync_id,
                 'created_by' => $log->created_by,
             ];
         })->all();
@@ -2503,6 +2820,24 @@ class ClientSyncService
             'created_at' => $sale->created_at?->toIso8601String(),
             'net_total' => (float) $sale->total_amount,
             'discount' => (float) ($sale->discount ?? 0),
+            'loyalty_points_redeemed' => (float) ($sale->loyalty_points_redeemed ?? 0),
+            'loyalty_discount' => (float) ($sale->loyalty_discount ?? 0),
+            'loyalty_points_earned' => (float) ($sale->loyalty_points_earned ?? 0),
+            'loyalty_transactions' => \App\Models\LoyaltyPointTransaction::where('reference_id', $sale->id)
+                ->whereIn('type', ['earn', 'redeem'])
+                ->get()
+                ->map(fn ($transaction) => [
+                    'sync_id' => $transaction->sync_id,
+                    'contact_id' => $masterContactId,
+                    'store_id' => $transaction->store_id,
+                    'points' => (float) $transaction->points,
+                    'type' => $transaction->type,
+                    'description' => $transaction->description,
+                    'expires_at' => $transaction->expires_at?->toDateTimeString(),
+                    'created_by' => $transaction->created_by,
+                ])
+                ->all(),
+            'shift_sync_id' => $sale->shift?->sync_id,
             'total_charge_amount' => (float) ($sale->total_charge_amount ?? 0),
             'amount_received' => (float) ($sale->amount_received ?? 0),
             'profit_amount' => (float) ($sale->profit_amount ?? 0),

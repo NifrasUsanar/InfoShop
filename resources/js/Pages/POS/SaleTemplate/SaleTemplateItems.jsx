@@ -4,7 +4,7 @@ import CardContent from "@mui/material/CardContent";
 import CardMedia from "@mui/material/CardMedia";
 import { Typography, Box,  Grid, IconButton } from "@mui/material";
 import { usePage } from "@inertiajs/react";
-import DeleteIcon from "@mui/icons-material/Delete";
+import { IconTrash } from "@tabler/icons-react";
 import { useSales as useCart } from "@/Context/SalesContext";
 import { SharedContext } from "@/Context/SharedContext";
 import productplaceholder from "@/Pages/Product/product-placeholder.webp";
@@ -106,7 +106,7 @@ export default function SaleTemplateItem({ templates, setTemplates }) {
                             }}
                             onClick={() => { deleteTemplate(template) }}
                         >
-                            <DeleteIcon />
+                            <IconTrash size={18} stroke={1.8} />
                         </IconButton>
 
                         <CardMedia

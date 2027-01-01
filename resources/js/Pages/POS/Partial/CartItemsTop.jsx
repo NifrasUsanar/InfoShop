@@ -1,9 +1,6 @@
 import React, { useState, useEffect, useContext } from 'react';
 import { Autocomplete, TextField, Grid, Tooltip, Box, Divider, IconButton } from '@mui/material';
-import AddIcon from '@mui/icons-material/Add';
-import EditIcon from '@mui/icons-material/Edit';
-import CheckIcon from '@mui/icons-material/Check';
-import RefreshIcon from '@mui/icons-material/Refresh';
+import { IconCheck, IconPencil, IconPlus, IconRefresh } from '@tabler/icons-react';
 import FormDialog from '@/Pages/Contact/Partial/FormDialog';
 import { usePage } from "@inertiajs/react";
 import dayjs from 'dayjs';
@@ -124,7 +121,7 @@ export default function CartItemsTop({ customers }) {
                 title="Save time"
                 aria-label="Save time"
               >
-                <CheckIcon />
+                <IconCheck size={18} stroke={1.8} />
               </IconButton>
             </Box>
           ) : (
@@ -149,7 +146,7 @@ export default function CartItemsTop({ customers }) {
                 title="Edit time"
                 aria-label="Edit time"
               >
-                <EditIcon />
+                <IconPencil size={18} stroke={1.8} />
               </IconButton>
               {isSaleTimeManual && (
                 <IconButton
@@ -159,7 +156,7 @@ export default function CartItemsTop({ customers }) {
                   title="Reset to current time"
                   aria-label="Reset to current time"
                 >
-                  <RefreshIcon />
+                  <IconRefresh size={18} stroke={1.8} />
                 </IconButton>
               )}
             </Box>
@@ -179,7 +176,7 @@ export default function CartItemsTop({ customers }) {
               if (option.isCreateNew) {
                 return '+ Add new customer';
               }
-              return typeof option === 'string' ? option : option.name + ' | ' + parseFloat(option.balance).toFixed(2);
+              return typeof option === 'string' ? option : option.name + ' | ' + parseFloat(option.balance).toFixed(2) + ' | ' + parseFloat(option.loyalty_points || 0) + ' pts';
             }}
             renderOption={(props, option) => {
               if (option.isCreateNew) {
@@ -201,7 +198,7 @@ export default function CartItemsTop({ customers }) {
                         }
                       }}
                     >
-                      <AddIcon sx={{ fontSize: 18 }} />
+                      <IconPlus size={18} stroke={1.8} />
                       Add new customer
                     </Box>
                     <Divider sx={{ mt: 1 }} />
@@ -210,7 +207,7 @@ export default function CartItemsTop({ customers }) {
               }
               return (
                 <Box component="li" {...props}>
-                  {option.name} | {parseFloat(option.balance).toFixed(2)}
+                  {option.name} | {parseFloat(option.balance).toFixed(2)} | {parseFloat(option.loyalty_points || 0)} pts
                 </Box>
               );
             }}

@@ -237,6 +237,27 @@ class MasterClient
         return $this->decode($response);
     }
 
+    public function pushShifts(array $shifts): array
+    {
+        $response = $this->post('/api/sync/shifts', ['shifts' => $shifts]);
+
+        return $this->decode($response);
+    }
+
+    public function pushHeldCarts(array $heldCarts): array
+    {
+        $response = $this->post('/api/sync/held-carts', ['held_carts' => $heldCarts]);
+
+        return $this->decode($response);
+    }
+
+    public function pushLoyaltyTransactions(array $transactions): array
+    {
+        $response = $this->post('/api/sync/loyalty-transactions', ['loyalty_transactions' => $transactions]);
+
+        return $this->decode($response);
+    }
+
     /**
      * A GET against the master.
      *

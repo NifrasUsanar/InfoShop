@@ -5,7 +5,7 @@ import Divider from '@mui/material/Divider';
 import ListItemText from '@mui/material/ListItemText';
 import ListItemAvatar from '@mui/material/ListItemAvatar';
 import { Avatar, Box, ButtonBase, Typography, IconButton } from '@mui/material';
-import DeleteIcon from '@mui/icons-material/Delete';
+import { IconTrash } from '@tabler/icons-react';
 import QuantityInput from './QuantityInput';
 import CartItemModal from './CartItemModal';
 import { usePage } from "@inertiajs/react";
@@ -101,7 +101,7 @@ export default function CartItems() {
               <div className="relative w-full flex flex-row">
                 <QuantityInput cartItem={{ ...item, cart_index: index }}></QuantityInput>
                 <IconButton aria-label="delete" color='error' sx={{ ml: '8px' }} onClick={() => removeFromCart(index)}>
-                  <DeleteIcon />
+                  <IconTrash size={20} stroke={1.8} />
                 </IconButton>
               </div>
             </Box>

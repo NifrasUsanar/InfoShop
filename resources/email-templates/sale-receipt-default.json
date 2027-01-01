@@ -1,0 +1,96 @@
+{
+  "version": 1,
+  "page": {
+    "width_px": 600,
+    "padding_px": 28,
+    "font_family": "Arial, sans-serif",
+    "font_size": 14,
+    "color": "#1f2937",
+    "background": "#f3f4f6",
+    "card_background": "#ffffff",
+    "card_radius": 12
+  },
+  "elements": [
+    {
+      "id": "email-logo",
+      "type": "logo",
+      "style": { "align": "center", "logo_width": 120, "margin_bottom": 10 }
+    },
+    {
+      "id": "email-shop-name",
+      "type": "shop_name",
+      "style": { "align": "center", "font_size": 22, "font_weight": 700, "margin_bottom": 4 }
+    },
+    {
+      "id": "email-shop-info",
+      "type": "shop_info",
+      "style": { "align": "center", "font_size": 12, "margin_bottom": 8 }
+    },
+    {
+      "id": "email-divider-top",
+      "type": "divider",
+      "style": { "line_style": "dashed", "line_width": 1, "margin_top": 12, "margin_bottom": 12 }
+    },
+    {
+      "id": "email-receipt-number",
+      "type": "receipt_number",
+      "style": { "align": "left", "font_size": 13, "font_weight": 600, "margin_bottom": 3 }
+    },
+    {
+      "id": "email-receipt-date",
+      "type": "receipt_date",
+      "style": { "align": "left", "font_size": 13, "font_weight": 400, "margin_bottom": 3 }
+    },
+    {
+      "id": "email-customer",
+      "type": "customer",
+      "style": { "align": "left", "font_size": 13, "font_weight": 400, "margin_bottom": 8 }
+    },
+    {
+      "id": "email-items",
+      "type": "items_table",
+      "show_header": true,
+      "columns": [
+        { "field": "name", "label": "Item", "width": "40%", "align": "left" },
+        { "field": "qty", "label": "Qty.", "width": "12%", "align": "right" },
+        { "field": "price", "label": "U.Price", "width": "18%", "align": "right" },
+        { "field": "discount", "label": "Disc.", "width": "14%", "align": "right" },
+        { "field": "total", "label": "Total", "width": "16%", "align": "right" }
+      ],
+      "style": { "align": "left", "font_size": 13, "font_weight": 400, "margin_bottom": 8, "cell_padding": 6 }
+    },
+    {
+      "id": "email-totals",
+      "type": "totals",
+      "rows": { "subtotal": true, "discount": true, "total": true, "paid": true, "balance": true, "change": false },
+      "style": { "align": "right", "font_size": 13, "font_weight": 700, "margin_bottom": 12 }
+    },
+    {
+      "id": "email-button",
+      "type": "button",
+      "label": "View receipt",
+      "url_binding": "receipt_url",
+      "style": {
+        "align": "center",
+        "font_size": 14,
+        "font_weight": 600,
+        "color": "#ffffff",
+        "background": "#2563eb",
+        "border_radius": 8,
+        "padding_top": 10,
+        "padding_right": 18,
+        "padding_bottom": 10,
+        "padding_left": 18,
+        "margin_top": 8,
+        "margin_bottom": 12
+      }
+    },
+    {
+      "id": "email-footer-note",
+      "type": "text",
+      "binding": "receipt_note",
+      "text": "Thank you for your business!",
+      "style": { "align": "center", "font_size": 12, "font_weight": 400, "margin_bottom": 0 }
+    }
+  ]
+}

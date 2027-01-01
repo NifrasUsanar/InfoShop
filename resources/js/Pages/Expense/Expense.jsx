@@ -14,7 +14,7 @@ import {
 import FindReplaceIcon from "@mui/icons-material/FindReplace";
 import SearchIcon from "@mui/icons-material/Search";
 import AddIcon from '@mui/icons-material/Add';
-import DeleteIcon from '@mui/icons-material/HighlightOff';
+import { IconTrash } from '@tabler/icons-react';
 import dayjs from "dayjs";
 import Swal from "sweetalert2";
 import axios from "axios";
@@ -62,7 +62,7 @@ const columns = (handleRowClick) => [
             <>
                 <MasterOnly>
                     <IconButton sx={{ ml: '0.3rem' }} color="error" onClick={() => handleRowClick(params.row, "delete_expense")}>
-                        <DeleteIcon sx={{ fontSize: 22 }} />
+                        <IconTrash size={19} stroke={1.8} />
                     </IconButton>
                 </MasterOnly>
             </>

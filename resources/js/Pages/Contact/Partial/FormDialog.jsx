@@ -7,8 +7,22 @@ import Dialog from "@mui/material/Dialog";
 import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
+import InputAdornment from "@mui/material/InputAdornment";
+import PersonOutlinedIcon from "@mui/icons-material/PersonOutlined";
+import EmailOutlinedIcon from "@mui/icons-material/EmailOutlined";
+import PhoneOutlinedIcon from "@mui/icons-material/PhoneOutlined";
+import WhatsAppIcon from "@mui/icons-material/WhatsApp";
+import LocationOnOutlinedIcon from "@mui/icons-material/LocationOnOutlined";
 import Swal from "sweetalert2";
 import axios from "axios";
+
+function FieldIcon({ icon: Icon }) {
+    return (
+        <InputAdornment position="start">
+            <Icon fontSize="small" sx={{ color: "rgba(0, 0, 0, 0.45)" }} />
+        </InputAdornment>
+    );
+}
 
 export default function FormDialog({
     open,
@@ -134,11 +148,17 @@ export default function FormDialog({
                         id="name"
                         name="name"
                         label="Name"
+                        placeholder={`Enter ${contactType === "vendor" ? "supplier" : "customer"} name`}
                         type="text"
                         fullWidth
                         variant="outlined" // Changed variant to "outlined"
                         value={formData.name} // Use formData object
                         onChange={handleChange} // Single handleChange for all fields
+                        slotProps={{
+                            input: {
+                                startAdornment: <FieldIcon icon={PersonOutlinedIcon} />,
+                            },
+                        }}
                     />
 
                     {/* Contact's email */}
@@ -148,11 +168,17 @@ export default function FormDialog({
                         id="email"
                         name="email"
                         label="Email"
+                        placeholder="name@example.com"
                         type="email"
                         fullWidth
                         variant="outlined" // Changed variant to "outlined"
                         value={formData.email} // Use formData object
                         onChange={handleChange}
+                        slotProps={{
+                            input: {
+                                startAdornment: <FieldIcon icon={EmailOutlinedIcon} />,
+                            },
+                        }}
                     />
 
                     {/* Phone number */}
@@ -162,11 +188,17 @@ export default function FormDialog({
                         id="phone"
                         name="phone"
                         label="Phone"
+                        placeholder="07XXXXXXXX"
                         type="text"
                         fullWidth
                         variant="outlined" // Changed variant to "outlined"
                         value={formData.phone} // Use formData object
                         onChange={handleChange}
+                        slotProps={{
+                            input: {
+                                startAdornment: <FieldIcon icon={PhoneOutlinedIcon} />,
+                            },
+                        }}
                     />
 
                     {/* Whatsapp number */}
@@ -181,6 +213,11 @@ export default function FormDialog({
                         variant="outlined" // Changed variant to "outlined"
                         value={formData.whatsapp} // Use formData object
                         onChange={handleChange}
+                        slotProps={{
+                            input: {
+                                startAdornment: <FieldIcon icon={WhatsAppIcon} />,
+                            },
+                        }}
                     />
 
                     {/* Address */}
@@ -190,11 +227,17 @@ export default function FormDialog({
                         id="address"
                         name="address"
                         label="Address"
+                        placeholder="Street, city"
                         type="text"
                         fullWidth
                         variant="outlined" // Changed variant to "outlined"
                         value={formData.address} // Use formData object
                         onChange={handleChange}
+                        slotProps={{
+                            input: {
+                                startAdornment: <FieldIcon icon={LocationOnOutlinedIcon} />,
+                            },
+                        }}
                     />
                 </DialogContent>
                 <DialogActions>

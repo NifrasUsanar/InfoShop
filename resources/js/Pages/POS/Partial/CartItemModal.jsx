@@ -5,9 +5,7 @@ import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
 import { IconButton, TextField, Grid, Box, Alert, Chip } from "@mui/material";
-import CloseIcon from "@mui/icons-material/Close";
-import Visibility from "@mui/icons-material/Visibility";
-import VisibilityOff from "@mui/icons-material/VisibilityOff";
+import { IconEye, IconEyeOff, IconX } from "@tabler/icons-react";
 import InputAdornment from "@mui/material/InputAdornment";
 import { usePage } from "@inertiajs/react";
 
@@ -183,7 +181,7 @@ export default function CartItemModal() {
                         color: theme.palette.grey[500],
                     })}
                 >
-                    <CloseIcon />
+                    <IconX size={20} stroke={1.8} />
                 </IconButton>
                 <DialogContent>
                     <Grid container spacing={2}>
@@ -652,9 +650,9 @@ export default function CartItemModal() {
                                                     edge="end"
                                                 >
                                                     {showCost ? (
-                                                        <VisibilityOff />
+                                                        <IconEyeOff size={20} stroke={1.8} />
                                                     ) : (
-                                                        <Visibility />
+                                                        <IconEye size={20} stroke={1.8} />
                                                     )}
                                                 </IconButton>
                                             </InputAdornment>

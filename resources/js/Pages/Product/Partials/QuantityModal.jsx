@@ -1,316 +1,468 @@
-import React, { useState, useContext, useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import {
-    IconButton, MenuItem,
-    TextField, FormControl, InputLabel, Select,
-     Grid, DialogTitle, DialogContent, DialogActions, Dialog, Button
+    Alert,
+    Autocomplete,
+    Box,
+    Button,
+    Dialog,
+    DialogActions,
+    DialogContent,
+    DialogTitle,
+    Grid,
+    IconButton,
+    MenuItem,
+    TextField,
+    ToggleButton,
+    ToggleButtonGroup,
+    Typography,
 } from "@mui/material";
-import CloseIcon from "@mui/icons-material/Close";
+import {
+    IconMinus,
+    IconPackage,
+    IconPlus,
+    IconX,
+} from "@tabler/icons-react";
 import axios from "axios";
 import Swal from "sweetalert2";
-import CreatableSelect from 'react-select/creatable';
-import { usePage, Link, router } from "@inertiajs/react";
+import { usePage } from "@inertiajs/react";
 
 const reasonOptions = [
-    { value: 'Stock Entry', label: 'Stock Entry' },
-    { value: 'Purchase', label: 'Purchase' },
-    { value: 'Damaged', label: 'Damaged' },
-    { value: 'Theft', label: 'Theft' },
-    { value: 'Expense', label: 'Expense' },
-    { value: 'Return', label: 'Return' },
-    { value: 'Donation', label: 'Donation' },
-    { value: 'Sample', label: 'Sample' },
-    { value: 'Promotion', label: 'Promotion' },
-    { value: 'Write-Off', label: 'Write-Off' },
-    { value: 'Expired', label: 'Expired' },
-    { value: 'Lost', label: 'Lost' },
-    { value: 'Transfer Out', label: 'Transfer Out' },
-    { value: 'Transfer In', label: 'Transfer In' },
-    { value: 'Production', label: 'Production' },
-    { value: 'Consumption', label: 'Consumption' },
-    { value: 'Adjustment', label: 'Adjustment' },
-    { value: 'Vendor Return', label: 'Vendor Return' },
-    { value: 'Customer Return', label: 'Customer Return' },
-    { value: 'Internal Use', label: 'Internal Use' },
-    { value: 'Audit Correction', label: 'Audit Correction' },
-    { value: 'Seasonal Adjustment', label: 'Seasonal Adjustment' },
-    { value: 'Overstock Reduction', label: 'Overstock Reduction' },
-    { value: 'Understock Adjustment', label: 'Understock Adjustment' },
-    { value: 'Quality Control Reject', label: 'Quality Control Reject' },
-    { value: 'Repair', label: 'Repair' },
-    { value: 'Replacement', label: 'Replacement' },
-    { value: 'Disposal', label: 'Disposal' },
-    { value: 'Reconciliation', label: 'Reconciliation' },
-    { value: 'Miscellaneous', label: 'Miscellaneous' },
+    "Stock Entry",
+    "Purchase",
+    "Damaged",
+    "Theft",
+    "Expense",
+    "Return",
+    "Donation",
+    "Sample",
+    "Promotion",
+    "Write-Off",
+    "Expired",
+    "Lost",
+    "Transfer Out",
+    "Transfer In",
+    "Production",
+    "Consumption",
+    "Adjustment",
+    "Vendor Return",
+    "Customer Return",
+    "Internal Use",
+    "Audit Correction",
+    "Seasonal Adjustment",
+    "Overstock Reduction",
+    "Understock Adjustment",
+    "Quality Control Reject",
+    "Repair",
+    "Replacement",
+    "Disposal",
+    "Reconciliation",
+    "Miscellaneous",
 ];
+
+function formatQty(value) {
+    const rounded = Math.round(Number(value) * 100) / 100;
+    if (!Number.isFinite(rounded)) return "0";
+    return Number.isInteger(rounded)
+        ? String(rounded)
+        : rounded.toFixed(2).replace(/\.?0+$/, "");
+}
 
 export default function QuantityModal({
     modalOpen,
     setModalOpen,
     selectedStock,
     refreshProducts,
-    stores,
+    stores = [],
 }) {
     const auth = usePage().props.auth.user;
-    const initialFormState = {
-        batch_id: "",
-        stock_id: '',
-        quantity: 0,
-        reason: '',
-        store_id: auth.store_id ?? 1,
-    }
+    const [mode, setMode] = useState("add");
+    const [quantity, setQuantity] = useState("");
+    const [reason, setReason] = useState("");
+    const [storeId, setStoreId] = useState("");
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState(null);
 
-    const [formState, setFormState] = useState(initialFormState);
-    const [loading, setLoading] = useState(false)
+    const currentQuantity = Number(selectedStock?.quantity ?? 0);
+
+    useEffect(() => {
+        if (!modalOpen) return;
+        setMode("add");
+        setQuantity("");
+        setReason("");
+        setError(null);
+        setStoreId(
+            selectedStock?.store_id ?? auth.store_id ?? stores?.[0]?.id ?? ""
+        );
+    }, [modalOpen, selectedStock]);
+
+    const numericQuantity = Number(quantity);
+    const isValidQuantity =
+        quantity !== "" && Number.isFinite(numericQuantity) && numericQuantity > 0;
+    const signedQuantity = isValidQuantity
+        ? mode === "remove"
+            ? -Math.abs(numericQuantity)
+            : Math.abs(numericQuantity)
+        : 0;
+    const resultingQuantity = currentQuantity + signedQuantity;
+    const willMakeNegative = isValidQuantity && resultingQuantity < 0;
+
     const handleClose = () => {
-        // setFormState(initialFormState)
-        setModalOpen(false)
+        if (loading) return;
+        setModalOpen(false);
     };
 
     const handleSubmit = async (event) => {
         event.preventDefault();
-
-        if (loading) return;
-        setLoading(true);
-
-        const formData = new FormData(event.currentTarget);
-        const formJson = Object.fromEntries(formData.entries());
-        formJson.stock_id = formState.stock_id;
-        formJson.batch_id = formState.batch_id;
-        formJson.store_id = formState.store_id;
-        // console.log("Form Data", event.nativeEvent.submitter.name);
-        const submitter = event.nativeEvent.submitter.name;
-        if (submitter == 'remove') formJson.quantity = -Math.abs(formState.quantity)
-
-        axios
-            .post('/quantity/store', formJson)
-            .then((response) => {
-                refreshProducts();
-                Swal.fire({
-                    title: "Success!",
-                    text: response.data.message,
-                    icon: "success",
-                    showConfirmButton: false,
-                    timer: 2000,
-                    timerProgressBar: true,
-                });
-                setFormState(initialFormState);
-                handleClose();
-            })
-            .catch((error) => {
-                let errorMessage = "An unknown error occurred."; // Default error message
-
-                if (error.response && error.response.data) {
-                    // Check for multiple errors in `error.response.data.errors`
-                    if (error.response.data.errors) {
-                        errorMessage = Object.values(error.response.data.errors)
-                            .flat() // Flatten nested arrays
-                            .join(' | '); // Join messages with a separator
-                    } else {
-                        // Fallback to a single error message or a default message
-                        errorMessage = error.response.data.error || error.response.data.message || errorMessage;
-                    }
-                }
-
-                Swal.fire({
-                    title: "Failed!",
-                    text: errorMessage,
-                    icon: "error",
-                    showConfirmButton: true,
-                });
-                console.error('Error:', error);
-            })
-            .finally(() => {
-                setLoading(false); // Reset loading state
-            });
-    };
-
-    // Function to update form state based on a batch object
-    const updateFormStateFromProduct = (stock) => {
-        setFormState((prevState) => ({
-            ...prevState,
-            batch_id: stock.batch_id,
-            stock_id: stock.stock_id,
-            store_id: stock.store_id ?? auth.store_id,
-        }));
-    };
-
-    // Update selectedBatch when products change
-    useEffect(() => {
-        if (selectedStock) {
-            updateFormStateFromProduct(selectedStock); // Reuse the function to update state
+        if (
+            loading ||
+            !isValidQuantity ||
+            !reason.trim() ||
+            !selectedStock?.batch_id ||
+            storeId === ""
+        ) {
+            return;
         }
 
-    }, [selectedStock]);
+        setLoading(true);
+        setError(null);
 
-    // Handle form input changes
-    const handleInputChange = (e) => {
-        const { name, value } = e.target;
-        // Update other fields (e.g., quantity, cost, price)
-        setFormState((prevState) => {
-            return {
-                ...prevState,
-                [name]: value, // For other inputs, update based on their name
-            };
-        });
-    };
+        try {
+            const response = await axios.post("/quantity/store", {
+                batch_id: selectedStock.batch_id,
+                stock_id: selectedStock.stock_id ?? null,
+                quantity: signedQuantity,
+                reason: reason.trim(),
+                store_id: storeId,
+            });
 
-    const isValidQuantity = (quantity) => {
-        // Check if quantity is a valid positive number
-        return Number(quantity) != 0 && !isNaN(Number(quantity));
+            refreshProducts();
+            handleClose();
+            Swal.fire({
+                title: "Saved",
+                text:
+                    response.data.message ||
+                    "Quantity adjustment saved.",
+                icon: "success",
+                position: "bottom-end",
+                showConfirmButton: false,
+                timer: 1800,
+                timerProgressBar: true,
+            });
+        } catch (submitError) {
+            const data = submitError?.response?.data;
+            const message = data?.errors
+                ? Object.values(data.errors).flat().join(" | ")
+                : data?.error || data?.message || "Could not save the adjustment.";
+            setError(message);
+            console.error("Quantity adjustment failed:", submitError);
+        } finally {
+            setLoading(false);
+        }
     };
 
     return (
-        <React.Fragment>
-            <Dialog
-                fullWidth={true}
-                maxWidth={"sm"}
-                open={modalOpen}
-                onClose={handleClose}
-                aria-labelledby="alert-dialog-title"
-                component="form"
-                onSubmit={handleSubmit}
-                slotProps={{
-                    paper: {
-                        style: {
-                            overflow: 'visible', // Apply overflow: visible to the Paper component
-                        },
-                    },
-                }}
+        <Dialog
+            fullWidth
+            fullScreen={window.innerWidth < 768}
+            maxWidth="sm"
+            open={modalOpen}
+            onClose={handleClose}
+            aria-labelledby="quantity-adjustment-title"
+            slotProps={{
+                paper: {
+                    component: "form",
+                    onSubmit: handleSubmit,
+                },
+            }}
+        >
+            <DialogTitle
+                id="quantity-adjustment-title"
+                sx={{ alignItems: "center", display: "flex", gap: 1 }}
             >
-                <DialogTitle
-                    id="alert-dialog-title"
-                    sx={{ alignItems: "center", display: "flex" }}
+                <Box
+                    component="span"
+                    sx={{ display: "inline-flex", color: "primary.main" }}
                 >
-                    {"QUANTITY ADJUSTMENT"}
-                    {/* <Link href={'/stock/adjustment-log'} className="ml-5 text-sky-600">
-                        Adjustment Log
-                    </Link> */}
-                </DialogTitle>
-                <IconButton
-                    aria-label="close"
-                    onClick={handleClose}
-                    sx={(theme) => ({
-                        position: "absolute",
-                        right: 8,
-                        top: 8,
-                        color: theme.palette.grey[500],
-                    })}
-                >
-                    <CloseIcon />
-                </IconButton>
-                <DialogContent sx={{overflow:'visible'}}>
-                    <Grid
-                        container
-                        spacing={2}
-                        sx={{ justifyContent: "center" }}
-                        direction="row"
-                    >
-                        <Grid size={12}>
-                            <TextField
-                            size="large"
-                                fullWidth
-                                type="number"
-                                name="quantity"
-                                label="Quantity"
-                                variant="outlined"
-                                required
-                                autoFocus
-                                value={formState.quantity}
-                                onChange={handleInputChange}
-                                sx={{
-                                    mt: "0.2rem",
-                                    input: {
-                                        fontSize: "1.3rem",
-                                        textAlign: "center",
-                                    },
-                                }}
-                                onFocus={(event) => {
-                                    event.target.select();
-                                }}
-                                slotProps={{
-                                    inputLabel: {
-                                        shrink: true,
-                                    },
-                                }}
-                            />
-                        </Grid>
+                    <IconPackage size={22} stroke={1.8} />
+                </Box>
+                <Typography component="span" variant="h6" fontWeight={600}>
+                    Quantity adjustment
+                </Typography>
+            </DialogTitle>
+            <IconButton
+                aria-label="Close quantity adjustment"
+                onClick={handleClose}
+                disabled={loading}
+                sx={(theme) => ({
+                    position: "absolute",
+                    right: 8,
+                    top: 8,
+                    color: theme.palette.grey[500],
+                })}
+            >
+                <IconX size={22} stroke={1.8} />
+            </IconButton>
 
-                        <Grid size={12} sx={{ mt: "0.6rem" }}>
-                            <div style={{position:'relative', zIndex:999}}>
-                            <CreatableSelect
-                                isClearable
-                                options={reasonOptions}
-                                placeholder="Select or create a reason"
-                                name="reason"
-                                required
-                                menuContainerStyle={{'zIndex': 999}}
-                                styles={{
-                                    control: (baseStyles, state) => ({
-                                        ...baseStyles,
-                                        height: "45px",
-                                        zIndex: 999,
-                                    }),
-                                    
-                                    menuPortal: base => ({ ...base, zIndex: 999 })
-                                }}
-                            />
-                            </div>
-                        </Grid>
-                        <Grid size={12} sx={{ mt: "0.6rem" }}>
-                            <FormControl
-                                sx={{ minWidth: "200px", width: "100%" }}
-                            >
-                                <InputLabel>Store</InputLabel>
-                                <Select
-                                    value={formState.store_id}
-                                    label="Store"
-                                    onChange={handleInputChange}
-                                    required
-                                    name="store_id"
-                                    size="large"
-                                >
-                                    {stores.map((store) => (
-                                        <MenuItem
-                                            key={store.id}
-                                            value={store.id}
-                                        >
-                                            {store.name}
-                                        </MenuItem>
-                                    ))}
-                                </Select>
-                            </FormControl>
-                        </Grid>
-                    </Grid>
-                </DialogContent>
-                <DialogActions>
-                    <Button
-                    size="large"
-                        variant="contained"
-                        fullWidth
-                        sx={{ paddingY: "6px", fontSize: "1rem" }}
-                        type="submit"
-                        color={formState.quantity < 0 ? "error" : "primary"}
-                        disabled={loading || !isValidQuantity(formState.quantity)}
-                    >
-                        {formState.quantity < 0 ? "REMOVE QUANTITY" : "ADD QUANTITY"}
-                    </Button>
-                    {formState.quantity > 0 && (
-                        <Button
-                        size="large"
-                            variant="contained"
-                            fullWidth
-                             sx={{ paddingY: "6px", fontSize: "1rem" }}
-                            type="submit"
-                            color={'error'}
-                            name="remove"
-                            value={'remove'}
-                            disabled={loading || !isValidQuantity(formState.quantity)}
+            <DialogContent sx={{ padding: 2 }}>
+                {error && (
+                    <Alert severity="error" sx={{ mb: 2 }}>
+                        {error}
+                    </Alert>
+                )}
+
+                <Grid container spacing={2}>
+                    <Grid size={12}>
+                        <Box
+                            sx={{
+                                pb: 1.5,
+                                borderBottom: "1px solid",
+                                borderColor: "divider",
+                            }}
                         >
-                            {'REMOVE QUANTITY'}
-                        </Button>
+                            <Box
+                                sx={{
+                                    display: "grid",
+                                    gridTemplateColumns: "1fr 1fr",
+                                    gap: 2,
+                                }}
+                            >
+                                <Box>
+                                    <Typography variant="caption" color="text.secondary">
+                                        Current stock
+                                    </Typography>
+                                    <Typography
+                                        variant="h6"
+                                        fontWeight={600}
+                                        sx={{
+                                            mt: 0.25,
+                                            fontVariantNumeric: "tabular-nums",
+                                        }}
+                                    >
+                                        {formatQty(currentQuantity)}
+                                    </Typography>
+                                </Box>
+                                <Box>
+                                    <Typography variant="caption" color="text.secondary">
+                                        New stock
+                                    </Typography>
+                                    <Typography
+                                        variant="h6"
+                                        fontWeight={600}
+                                        aria-live="polite"
+                                        aria-atomic="true"
+                                        sx={{
+                                            mt: 0.25,
+                                            fontVariantNumeric: "tabular-nums",
+                                            color: !isValidQuantity
+                                                ? "text.secondary"
+                                                : resultingQuantity < 0
+                                                    ? "error.main"
+                                                    : resultingQuantity > currentQuantity
+                                                        ? "success.main"
+                                                        : "text.primary",
+                                        }}
+                                    >
+                                        {isValidQuantity
+                                            ? formatQty(resultingQuantity)
+                                            : "-"}
+                                    </Typography>
+                                </Box>
+                            </Box>
+                        </Box>
+                    </Grid>
+
+                    <Grid size={12}>
+                        <ToggleButtonGroup
+                            fullWidth
+                            exclusive
+                            size="small"
+                            aria-label="Adjustment direction"
+                            value={mode}
+                            onChange={(event, value) => {
+                                if (value) {
+                                    setMode(value);
+                                    setError(null);
+                                }
+                            }}
+                            sx={{
+                                "& .MuiToggleButton-root": {
+                                    textTransform: "none",
+                                    fontWeight: 600,
+                                    gap: 0.75,
+                                    py: 0.875,
+                                },
+                            }}
+                        >
+                            <ToggleButton
+                                value="add"
+                                aria-label="Add quantity"
+                                sx={{
+                                    "&.Mui-selected": {
+                                        backgroundColor: "primary.main",
+                                        color: "primary.contrastText",
+                                        "&:hover": {
+                                            backgroundColor: "primary.dark",
+                                        },
+                                    },
+                                }}
+                            >
+                                <IconPlus size={17} stroke={1.9} />
+                                <span>
+                                    Add
+                                    <Box
+                                        component="span"
+                                        sx={{
+                                            display: { xs: "none", sm: "inline" },
+                                        }}
+                                    >
+                                        {" "}quantity
+                                    </Box>
+                                </span>
+                            </ToggleButton>
+                            <ToggleButton
+                                value="remove"
+                                aria-label="Remove quantity"
+                                sx={{
+                                    "&.Mui-selected": {
+                                        backgroundColor: "error.main",
+                                        color: "error.contrastText",
+                                        "&:hover": {
+                                            backgroundColor: "error.dark",
+                                        },
+                                    },
+                                }}
+                            >
+                                <IconMinus size={17} stroke={1.9} />
+                                <span>
+                                    Remove
+                                    <Box
+                                        component="span"
+                                        sx={{
+                                            display: { xs: "none", sm: "inline" },
+                                        }}
+                                    >
+                                        {" "}quantity
+                                    </Box>
+                                </span>
+                            </ToggleButton>
+                        </ToggleButtonGroup>
+                    </Grid>
+
+                    {willMakeNegative && (
+                        <Grid size={12}>
+                            <Alert severity="warning" sx={{ py: 0.5 }}>
+                                This adjustment will make stock negative.
+                            </Alert>
+                        </Grid>
                     )}
-                </DialogActions>
-            </Dialog>
-        </React.Fragment>
+
+                    <Grid size={{ xs: 12, sm: 6 }}>
+                        <TextField
+                            autoFocus
+                            required
+                            fullWidth
+                            type="number"
+                            name="quantity"
+                            label="Quantity"
+                            value={quantity}
+                            onChange={(event) => {
+                                const value = event.target.value;
+                                const numeric = Number(value);
+                                if (
+                                    value !== "" &&
+                                    Number.isFinite(numeric) &&
+                                    numeric < 0
+                                ) {
+                                    setMode("remove");
+                                    setQuantity(String(Math.abs(numeric)));
+                                } else {
+                                    setQuantity(value);
+                                }
+                                setError(null);
+                            }}
+                            onFocus={(event) => event.target.select()}
+                            slotProps={{
+                                inputLabel: { shrink: true },
+                                htmlInput: { min: 0.01, step: "0.01" },
+                            }}
+                            sx={{
+                                "& input": {
+                                    fontVariantNumeric: "tabular-nums",
+                                },
+                            }}
+                        />
+                    </Grid>
+
+                    <Grid size={{ xs: 12, sm: 6 }}>
+                        <TextField
+                            select
+                            fullWidth
+                            required
+                            label="Store"
+                            value={storeId}
+                            onChange={(event) => {
+                                setStoreId(event.target.value);
+                                setError(null);
+                            }}
+                        >
+                            {stores.map((store) => (
+                                <MenuItem key={store.id} value={store.id}>
+                                    {store.name}
+                                </MenuItem>
+                            ))}
+                        </TextField>
+                    </Grid>
+
+                    <Grid size={12}>
+                        <Autocomplete
+                            freeSolo
+                            options={reasonOptions}
+                            value={reason}
+                            onChange={(event, newValue) => {
+                                setReason(newValue || "");
+                                setError(null);
+                            }}
+                            onInputChange={(event, newValue, changeReason) => {
+                                if (changeReason === "input" || changeReason === "clear") {
+                                    setReason(newValue);
+                                    setError(null);
+                                }
+                            }}
+                            renderInput={(params) => (
+                                <TextField
+                                    {...params}
+                                    required
+                                    fullWidth
+                                    label="Reason"
+                                    placeholder="Select or type"
+                                />
+                            )}
+                        />
+                    </Grid>
+                </Grid>
+            </DialogContent>
+
+            <DialogActions>
+                <Button
+                    variant="contained"
+                    fullWidth
+                    sx={{ paddingY: "10px", fontSize: "1.1rem" }}
+                    type="submit"
+                    color={mode === "remove" ? "error" : "primary"}
+                    disabled={
+                        loading ||
+                        !isValidQuantity ||
+                        !reason.trim() ||
+                        storeId === ""
+                    }
+                >
+                    {loading
+                        ? "Saving..."
+                        : mode === "remove"
+                            ? "Remove quantity"
+                            : "Add quantity"}
+                </Button>
+            </DialogActions>
+        </Dialog>
     );
 }

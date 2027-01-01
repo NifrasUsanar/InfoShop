@@ -212,11 +212,14 @@ class ProductController extends Controller
         // Load the product's current collections
         $product->collection_ids = $product->collections()->pluck('collections.id')->toArray();
 
+        $contacts = Contact::select('id', 'name')->vendors()->get();
+
         // Render the 'Product/ProductForm' component for adding a new product
         return Inertia::render('Product/ProductForm', [
             'collection' => $collection, // Example if you have categories
             'product' => $product,
             'pageLabel' => 'Product Details',
+            'contacts' => $contacts,
             'misc_setting'=> $miscSettings,
         ]);
     }

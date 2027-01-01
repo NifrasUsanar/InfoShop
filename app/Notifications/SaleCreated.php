@@ -8,6 +8,7 @@ use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
 use NotificationChannels\Telegram\TelegramMessage;
 use App\Models\Setting;
+use App\Services\SaleReceiptEmailService;
 
 class SaleCreated extends Notification
 {
@@ -39,6 +40,14 @@ class SaleCreated extends Notification
      */
     public function toMail(object $notifiable): MailMessage
     {
+        $html = SaleReceiptEmailService::htmlForSale($this->sale);
+
+        if ($html !== null) {
+            return (new MailMessage)
+                ->subject('New Sale Created - #' . $this->sale['invoice_number'])
+                ->view('emails.sale-receipt', ['html' => $html]);
+        }
+
         return (new MailMessage)
             ->subject('New Sale Created - #' . $this->sale['invoice_number'])
             ->greeting('A new sale has been created.')

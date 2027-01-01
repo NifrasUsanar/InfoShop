@@ -6,7 +6,7 @@ import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
 import { IconButton, TextField,  Grid } from "@mui/material";
 import dayjs from "dayjs";
-import CloseIcon from "@mui/icons-material/Close";
+import { IconX } from "@tabler/icons-react";
 import Swal from "sweetalert2";
 import MUIDatePicker from "@/Components/ui/MUIDatePicker";
 export default function QuotationDialog({
@@ -91,7 +91,7 @@ export default function QuotationDialog({
                         color: theme.palette.grey[500],
                     })}
                 >
-                    <CloseIcon />
+                    <IconX size={20} stroke={1.8} />
                 </IconButton>
                 <DialogContent>
                     <Grid container spacing={2}>

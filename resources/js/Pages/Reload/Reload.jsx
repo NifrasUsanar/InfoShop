@@ -19,7 +19,7 @@ import numeral from "numeral";
 import { DataGrid, GridToolbar } from "@mui/x-data-grid";
 import CustomPagination from "@/Components/CustomPagination";
 import DataGridContainer from "@/Components/DataGridContainer";
-import ReloadFormDialog from "./ReloadFormDialog";
+import ReloadAccountPopover from "./ReloadAccountPopover";
 import DateRangeFilter from "@/Components/ui/DateRangeFilter";
 import FilterDialog from "@/Components/FilterDialog";
 
@@ -37,7 +37,7 @@ const columns = (handleRowClick) => [
     { field: "contact_name", headerName: "Customer", width: 150 },
     { field: "account_number", headerName: "Account Number", width: 200,
         renderCell: (params) => (
-            <Link underline="hover" href='#' className='hover:underline' onClick={(event) => { event.preventDefault(); handleRowClick(params.row, 'account_edit'); }}>
+            <Link underline="hover" href='#' className='hover:underline' onClick={(event) => { event.preventDefault(); handleRowClick(params.row, 'account_edit', event.currentTarget); }}>
                 <p className='font-bold'>{params.value}</p>
             </Link>
         ),
@@ -61,8 +61,9 @@ const columns = (handleRowClick) => [
 export default function Reload({ reloads, transactionType }) {
     const [dataReloads, setDataReloads] = useState(reloads);
     const [totalCommission, setTotalCommission] = useState(0);
-    const [reloadModalOpen, setReloadModalOpen] = useState(false)
-    const [selectedReload, setSelectedReload] = useState(0)
+    const [reloadEditorOpen, setReloadEditorOpen] = useState(false);
+    const [reloadEditorAnchor, setReloadEditorAnchor] = useState(null);
+    const [selectedReload, setSelectedReload] = useState(null);
     const [searchTerms, setSearchTerms] = useState({
         search_query: '',
         start_date: '',
@@ -116,11 +117,17 @@ export default function Reload({ reloads, transactionType }) {
         setTotalCommission(total);
     }, [dataReloads]);
 
-    const handleRowClick = (reload, action) => {
+    const handleRowClick = (reload, action, anchor = null) => {
         setSelectedReload(reload);
         if (action === 'account_edit') {
-            setReloadModalOpen(true);
+            setReloadEditorAnchor(anchor);
+            setReloadEditorOpen(true);
         }
+    };
+
+    const closeReloadEditor = () => {
+        setReloadEditorOpen(false);
+        setReloadEditorAnchor(null);
     };
 
     return (
@@ -243,11 +250,12 @@ export default function Reload({ reloads, transactionType }) {
                 />
             </Grid>
 
-            <ReloadFormDialog
-                open={reloadModalOpen && !!selectedReload}
+            <ReloadAccountPopover
+                open={reloadEditorOpen && Boolean(selectedReload)}
+                anchorEl={reloadEditorAnchor}
+                onClose={closeReloadEditor}
                 reloadData={selectedReload}
                 refreshReloads={refreshReloads}
-                setOpen={setReloadModalOpen}
             />
         </AuthenticatedLayout>
     );

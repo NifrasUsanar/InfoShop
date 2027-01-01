@@ -12,7 +12,7 @@ import {
 import Grid from "@mui/material/Grid";
 import { DataGrid, GridToolbar } from "@mui/x-data-grid";
 import FindReplaceIcon from "@mui/icons-material/FindReplace";
-import DeleteIcon from "@mui/icons-material/HighlightOff";
+import { IconTrash } from "@tabler/icons-react";
 import dayjs from "dayjs";
 import Swal from "sweetalert2";
 import axios from "axios";
@@ -65,7 +65,7 @@ const columns = (handleRowClick) => [
                 color="error"
                 onClick={() => handleRowClick(params.row, "delete_salary")}
             >
-                <DeleteIcon sx={{ fontSize: 22 }} />
+                <IconTrash size={19} stroke={1.8} />
             </IconButton>
         ),
     },

@@ -19,7 +19,7 @@ import SearchIcon from "@mui/icons-material/Search";
 import numeral from "numeral";
 import { DataGrid } from "@mui/x-data-grid";
 
-import KeyboardReturnIcon from "@mui/icons-material/KeyboardReturn";
+import { IconArrowBackUp } from "@tabler/icons-react";
 import CustomPagination from "@/Components/CustomPagination";
 import DataGridContainer from "@/Components/DataGridContainer";
 import DateRangeFilter from "@/Components/ui/DateRangeFilter";
@@ -130,7 +130,7 @@ const columns = () => [
             return (
                 <Link href={`/pos/${params.row.sale_id}/return`}>
                     <IconButton color="primary">
-                        <KeyboardReturnIcon />
+                        <IconArrowBackUp size={20} stroke={1.8} />
                     </IconButton>
                 </Link>
             );

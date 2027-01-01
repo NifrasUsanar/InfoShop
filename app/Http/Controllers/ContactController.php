@@ -18,7 +18,7 @@ class ContactController extends Controller
     public function getContacts($type, $filters){
         $perPage = $filters['per_page'] ?? 100;
         $results = $this->contactsQuery($type, $filters)
-            ->select('id', 'name','phone','email','address', 'balance','created_at','type', 'whatsapp')
+            ->select('id', 'name','phone','email','address', 'balance','loyalty_points','created_at','type', 'whatsapp')
             ->paginate($perPage);
         $results->appends($filters);
         return $results;

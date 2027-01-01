@@ -35,6 +35,8 @@ return Application::configure(basePath: dirname(__DIR__))
             // The counters of a shop are the administrator's business: the page
             // hands out their tokens.
             'pos.till-admin' => \App\Http\Middleware\RequireTillAdmin::class,
+            // A role that requires an open shift cannot sell without one.
+            'shift.required' => \App\Http\Middleware\EnsureOpenShift::class,
         ]);
 
         // Exclude API routes from CSRF (offline-first sync)

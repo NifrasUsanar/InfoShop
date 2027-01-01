@@ -116,6 +116,14 @@ class SettingSeeder extends Seeder
             ])],
         ];
 
+        $quoteTemplatePath = resource_path('views/templates/quote-template.html');
+        if (file_exists($quoteTemplatePath)) {
+            $settings[] = [
+                'meta_key' => 'quotation-template',
+                'meta_value' => file_get_contents($quoteTemplatePath),
+            ];
+        }
+
         Setting::insert($settings);
     }
 }

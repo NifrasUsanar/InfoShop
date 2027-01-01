@@ -7,7 +7,7 @@ import {
     Autocomplete,
 } from "@mui/material";
 import { usePage } from "@inertiajs/react";
-import SearchIcon from "@mui/icons-material/Search";
+import { IconSearch } from "@tabler/icons-react";
 import axios from "axios";
 import _ from "lodash";
 
@@ -250,7 +250,7 @@ export default function SearchBox({ sx }) {
                     sx={{ p: "10px" }}
                     aria-label="search"
                 >
-                    <SearchIcon />
+                    <IconSearch size={22} stroke={1.8} />
                 </IconButton>
 
             </Box>

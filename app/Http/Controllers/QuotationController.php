@@ -10,6 +10,7 @@ use App\Models\Contact;
 use App\Models\Setting;
 use App\Support\Sql;
 
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Auth;
@@ -128,17 +129,33 @@ class QuotationController extends Controller
 
     public function show($id)
     {
-        $template = Setting::where('meta_key', 'quotation-template')->first();
+        $template = Setting::where('meta_key', 'quotation-template')->value('meta_value');
+
+        if (blank($template)) {
+            $fallbackPath = resource_path('views/templates/quote-template.html');
+            $template = File::exists($fallbackPath) ? File::get($fallbackPath) : '';
+        }
+
         $quotation = Quotation::with(['quotationItems' => function ($q) {
             $q->join('products', 'quotation_items.product_id', '=', 'products.id')
                 ->select('quotation_items.*', 'products.name as product_name');
-        }, 'contact'])->find($id);
-        // $contact = Contact::find($quotation->contact_id);
-        // $quotation->contact = $contact;
+        }, 'contact'])->findOrFail($id);
+
+        $shopSettings = Setting::whereIn('meta_key', ['shop_name', 'shop_logo'])
+            ->pluck('meta_value', 'meta_key');
+        $shopLogo = $shopSettings['shop_logo'] ?? null;
+        $shopLogoUrl = '';
+        if ($shopLogo) {
+            $shopLogoUrl = str_starts_with($shopLogo, 'http')
+                ? $shopLogo
+                : asset(ltrim($shopLogo, '/'));
+        }
 
         return Inertia::render('Quotation/QuotationView', [
             'quotation' => $quotation,
-            'template' => $template->meta_value,
+            'template' => $template,
+            'shop_name' => $shopSettings['shop_name'] ?? 'Info Shop',
+            'shop_logo' => $shopLogoUrl,
         ]);
     }
 }

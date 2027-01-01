@@ -60,7 +60,15 @@ class ReceiptTemplateTest extends TestCase
                         'id' => 'logo-1',
                         'type' => 'logo',
                         'binding' => 'shop_logo',
-                        'style' => ['align' => 'center', 'logo_width' => 90],
+                        'style' => [
+                            'align' => 'center',
+                            'logo_width' => 90,
+                            'margin_left' => 5,
+                            'margin_right' => 6,
+                            'padding_top' => 2,
+                            'padding_bottom' => 3,
+                            'border_radius' => 4,
+                        ],
                     ],
                     [
                         'id' => 'text-1',
@@ -91,6 +99,11 @@ class ReceiptTemplateTest extends TestCase
         $this->assertSame(58, $decoded['page']['width_mm']);
         $this->assertCount(2, $decoded['elements']);
         $this->assertSame(700, (int) $decoded['elements'][1]['style']['font_weight']);
+        $this->assertSame(5, (int) $decoded['elements'][0]['style']['margin_left']);
+        $this->assertSame(6, (int) $decoded['elements'][0]['style']['margin_right']);
+        $this->assertSame(2, (int) $decoded['elements'][0]['style']['padding_top']);
+        $this->assertSame(3, (int) $decoded['elements'][0]['style']['padding_bottom']);
+        $this->assertSame(4, (int) $decoded['elements'][0]['style']['border_radius']);
     }
 
     public function test_a_malformed_receipt_template_is_refused(): void

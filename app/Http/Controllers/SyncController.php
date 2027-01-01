@@ -68,6 +68,9 @@ class SyncController extends Controller
         'permissions', // The permissions the navigation checks
         'role_has_permissions', // What each role is allowed to do
         'model_has_roles', // Which role a member of the staff has
+        'shifts',      // Cashier shift sessions and their reports
+        'held_carts',  // Parked carts shared across counters of a store
+        'loyalty_point_transactions', // Loyalty earn/redeem ledger
     ];
 
     /**
@@ -157,6 +160,9 @@ class SyncController extends Controller
             'permissions' => $this->getPermissions($request),
             'role_has_permissions' => $this->getRoleHasPermissions($request),
             'model_has_roles' => $this->getModelHasRoles($request),
+            'shifts' => $this->getShifts($request),
+            'held_carts' => $this->getHeldCarts($request),
+            'loyalty_point_transactions' => $this->getLoyaltyTransactions($request),
         };
     }
 
@@ -706,6 +712,7 @@ class SyncController extends Controller
             'id'         => $row->id,
             'name'       => $row->name,
             'guard_name' => $row->guard_name,
+            'requires_open_shift' => (bool) ($row->requires_open_shift ?? false),
         ]);
 
         return response()->json([
@@ -769,6 +776,308 @@ class SyncController extends Controller
      * @param Request $request
      * @return \Illuminate\Http\JsonResponse
      */
+    private function getShifts(Request $request)
+    {
+        $storeId = $request->query('store_id');
+
+        $rows = \App\Models\Shift::withTrashed()
+            ->when($storeId, fn ($q) => $q->where('store_id', $storeId))
+            ->orderBy('id')
+            ->get()
+            ->map(fn ($shift) => [
+                'sync_id' => $shift->sync_id,
+                'user_id' => $shift->user_id,
+                'store_id' => $shift->store_id,
+                'register_id' => $shift->register_id,
+                'opened_at' => $shift->opened_at?->toDateTimeString(),
+                'closed_at' => $shift->closed_at?->toDateTimeString(),
+                'opening_float' => (float) $shift->opening_float,
+                'expected_cash' => $shift->expected_cash !== null ? (float) $shift->expected_cash : null,
+                'counted_cash' => $shift->counted_cash !== null ? (float) $shift->counted_cash : null,
+                'variance' => $shift->variance !== null ? (float) $shift->variance : null,
+                'closing_note' => $shift->closing_note,
+                'status' => $shift->status,
+                'created_at' => $shift->created_at?->toDateTimeString(),
+                'updated_at' => $shift->updated_at?->toDateTimeString(),
+                'deleted_at' => $shift->deleted_at?->toDateTimeString(),
+            ]);
+
+        return response()->json([
+            'status' => 'success',
+            'data' => $rows,
+            'count' => $rows->count(),
+            'timestamp' => now()->toIso8601String(),
+        ]);
+    }
+
+    private function getHeldCarts(Request $request)
+    {
+        $storeId = $request->query('store_id');
+
+        $rows = \App\Models\HeldCart::withTrashed()
+            ->when($storeId, fn ($q) => $q->where('store_id', $storeId))
+            ->orderBy('id')
+            ->get()
+            ->map(fn ($cart) => [
+                'sync_id' => $cart->sync_id,
+                'store_id' => $cart->store_id,
+                'register_id' => $cart->register_id,
+                'user_id' => $cart->user_id,
+                'contact_id' => $cart->contact_id,
+                'label' => $cart->label,
+                'note' => $cart->note,
+                'items' => $cart->items,
+                'item_count' => (int) $cart->item_count,
+                'total' => (float) $cart->total,
+                'deposit' => (float) $cart->deposit,
+                'status' => $cart->status,
+                'expires_at' => $cart->expires_at?->toDateTimeString(),
+                'resumed_at' => $cart->resumed_at?->toDateTimeString(),
+                'created_at' => $cart->created_at?->toDateTimeString(),
+                'updated_at' => $cart->updated_at?->toDateTimeString(),
+                'deleted_at' => $cart->deleted_at?->toDateTimeString(),
+            ]);
+
+        return response()->json([
+            'status' => 'success',
+            'data' => $rows,
+            'count' => $rows->count(),
+            'timestamp' => now()->toIso8601String(),
+        ]);
+    }
+
+    private function getLoyaltyTransactions(Request $request)
+    {
+        $storeId = $request->query('store_id');
+
+        $rows = \App\Models\LoyaltyPointTransaction::query()
+            ->whereNotNull('sync_id')
+            ->when($storeId, fn ($q) => $q->where('store_id', $storeId))
+            ->orderBy('id')
+            ->get()
+            ->map(fn ($transaction) => [
+                'sync_id' => $transaction->sync_id,
+                'contact_id' => (int) $transaction->contact_id,
+                'store_id' => (int) $transaction->store_id,
+                'points' => (float) $transaction->points,
+                'type' => $transaction->type,
+                'description' => $transaction->description,
+                'expires_at' => $transaction->expires_at?->toDateTimeString(),
+                'created_by' => $transaction->created_by,
+                'created_at' => $transaction->created_at?->toDateTimeString(),
+                'updated_at' => $transaction->updated_at?->toDateTimeString(),
+            ]);
+
+        return response()->json([
+            'status' => 'success',
+            'data' => $rows,
+            'count' => $rows->count(),
+            'timestamp' => now()->toIso8601String(),
+        ]);
+    }
+
+    public function pushLoyaltyTransactions(Request $request)
+    {
+        $transactions = $request->input('loyalty_transactions', []);
+        $synced = [];
+        $errors = [];
+
+        foreach ($transactions as $data) {
+            $syncId = $data['sync_id'] ?? null;
+
+            try {
+                if (empty($syncId)) {
+                    $errors[] = ['sync_id' => null, 'error' => 'The loyalty transaction carries no sync id.'];
+                    continue;
+                }
+
+                $existing = \App\Models\LoyaltyPointTransaction::where('sync_id', $syncId)->first();
+
+                if ($existing) {
+                    $synced[] = [
+                        'sync_id' => $syncId,
+                        'transaction_id' => $existing->id,
+                        'duplicate' => true,
+                    ];
+                    continue;
+                }
+
+                $contact = \App\Models\Contact::whereKey($data['contact_id'] ?? 0)->lockForUpdate()->first();
+
+                if (! $contact || (int) $contact->id === 1) {
+                    $errors[] = ['sync_id' => $syncId, 'error' => 'The customer of this loyalty transaction is not on the master.'];
+                    continue;
+                }
+
+                $transaction = \Illuminate\Support\Facades\DB::transaction(function () use ($data, $syncId, $contact) {
+                    $points = (float) ($data['points'] ?? 0);
+
+                    $transaction = \App\Models\LoyaltyPointTransaction::create([
+                        'contact_id' => $contact->id,
+                        'store_id' => $data['store_id'] ?? 1,
+                        'points' => $points,
+                        'type' => $data['type'] ?? 'manual_adjustment',
+                        'description' => $data['description'] ?? null,
+                        'expires_at' => ! empty($data['expires_at']) ? \Carbon\Carbon::parse($data['expires_at']) : null,
+                        'reference_id' => null,
+                        'sync_id' => $syncId,
+                        'created_by' => $data['created_by'] ?? auth()->id() ?? 1,
+                    ]);
+
+                    $newBalance = max(0, (float) $contact->loyalty_points + $points);
+                    $contact->loyalty_points = $newBalance;
+                    $contact->loyalty_points_balance = $newBalance;
+                    $contact->save();
+
+                    return $transaction;
+                });
+
+                $synced[] = [
+                    'sync_id' => $syncId,
+                    'transaction_id' => $transaction->id,
+                    'duplicate' => false,
+                ];
+            } catch (\Throwable $e) {
+                \Log::error('SyncController pushLoyaltyTransactions error', [
+                    'sync_id' => $data['sync_id'] ?? null,
+                    'error' => $e->getMessage(),
+                ]);
+                $errors[] = ['sync_id' => $data['sync_id'] ?? null, 'error' => $e->getMessage()];
+            }
+        }
+
+        return response()->json([
+            'status' => 'success',
+            'synced' => $synced,
+            'errors' => $errors,
+            'synced_count' => count($synced),
+            'error_count' => count($errors),
+            'timestamp' => now()->toIso8601String(),
+        ]);
+    }
+
+    public function pushShifts(Request $request)
+    {
+        $shifts = $request->input('shifts', []);
+        $synced = [];
+        $errors = [];
+
+        foreach ($shifts as $data) {
+            $syncId = $data['sync_id'] ?? null;
+
+            try {
+                if (empty($syncId)) {
+                    $errors[] = ['sync_id' => null, 'error' => 'The shift carries no sync id.'];
+                    continue;
+                }
+
+                $shift = \App\Models\Shift::withTrashed()->where('sync_id', $syncId)->first()
+                    ?? new \App\Models\Shift();
+
+                $shift->fill([
+                    'user_id' => $data['user_id'] ?? null,
+                    'store_id' => $data['store_id'] ?? null,
+                    'register_id' => $data['register_id'] ?? null,
+                    'opened_at' => $data['opened_at'] ?? now(),
+                    'closed_at' => $data['closed_at'] ?? null,
+                    'opening_float' => $data['opening_float'] ?? 0,
+                    'expected_cash' => $data['expected_cash'] ?? null,
+                    'counted_cash' => $data['counted_cash'] ?? null,
+                    'variance' => $data['variance'] ?? null,
+                    'closing_note' => $data['closing_note'] ?? null,
+                    'status' => $data['status'] ?? 'open',
+                ]);
+                $shift->sync_id = $syncId;
+                $shift->synced_at = now();
+                $shift->deleted_at = ! empty($data['deleted_at']) ? \Illuminate\Support\Carbon::parse($data['deleted_at']) : null;
+                $shift->saveQuietly();
+
+                $synced[] = [
+                    'sync_id' => $syncId,
+                    'shift_id' => $shift->id,
+                    'duplicate' => false,
+                ];
+            } catch (\Throwable $e) {
+                \Log::error('SyncController pushShifts error', [
+                    'sync_id' => $data['sync_id'] ?? null,
+                    'error' => $e->getMessage(),
+                ]);
+                $errors[] = ['sync_id' => $data['sync_id'] ?? null, 'error' => $e->getMessage()];
+            }
+        }
+
+        return response()->json([
+            'status' => 'success',
+            'synced' => $synced,
+            'errors' => $errors,
+            'synced_count' => count($synced),
+            'error_count' => count($errors),
+            'timestamp' => now()->toIso8601String(),
+        ]);
+    }
+
+    public function pushHeldCarts(Request $request)
+    {
+        $carts = $request->input('held_carts', []);
+        $synced = [];
+        $errors = [];
+
+        foreach ($carts as $data) {
+            $syncId = $data['sync_id'] ?? null;
+
+            try {
+                if (empty($syncId)) {
+                    $errors[] = ['sync_id' => null, 'error' => 'The held cart carries no sync id.'];
+                    continue;
+                }
+
+                $cart = \App\Models\HeldCart::withTrashed()->where('sync_id', $syncId)->first()
+                    ?? new \App\Models\HeldCart();
+
+                $cart->fill([
+                    'store_id' => $data['store_id'] ?? null,
+                    'register_id' => $data['register_id'] ?? null,
+                    'user_id' => $data['user_id'] ?? null,
+                    'contact_id' => $data['contact_id'] ?? null,
+                    'label' => $data['label'] ?? null,
+                    'note' => $data['note'] ?? null,
+                    'items' => $data['items'] ?? [],
+                    'item_count' => $data['item_count'] ?? 0,
+                    'total' => $data['total'] ?? 0,
+                    'deposit' => $data['deposit'] ?? 0,
+                    'status' => $data['status'] ?? 'held',
+                    'expires_at' => $data['expires_at'] ?? null,
+                    'resumed_at' => $data['resumed_at'] ?? null,
+                ]);
+                $cart->sync_id = $syncId;
+                $cart->synced_at = now();
+                $cart->deleted_at = ! empty($data['deleted_at']) ? \Illuminate\Support\Carbon::parse($data['deleted_at']) : null;
+                $cart->saveQuietly();
+
+                $synced[] = [
+                    'sync_id' => $syncId,
+                    'held_cart_id' => $cart->id,
+                    'duplicate' => false,
+                ];
+            } catch (\Throwable $e) {
+                \Log::error('SyncController pushHeldCarts error', [
+                    'sync_id' => $data['sync_id'] ?? null,
+                    'error' => $e->getMessage(),
+                ]);
+                $errors[] = ['sync_id' => $data['sync_id'] ?? null, 'error' => $e->getMessage()];
+            }
+        }
+
+        return response()->json([
+            'status' => 'success',
+            'synced' => $synced,
+            'errors' => $errors,
+            'synced_count' => count($synced),
+            'error_count' => count($errors),
+            'timestamp' => now()->toIso8601String(),
+        ]);
+    }
+
     private function getSales(Request $request)
     {
         $page = max(1, (int) $request->query('page', 1));
@@ -955,9 +1264,19 @@ class SyncController extends Controller
                     $saleData['return_sale_id'] = $referenceId;
                 }
 
+                // A sale pushed from a counter already handled loyalty on the
+                // counter. The master copies the figures and does not redeem
+                // or award the points a second time.
+                if (! empty($saleData['shift_sync_id'])) {
+                    $shift = \App\Models\Shift::where('sync_id', $saleData['shift_sync_id'])->first();
+                    if ($shift) {
+                        $saleData['shift_id'] = $shift->id;
+                    }
+                }
+
                 // Create new request with sale data
                 $saleRequest = new Request($saleData);
-                $saleRequest->merge(['store_id' => $storeId]);
+                $saleRequest->merge(['store_id' => $storeId, 'from_sync' => true]);
 
                 // REUSE POSController::checkout() - NO REDUNDANCY!
                 $posController = new \App\Http\Controllers\POSController();
@@ -1410,6 +1729,11 @@ class SyncController extends Controller
                     }
                 }
 
+                $shiftId = null;
+                if (! empty($logData['shift_sync_id'])) {
+                    $shiftId = \App\Models\Shift::where('sync_id', $logData['shift_sync_id'])->value('id');
+                }
+
                 $log = \App\Models\CashLog::create([
                     'transaction_date' => $logData['transaction_date'] ?? now()->toDateString(),
                     'transaction_type' => in_array($type, ['cash_in', 'cash_out'], true) ? $type : 'cash_in',
@@ -1422,6 +1746,7 @@ class SyncController extends Controller
                     'description' => $logData['description'] ?? null,
                     'store_id' => $logData['store_id'] ?? null,
                     'register_id' => $register?->id,
+                    'shift_id' => $shiftId,
                     'created_by' => $logData['created_by'] ?? null,
                     'sync_id' => $syncId,
                 ]);

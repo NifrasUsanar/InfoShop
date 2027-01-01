@@ -5,7 +5,7 @@ import DataGridContainer from '@/Components/DataGridContainer';
 import CustomPagination from '@/Components/CustomPagination';
 import { Head, router } from '@inertiajs/react';
 import Grid from '@mui/material/Grid';
-import { Button } from '@mui/material';
+import { Button, Chip } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import { DataGrid, GridToolbar } from '@mui/x-data-grid';
 
@@ -31,6 +31,19 @@ const columns = (handleEdit) => [
         ),
     },
     { field: 'permissions_list', headerName: 'User Name', width: 500 },
+    {
+        field: 'requires_open_shift',
+        headerName: 'Needs Shift',
+        width: 130,
+        renderCell: (params) => (
+            <Chip
+                size="small"
+                label={params.value ? 'Yes' : 'No'}
+                color={params.value ? 'success' : 'default'}
+                variant={params.value ? 'filled' : 'outlined'}
+            />
+        ),
+    },
 ];
 
 export default function UserRole({ roles, permissions }) {
@@ -133,6 +146,7 @@ export default function UserRole({ roles, permissions }) {
                 handleClose={handleClose}
                 user_role={selectedRole}
                 permissions={permissions}
+                onSaved={() => refreshRoles(window.location.pathname)}
             />
         </AuthenticatedLayout>
     );

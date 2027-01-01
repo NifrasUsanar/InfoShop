@@ -1,4 +1,4 @@
-import * as React from "react"
+import * as React from "react";
 import {
     Card,
     CardContent,
@@ -6,9 +6,19 @@ import {
     CardHeader,
     CardTitle,
 } from "@/Components/ui/card"
-import { ChartLine, Package, PackageCheck, User } from "lucide-react"
+import {
+    IconChartAreaFilled,
+    IconPackageFilled,
+    IconShoppingCartFilled,
+    IconUserFilled,
+} from "@tabler/icons-react"
 import { usePage } from "@inertiajs/react"
 import { useCurrencyFormatter } from "@/lib/currencyFormatter"
+
+const kpiCardHoverClass =
+    "group transition duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 active:shadow-sm motion-reduce:transform-none motion-reduce:transition-none";
+const kpiIconHoverClass =
+    "transition duration-200 ease-out group-hover:scale-110 motion-reduce:transform-none motion-reduce:transition-none";
 
 export function OverViewCards() {
     const { data } = usePage().props;
@@ -18,12 +28,12 @@ export function OverViewCards() {
         <>
             {(auth.user_role == "admin" || auth.user_role == "super-admin") && (
                 <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4 uppercase'>
-                    <Card className="bg-blue-300 text-blue-950">
+                    <Card className={`${kpiCardHoverClass} bg-blue-300 text-blue-950`}>
                         <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
                             <CardTitle className='text-sm font-medium'>
                                 Total Items
                             </CardTitle>
-                            <Package />
+                            <IconPackageFilled size={22} className={kpiIconHoverClass} />
                         </CardHeader>
                         <CardContent>
                             <div className='text-2xl font-bold'>{data.totalItems}</div>
@@ -32,12 +42,12 @@ export function OverViewCards() {
                             </p>
                         </CardContent>
                     </Card>
-                    <Card className="bg-yellow-200 text-yellow-900">
+                    <Card className={`${kpiCardHoverClass} bg-yellow-200 text-yellow-900`}>
                         <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
                             <CardTitle className='text-sm font-medium'>
                                 Total valuation
                             </CardTitle>
-                            <ChartLine />
+                            <IconChartAreaFilled size={22} className={kpiIconHoverClass} />
                         </CardHeader>
                         <CardContent>
                             <div className='text-2xl font-bold'>{formatCurrency(data.totalValuation)}</div>
@@ -46,10 +56,10 @@ export function OverViewCards() {
                     </p> */}
                         </CardContent>
                     </Card>
-                    <Card className="bg-green-300 text-green-950 cursor-pointer" onClick={() => window.location.href = route('sales.items.summary')}>
+                    <Card className={`${kpiCardHoverClass} cursor-pointer bg-green-300 text-green-950`} onClick={() => window.location.href = route('sales.items.summary')}>
                         <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
                             <CardTitle className='text-sm font-medium'>Sold Items</CardTitle>
-                            <PackageCheck />
+                            <IconShoppingCartFilled size={22} className={kpiIconHoverClass} />
                         </CardHeader>
                         <CardContent>
                             <div className='text-2xl font-bold'>{data.soldItems}</div>
@@ -58,12 +68,12 @@ export function OverViewCards() {
                             </p> */}
                         </CardContent>
                     </Card>
-                    <Card className="bg-red-300 text-red-950">
+                    <Card className={`${kpiCardHoverClass} bg-red-300 text-red-950`}>
                         <CardHeader className='flex flex-row items-center justify-between space-y-0 pb-2'>
                             <CardTitle className='text-sm font-medium'>
                                 Customer balance
                             </CardTitle>
-                            <User />
+                            <IconUserFilled size={22} className={kpiIconHoverClass} />
                         </CardHeader>
                         <CardContent>
                             <div className='text-2xl font-bold'>{formatCurrency(data.customerBalance)}</div>

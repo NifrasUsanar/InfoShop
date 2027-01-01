@@ -141,6 +141,8 @@ return [
         'sale_templates',
         'sales',
         'settings',
+        'shifts',
+        'held_carts',
         'stores',
         'transactions',
         'users',

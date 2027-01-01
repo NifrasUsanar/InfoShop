@@ -11,7 +11,7 @@ import { DataGrid } from '@mui/x-data-grid';
 import axios from 'axios';
 import dayjs from 'dayjs';
 import Swal from 'sweetalert2';
-import { X } from 'lucide-react';
+import { IconTrash } from '@tabler/icons-react';
 
 import FormDialog from './UserFormDialog';
 import MasterOnly from '@/Components/MasterOnly';
@@ -51,9 +51,9 @@ const columns = (handleAction) => [
                 <IconButton
                     onClick={() => handleAction(params.row, 'deactivate')}
                     color="error"
-                    sx={{ fontWeight: 'bold' }}
+                    sx={{ ml: '0.3rem' }}
                 >
-                    <X />
+                    <IconTrash size={19} stroke={1.8} />
                 </IconButton>
             </MasterOnly>
         ),

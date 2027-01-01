@@ -15,8 +15,7 @@ import {
 import FindReplaceIcon from "@mui/icons-material/FindReplace";
 import SearchIcon from "@mui/icons-material/Search";
 import AddIcon from '@mui/icons-material/Add';
-import DeleteIcon from '@mui/icons-material/HighlightOff';
-import PrintIcon from "@mui/icons-material/Print";
+import { IconPrinter, IconTrash } from '@tabler/icons-react';
 import dayjs from "dayjs";
 import Swal from "sweetalert2";
 import axios from "axios";
@@ -66,11 +65,11 @@ const columns = (handleRowClick) => [
             <>
                 <Link href={`/quotations/${params.row.id}`}>
                     <IconButton sx={{ ml: '0.3rem' }} color="primary">
-                        <PrintIcon />
+                        <IconPrinter size={19} stroke={1.8} />
                     </IconButton>
                 </Link>
                 <IconButton sx={{ ml: '0.3rem' }} color="error" onClick={() => handleRowClick(params.row, "delete_quotation")}>
-                    <DeleteIcon sx={{ fontSize: 22 }} />
+                    <IconTrash size={19} stroke={1.8} />
                 </IconButton>
             </>
         ),

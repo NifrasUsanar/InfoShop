@@ -6,14 +6,14 @@ const LoyaltyPointsSetting = ({ handleSubmit, settingFormData, handleChange, set
 
     useEffect(() => {
         try {
-            const parsedSettings = JSON.parse(settings.loyalty_points_settings);
-            setSettingFormData({
-                ...settingFormData,
-                amount_per_point: parsedSettings.amount_per_point,
-                max_points_per_purchase: parsedSettings.max_points_per_purchase,
-                points_expiration_days: parsedSettings.points_expiration_days,
-                min_points_for_redeem: parsedSettings.min_points_for_redeem,
-            });
+            const parsedSettings = JSON.parse(settings.loyalty_points_settings || '{}');
+            setSettingFormData((prev) => ({
+                ...prev,
+                amount_per_point: parsedSettings.amount_per_point ?? '',
+                max_points_per_purchase: parsedSettings.max_points_per_purchase ?? '',
+                points_expiration_days: parsedSettings.points_expiration_days ?? '',
+                min_points_for_redeem: parsedSettings.min_points_for_redeem ?? '',
+            }));
         } catch (error) {
             console.error("Failed to parse loyalty points settings:", error);
         }
@@ -48,6 +48,8 @@ const LoyaltyPointsSetting = ({ handleSubmit, settingFormData, handleChange, set
                                         variant="outlined"
                                         label={"Amount per point"}
                                         name="amount_per_point"
+                                        type="number"
+                                        helperText="Sale amount that earns 1 point. Set to 0 to disable loyalty points."
                                         value={settingFormData.amount_per_point}
                                         onChange={handleChange}
                                     />

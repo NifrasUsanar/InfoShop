@@ -15,11 +15,13 @@ import {
 import TextField from "@mui/material/TextField";
 import Breadcrumbs from "@mui/material/Breadcrumbs";
 import Autocomplete from "@mui/material/Autocomplete";
+import InputAdornment from "@mui/material/InputAdornment";
 import { Link } from "@inertiajs/react";
 import HomeIcon from "@mui/icons-material/Home";
 import { AdapterDayjs } from "@mui/x-date-pickers/AdapterDayjs";
 import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
 import { DatePicker } from "@mui/x-date-pickers/DatePicker";
+import CalendarPickerIcon from "@/Components/ui/CalendarPickerIcon";
 import Grid from "@mui/material/Grid";
 import "dayjs/locale/en-gb";
 import dayjs from "dayjs";
@@ -28,16 +30,33 @@ import Hotkeys from "react-hot-keys";
 import Select2 from "react-select";
 import imageCompression from 'browser-image-compression';
 
-import AppBar from "@mui/material/AppBar";
-import Toolbar from "@mui/material/Toolbar";
 import SaveIcon from "@mui/icons-material/Save";
 import AddIcon from "@mui/icons-material/Add";
+import {
+    IconAlertTriangle,
+    IconArticle,
+    IconBarcode,
+    IconBuildingStore,
+    IconCategory,
+    IconCoin,
+    IconHash,
+    IconLabel,
+    IconPackage,
+    IconPercentage,
+    IconReceipt,
+    IconRuler,
+    IconShape,
+    IconShoppingBag,
+    IconTag,
+    IconTicket,
+    IconTruckDelivery,
+} from "@tabler/icons-react";
 
 import Card from "@mui/material/Card";
 import CardActions from "@mui/material/CardActions";
 import CardMedia from "@mui/material/CardMedia";
 import CloudUploadIcon from "@mui/icons-material/CloudUpload";
-import ArrowBackIosNewIcon from "@mui/icons-material/ArrowBackIosNew";
+import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import { Upload, Trash2 } from "lucide-react";
 import { styled } from "@mui/material/styles";
 
@@ -60,7 +79,15 @@ const VisuallyHiddenInput = styled("input")({
     width: 1,
 });
 
-export default function Product({ product, collection, product_code, contacts, product_alert, misc_setting }) {
+function FieldIcon({ icon: Icon }) {
+    return (
+        <InputAdornment position="start">
+            <Icon size={20} stroke={1.5} color="rgba(0, 0, 0, 0.45)" />
+        </InputAdornment>
+    );
+}
+
+export default function Product({ product, collection, product_code, contacts = [], product_alert, misc_setting }) {
 
     const [discountType, setDiscountType] = useState("percentage");
     const [loading, setLoading] = useState(false);
@@ -316,6 +343,7 @@ export default function Product({ product, collection, product_code, contacts, p
                                                     label="Barcode"
                                                     id="barcode"
                                                     name="barcode"
+                                                    placeholder="Scan or enter barcode"
                                                     fullWidth
                                                     required
                                                     value={productFormData.barcode}
@@ -325,6 +353,13 @@ export default function Product({ product, collection, product_code, contacts, p
                                                     onFocus={(event) => {
                                                         event.target.select();
                                                     }}
+                                                    slotProps={{
+                                                        input: {
+                                                            startAdornment: (
+                                                                <FieldIcon icon={IconBarcode} />
+                                                            ),
+                                                        },
+                                                    }}
                                                 />
                                             </Grid>
                                             <Grid size={{ xs: 12, sm: 8 }}>
@@ -332,10 +367,18 @@ export default function Product({ product, collection, product_code, contacts, p
                                                     size="small"
                                                     label="Product Name"
                                                     name="name"
+                                                    placeholder="Enter product name"
                                                     fullWidth
                                                     required
                                                     value={productFormData.name}
                                                     onChange={handleChange}
+                                                    slotProps={{
+                                                        input: {
+                                                            startAdornment: (
+                                                                <FieldIcon icon={IconShoppingBag} />
+                                                            ),
+                                                        },
+                                                    }}
                                                 />
                                             </Grid>
                                             <Grid size={{ xs: 12, sm: 4 }}>
@@ -347,6 +390,13 @@ export default function Product({ product, collection, product_code, contacts, p
                                                     name="unit"
                                                     select
                                                     fullWidth
+                                                    slotProps={{
+                                                        input: {
+                                                            startAdornment: (
+                                                                <FieldIcon icon={IconRuler} />
+                                                            ),
+                                                        },
+                                                    }}
                                                 >
                                                     <MenuItem value={"PC"}>PC</MenuItem>
                                                     <MenuItem value={"KG"}>KG</MenuItem>
@@ -363,6 +413,13 @@ export default function Product({ product, collection, product_code, contacts, p
                                                     onChange={handleChange}
                                                     value={productFormData.product_type}
                                                     required
+                                                    slotProps={{
+                                                        input: {
+                                                            startAdornment: (
+                                                                <FieldIcon icon={IconShape} />
+                                                            ),
+                                                        },
+                                                    }}
                                                 >
                                                     <MenuItem value={"simple"}>SIMPLE</MenuItem>
                                                     <MenuItem value={"reload"}>RELOAD</MenuItem>
@@ -376,10 +433,18 @@ export default function Product({ product, collection, product_code, contacts, p
                                                     label="Alert Quantity"
                                                     id="alert-quantity"
                                                     name="alert_quantity"
+                                                    placeholder="e.g. 5"
                                                     type="number"
                                                     fullWidth
                                                     onChange={handleChange}
                                                     value={productFormData.alert_quantity}
+                                                    slotProps={{
+                                                        input: {
+                                                            startAdornment: (
+                                                                <FieldIcon icon={IconAlertTriangle} />
+                                                            ),
+                                                        },
+                                                    }}
                                                 />
                                             </Grid>
 
@@ -389,11 +454,19 @@ export default function Product({ product, collection, product_code, contacts, p
                                                         size="small"
                                                         label={productFormData.product_type === 'reload' ? 'Commission (%)' : 'Fixed Commission'}
                                                         name="fixed_commission"
+                                                        placeholder={productFormData.product_type === 'reload' ? 'e.g. 5' : '0.00'}
                                                         type="number"
                                                         fullWidth
                                                         required
                                                         onChange={handleChange}
                                                         value={productFormData.fixed_commission}
+                                                        slotProps={{
+                                                            input: {
+                                                                startAdornment: (
+                                                                    <FieldIcon icon={IconCoin} />
+                                                                ),
+                                                            },
+                                                        }}
                                                     />
                                                 </Grid>
                                             )}
@@ -414,12 +487,20 @@ export default function Product({ product, collection, product_code, contacts, p
                                                         size="small"
                                                         label="Cost"
                                                         name="cost"
+                                                        placeholder="0.00"
                                                         type="number"
                                                         fullWidth
                                                         required
                                                         step={0.5}
                                                         value={productFormData.cost}
                                                         onChange={handleChange}
+                                                        slotProps={{
+                                                            input: {
+                                                                startAdornment: (
+                                                                    <FieldIcon icon={IconReceipt} />
+                                                                ),
+                                                            },
+                                                        }}
                                                     />
                                                 </Grid>
                                                 <Grid size={{ xs: 12, sm: 4 }}>
@@ -427,11 +508,19 @@ export default function Product({ product, collection, product_code, contacts, p
                                                         size="small"
                                                         label="Price"
                                                         name="price"
+                                                        placeholder="0.00"
                                                         type="number"
                                                         fullWidth
                                                         required
                                                         value={productFormData.price}
                                                         onChange={handleChange}
+                                                        slotProps={{
+                                                            input: {
+                                                                startAdornment: (
+                                                                    <FieldIcon icon={IconTag} />
+                                                                ),
+                                                            },
+                                                        }}
                                                     />
                                                 </Grid>
                                                 <Grid size={{ xs: 12, sm: 4 }}>
@@ -439,12 +528,20 @@ export default function Product({ product, collection, product_code, contacts, p
                                                         size="small"
                                                         label="Quantity"
                                                         name="quantity"
+                                                        placeholder="0"
                                                         type="number"
                                                         fullWidth
                                                         required
                                                         step={0.5}
                                                         value={productFormData.quantity}
                                                         onChange={handleChange}
+                                                        slotProps={{
+                                                            input: {
+                                                                startAdornment: (
+                                                                    <FieldIcon icon={IconPackage} />
+                                                                ),
+                                                            },
+                                                        }}
                                                     />
                                                 </Grid>
                                                 <Grid size={{ xs: 12, sm: 4 }}>
@@ -452,10 +549,18 @@ export default function Product({ product, collection, product_code, contacts, p
                                                         size="small"
                                                         label="Discount %"
                                                         name="discount_percentage"
+                                                        placeholder="0"
                                                         type="number"
                                                         fullWidth
                                                         value={productFormData.discount_percentage}
                                                         onChange={handleChange}
+                                                        slotProps={{
+                                                            input: {
+                                                                startAdornment: (
+                                                                    <FieldIcon icon={IconPercentage} />
+                                                                ),
+                                                            },
+                                                        }}
                                                     />
                                                 </Grid>
                                                 <Grid size={{ xs: 12, sm: 4 }}>
@@ -463,10 +568,18 @@ export default function Product({ product, collection, product_code, contacts, p
                                                         size="small"
                                                         label="Flat Discount"
                                                         name="discount"
+                                                        placeholder="0.00"
                                                         type="number"
                                                         fullWidth
                                                         value={productFormData.discount}
                                                         onChange={handleChange}
+                                                        slotProps={{
+                                                            input: {
+                                                                startAdornment: (
+                                                                    <FieldIcon icon={IconTicket} />
+                                                                ),
+                                                            },
+                                                        }}
                                                     />
                                                 </Grid>
                                                 <Grid size={{ xs: 12, sm: 4 }}>
@@ -474,9 +587,17 @@ export default function Product({ product, collection, product_code, contacts, p
                                                         size="small"
                                                         label="Batch #"
                                                         name="batch_number"
+                                                        placeholder="e.g. 01122027"
                                                         fullWidth
                                                         value={productFormData.batch_number}
                                                         onChange={handleChange}
+                                                        slotProps={{
+                                                            input: {
+                                                                startAdornment: (
+                                                                    <FieldIcon icon={IconHash} />
+                                                                ),
+                                                            },
+                                                        }}
                                                     />
                                                 </Grid>
                                                 <Grid size={{ xs: 12, sm: 12 }}>
@@ -489,10 +610,11 @@ export default function Product({ product, collection, product_code, contacts, p
                                                             label="Expiry Date"
                                                             className="w-full"
                                                             format="YYYY-MM-DD"
+                                                            slots={{ openPickerIcon: CalendarPickerIcon }}
                                                             slotProps={{
                                                                 textField: {
-                                                                    size: 'small'
-                                                                }
+                                                                    size: 'small',
+                                                                },
                                                             }}
                                                         />
                                                     </LocalizationProvider>
@@ -536,11 +658,19 @@ export default function Product({ product, collection, product_code, contacts, p
                                             label="Product Description"
                                             id="product-description"
                                             name="description"
+                                            placeholder="Write a short description about the product"
                                             fullWidth
                                             multiline
                                             rows={4}
                                             value={productFormData.description}
                                             onChange={handleChange}
+                                            slotProps={{
+                                                input: {
+                                                    startAdornment: (
+                                                        <FieldIcon icon={IconArticle} />
+                                                    ),
+                                                },
+                                            }}
                                         />
                                     </div>
                                 </div>
@@ -647,21 +777,37 @@ export default function Product({ product, collection, product_code, contacts, p
                                         </div>
                                         <div className="px-6 py-5 space-y-4">
                                             {!product && (
-                                                <Select2
-                                                    className="w-full"
-                                                    placeholder="Select a supplier..."
-                                                    name="contact_id"
-                                                    styles={{
-                                                        control: (baseStyles, state) => ({
-                                                            ...baseStyles,
-                                                            height: "40px",
-                                                        }),
-                                                    }}
-                                                    options={contacts}
-                                                    isClearable
-                                                    getOptionLabel={(option) => option.name}
-                                                    getOptionValue={(option) => option.id}
-                                                />
+                                                <Box sx={{ position: "relative" }}>
+                                                    <IconTruckDelivery
+                                                        size={20}
+                                                        stroke={1.5}
+                                                        color="rgba(0, 0, 0, 0.45)"
+                                                        style={{
+                                                            position: "absolute",
+                                                            left: 12,
+                                                            top: "50%",
+                                                            transform: "translateY(-50%)",
+                                                            pointerEvents: "none",
+                                                            zIndex: 2,
+                                                        }}
+                                                    />
+                                                    <Select2
+                                                        className="w-full"
+                                                        placeholder="Select a supplier..."
+                                                        name="contact_id"
+                                                        styles={{
+                                                            control: (baseStyles, state) => ({
+                                                                ...baseStyles,
+                                                                height: "40px",
+                                                                paddingLeft: 34,
+                                                            }),
+                                                        }}
+                                                        options={contacts}
+                                                        isClearable
+                                                        getOptionLabel={(option) => option.name}
+                                                        getOptionValue={(option) => option.id}
+                                                    />
+                                                </Box>
                                             )}
                                             <Autocomplete
                                                 size="small"
@@ -674,11 +820,26 @@ export default function Product({ product, collection, product_code, contacts, p
                                                 options={brandOptions}
                                                 fullWidth
                                                 id="brand"
+                                                placeholder="Select a brand"
                                                 renderInput={(params) => (
                                                     <TextField
                                                         {...params}
                                                         label="Brand"
                                                         size="small"
+                                                        slotProps={{
+                                                            ...params.slotProps,
+                                                            input: {
+                                                                ...params.slotProps.input,
+                                                                startAdornment: (
+                                                                    <>
+                                                                        <InputAdornment position="start" sx={{ ml: 0.5 }}>
+                                                                            <IconBuildingStore size={20} stroke={1.5} color="rgba(0, 0, 0, 0.45)" />
+                                                                        </InputAdornment>
+                                                                        {params.slotProps.input.startAdornment}
+                                                                    </>
+                                                                ),
+                                                            },
+                                                        }}
                                                     />
                                                 )}
                                             />
@@ -691,6 +852,7 @@ export default function Product({ product, collection, product_code, contacts, p
                                                 collectionType="category"
                                                 label="Categories"
                                                 placeholder="Select categories..."
+                                                icon={<IconCategory size={20} stroke={1.5} color="rgba(0, 0, 0, 0.45)" />}
                                             />
 
                                             {/* Tags Multi-Select */}
@@ -702,6 +864,7 @@ export default function Product({ product, collection, product_code, contacts, p
                                                 collectionType="tag"
                                                 label="Tags"
                                                 placeholder="Select tags..."
+                                                icon={<IconLabel size={20} stroke={1.5} color="rgba(0, 0, 0, 0.45)" />}
                                             />
                                         </div>
                                     </div>
@@ -710,43 +873,109 @@ export default function Product({ product, collection, product_code, contacts, p
                         </div>
                     </div>
 
-                    {/* Fixed Bottom Action Bar */}
-                    <AppBar
-                        position="fixed"
-                        variant="contained"
-                        sx={{ top: "auto", bottom: 0 }}
+                    {/* Floating action dock */}
+                    <Box
+                        sx={{
+                            position: "fixed",
+                            left: { xs: 0, sm: "240px" },
+                            right: 0,
+                            bottom: 0,
+                            zIndex: 1200,
+                            display: "flex",
+                            justifyContent: "center",
+                            px: { xs: 1.5, sm: 2 },
+                            pt: 1,
+                            pb: "max(12px, env(safe-area-inset-bottom))",
+                            pointerEvents: "none",
+                        }}
                     >
-                        <Toolbar>
-                            <Grid container size={12} spacing={2} sx={{ justifyContent: "flex-end", width: "100%" }}>
-                                <Grid size={{ xs: 6, sm: 2 }}>
-                                    <Button
-                                        fullWidth
-                                        variant="contained"
-                                        color="warning"
-                                        size="large"
-                                        startIcon={<ArrowBackIosNewIcon />}
-                                        sx={{ mr: "1rem" }}
-                                        onClick={() => window.history.back()}
-                                    >
-                                        BACK
-                                    </Button>
-                                </Grid>
-                                <Grid size={{ xs: 6, sm: 2 }}>
-                                    <Button
-                                        fullWidth
-                                        variant="contained"
-                                        type="submit"
-                                        color="success"
-                                        size="large"
-                                        endIcon={<SaveIcon />}
-                                        disabled={loading}
-                                    >
-                                        SAVE
-                                    </Button>
-                                </Grid>
-                            </Grid>
-                        </Toolbar>
-                    </AppBar>
+                        <Box
+                            sx={{
+                                width: "100%",
+                                maxWidth: 1024,
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "space-between",
+                                gap: 1.5,
+                                px: { xs: 1, sm: 1.5 },
+                                py: { xs: 1, sm: 1.25 },
+                                backgroundColor: "#ffffff",
+                                border: "1px solid",
+                                borderColor: "grey.200",
+                                borderRadius: "14px",
+                                boxShadow: "0 8px 24px rgba(15, 23, 42, 0.12)",
+                                pointerEvents: "auto",
+                            }}
+                        >
+                            <Button
+                                variant="text"
+                                onClick={() => window.history.back()}
+                                startIcon={<ArrowBackIcon />}
+                                sx={{
+                                    minHeight: 40,
+                                    px: 1.5,
+                                    borderRadius: "9px",
+                                    color: "text.secondary",
+                                    fontWeight: 600,
+                                    textTransform: "none",
+                                    whiteSpace: "nowrap",
+                                    "&:hover": {
+                                        backgroundColor: "grey.100",
+                                        color: "text.primary",
+                                    },
+                                }}
+                            >
+                                Back
+                            </Button>
+
+                            <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                                <Typography
+                                    variant="caption"
+                                    sx={{
+                                        display: { xs: "none", sm: "block" },
+                                        color: "text.disabled",
+                                        whiteSpace: "nowrap",
+                                    }}
+                                >
+                                    Ctrl S
+                                </Typography>
+                                <Button
+                                    type="submit"
+                                    variant="contained"
+                                    startIcon={<SaveIcon />}
+                                    disabled={loading}
+                                    sx={{
+                                        minHeight: 40,
+                                        px: { xs: 2, sm: 2.25 },
+                                        borderRadius: "9px",
+                                        background:
+                                            "linear-gradient(135deg, #1565c0 0%, #3949ab 100%)",
+                                        color: "#ffffff",
+                                        fontWeight: 600,
+                                        textTransform: "none",
+                                        whiteSpace: "nowrap",
+                                        boxShadow: "0 2px 6px rgba(37, 70, 160, 0.22)",
+                                        "&:hover": {
+                                            background:
+                                                "linear-gradient(135deg, #1976d2 0%, #4f46e5 100%)",
+                                            boxShadow: "0 3px 8px rgba(37, 70, 160, 0.28)",
+                                        },
+                                        "&.Mui-disabled": {
+                                            background: "rgba(0, 0, 0, 0.08)",
+                                            color: "rgba(0, 0, 0, 0.35)",
+                                            boxShadow: "none",
+                                        },
+                                    }}
+                                >
+                                    {loading
+                                        ? "Saving..."
+                                        : product
+                                            ? "Save changes"
+                                            : "Save product"}
+                                </Button>
+                            </Box>
+                        </Box>
+                    </Box>
                 </form>
             </Hotkeys>
         </AuthenticatedLayout>

@@ -8,11 +8,7 @@ import dayjs from "dayjs";
 import Swal from "sweetalert2";
 import { useCurrencyFormatter } from '@/lib/currencyFormatter';
 
-import PrintIcon from "@mui/icons-material/Print";
-import KeyboardReturnIcon from '@mui/icons-material/KeyboardReturn';
-import HighlightOffIcon from '@mui/icons-material/HighlightOff';
-import EditIcon from "@mui/icons-material/Edit";
-import MoreVertIcon from "@mui/icons-material/MoreVert";
+import { IconArrowBackUp, IconDotsVertical, IconPencil, IconPrinter, IconTrash } from "@tabler/icons-react";
 import SearchIcon from "@mui/icons-material/Search";
 import VisibilityIcon from "@mui/icons-material/Visibility";
 import PaymentsIcon from "@mui/icons-material/Payments";
@@ -154,7 +150,7 @@ const columns = (handleRowClick, formatCurrency, isClient, openActionMenu) => [
                     aria-label="Sale actions"
                     onClick={(event) => openActionMenu(event.currentTarget, params.row)}
                 >
-                    <MoreVertIcon />
+                    <IconDotsVertical size={20} stroke={1.8} />
                 </IconButton>
             </Tooltip>
         ),
@@ -529,6 +525,9 @@ export default function Sale({ sales, contacts }) {
                 setOpen={setViewDetailsModalOpen}
                 type={"sale"}
                 selectedTransaction={selectedTransaction?.id}
+                sale={selectedTransaction}
+                onEdit={(sale) => handleRowClick(sale, "edit")}
+                onDelete={(sale) => handleRowClick(sale, "delete")}
             />
 
             <Menu
@@ -543,7 +542,7 @@ export default function Sale({ sales, contacts }) {
                         href={"/receipt/" + actionSale.id}
                         onClick={closeActionMenu}
                     >
-                        <ListItemIcon><PrintIcon sx={{ fontSize: 22, color: "primary.main" }} /></ListItemIcon>
+                        <ListItemIcon><IconPrinter size={18} stroke={1.8} color="#1976d2" /></ListItemIcon>
                         <ListItemText>Print Receipt</ListItemText>
                     </MenuItem>,
                     <MenuItem
@@ -552,7 +551,7 @@ export default function Sale({ sales, contacts }) {
                         href={"/receipt-new/" + actionSale.id}
                         onClick={closeActionMenu}
                     >
-                        <ListItemIcon><PrintIcon sx={{ fontSize: 22, color: "success.main" }} /></ListItemIcon>
+                        <ListItemIcon><IconPrinter size={18} stroke={1.8} color="#2e7d32" /></ListItemIcon>
                         <ListItemText>Print New Receipt</ListItemText>
                     </MenuItem>,
                     actionSale.sale_type !== "return" ? (
@@ -562,12 +561,12 @@ export default function Sale({ sales, contacts }) {
                             href={`/pos/${actionSale.id}/return`}
                             onClick={closeActionMenu}
                         >
-                            <ListItemIcon><KeyboardReturnIcon sx={{ fontSize: 22, color: "info.main" }} /></ListItemIcon>
+                            <ListItemIcon><IconArrowBackUp size={18} stroke={1.8} color="#0288d1" /></ListItemIcon>
                             <ListItemText>Return Sale</ListItemText>
                         </MenuItem>
                     ) : (
                         <MenuItem key="return" disabled>
-                            <ListItemIcon><KeyboardReturnIcon sx={{ fontSize: 22, color: "info.main" }} /></ListItemIcon>
+                            <ListItemIcon><IconArrowBackUp size={18} stroke={1.8} color="#0288d1" /></ListItemIcon>
                             <ListItemText>Return Sale</ListItemText>
                         </MenuItem>
                     ),
@@ -579,7 +578,7 @@ export default function Sale({ sales, contacts }) {
                             handleRowClick(sale, "edit");
                         }}
                     >
-                        <ListItemIcon><EditIcon sx={{ fontSize: 22, color: "warning.main" }} /></ListItemIcon>
+                        <ListItemIcon><IconPencil size={18} stroke={1.8} color="#ed6c02" /></ListItemIcon>
                         <ListItemText>Edit Sale</ListItemText>
                     </MenuItem>,
                     dayjs(actionSale.created_at).subtract(7, 'day') ? (
@@ -593,7 +592,7 @@ export default function Sale({ sales, contacts }) {
                             sx={{ color: "error.main" }}
                         >
                             <ListItemIcon sx={{ color: "error.main" }}>
-                                <HighlightOffIcon sx={{ fontSize: 22 }} />
+                                <IconTrash size={18} stroke={1.8} />
                             </ListItemIcon>
                             <ListItemText>Delete Sale</ListItemText>
                         </MenuItem>

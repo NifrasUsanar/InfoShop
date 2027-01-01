@@ -22,18 +22,18 @@ import {
 } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import AddCircleOutlinedIcon from "@mui/icons-material/AddCircleOutlined";
-import AccountBalanceWalletOutlinedIcon from "@mui/icons-material/AccountBalanceWalletOutlined";
 import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import ReceiptLongOutlinedIcon from "@mui/icons-material/ReceiptLongOutlined";
-import TrendingDownIcon from "@mui/icons-material/TrendingDown";
-import TrendingUpIcon from "@mui/icons-material/TrendingUp";
 import { DatePicker } from "@mui/x-date-pickers/DatePicker";
+import CalendarPickerIcon from "@/Components/ui/CalendarPickerIcon";
 import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
 import { AdapterDayjs } from "@mui/x-date-pickers/AdapterDayjs";
 import dayjs from "dayjs";
+import { Receipt, TrendingDown, TrendingUp, Wallet } from "lucide-react";
 
 import DailyCashDialog from "./Partial/DailyCashDialog";
+import KpiCard from "@/Components/ui/KpiCard";
 import ViewDetailsDialog from "@/Components/ViewDetailsDialog";
 import { useCurrencyFormatter } from "@/lib/currencyFormatter";
 
@@ -94,7 +94,7 @@ function CounterCode({ code }) {
     );
 }
 
-export default function DailyReport({ logs, stores, users, registers = [] }) {
+export default function DailyReport({ logs, stores, users, registers = [], shifts = [] }) {
     const auth = usePage().props.auth.user;
     const formatMoney = useCurrencyFormatter();
     const rows = logs ?? [];
@@ -107,18 +107,20 @@ export default function DailyReport({ logs, stores, users, registers = [] }) {
         user_id: auth.user_role === "admin" ? "All" : auth.id,
         transaction_date: dayjs().format("YYYY-MM-DD"),
         store_id: auth.user_role === "admin" ? "All" : auth.store_id,
+        shift_id: "All",
     });
 
     const refreshLogs = (
         url = window.location.pathname,
         transaction_date = formState.transaction_date,
         user = formState.user_id,
-        store_id = formState.store_id
+        store_id = formState.store_id,
+        shift_id = formState.shift_id
     ) => {
         const options = {
             preserveState: true,
             preserveScroll: true,
-            only: ["logs"],
+            only: ["logs", "shifts"],
             onSuccess: (response) => {
                 setDataLogs(response.props.logs);
             },
@@ -130,6 +132,7 @@ export default function DailyReport({ logs, stores, users, registers = [] }) {
                 transaction_date,
                 user,
                 store_id,
+                shift_id,
             },
             options
         );
@@ -144,11 +147,19 @@ export default function DailyReport({ logs, stores, users, registers = [] }) {
                 [name]: value,
             };
 
+            // A shift belongs to one cashier, store and date. Changing those
+            // filters resets the shift selection so it cannot point at a
+            // shift that is no longer in the dropdown.
+            if (name === 'user_id' || name === 'store_id') {
+                updatedFormState.shift_id = 'All';
+            }
+
             refreshLogs(
                 window.location.pathname,
                 updatedFormState.transaction_date,
                 updatedFormState.user_id,
-                updatedFormState.store_id
+                updatedFormState.store_id,
+                updatedFormState.shift_id
             );
 
             return updatedFormState;
@@ -162,13 +173,15 @@ export default function DailyReport({ logs, stores, users, registers = [] }) {
             const updatedFormState = {
                 ...prevState,
                 transaction_date: newDate,
+                shift_id: 'All',
             };
 
             refreshLogs(
                 window.location.pathname,
                 newDate,
                 prevState.user_id,
-                prevState.store_id
+                prevState.store_id,
+                'All'
             );
 
             return updatedFormState;
@@ -204,30 +217,30 @@ export default function DailyReport({ logs, stores, users, registers = [] }) {
         {
             label: "Cash In",
             value: formatMoney(totalCashIn),
-            hint: `${cashInCount} ${cashInCount === 1 ? "entry" : "entries"}`,
-            icon: TrendingUpIcon,
-            tone: "success",
+            note: `${cashInCount} ${cashInCount === 1 ? "entry" : "entries"}`,
+            icon: TrendingUp,
+            tone: "green",
         },
         {
             label: "Cash Out",
             value: formatMoney(totalCashOut),
-            hint: `${cashOutCount} ${cashOutCount === 1 ? "entry" : "entries"}`,
-            icon: TrendingDownIcon,
-            tone: "error",
+            note: `${cashOutCount} ${cashOutCount === 1 ? "entry" : "entries"}`,
+            icon: TrendingDown,
+            tone: "red",
         },
         {
             label: "Net Balance",
             value: formatMoney(netBalance),
-            hint: "Cash in minus cash out",
-            icon: AccountBalanceWalletOutlinedIcon,
-            tone: "primary",
+            note: "Cash in minus cash out",
+            icon: Wallet,
+            tone: netBalance < 0 ? "red" : "blue",
         },
         {
             label: "Movements",
             value: String(dataLogs.length),
-            hint: "Cash movements for the selected day",
-            icon: ReceiptLongOutlinedIcon,
-            tone: "info",
+            note: "Cash movements for the selected day",
+            icon: Receipt,
+            tone: "yellow",
         },
     ];
 
@@ -254,7 +267,7 @@ export default function DailyReport({ logs, stores, users, registers = [] }) {
                         }}
                     >
                         <Grid container spacing={1.5} alignItems="center">
-                            <Grid size={{ xs: 12, sm: 6, md: 4 }}>
+                            <Grid size={{ xs: 12, sm: 6, md: 3 }}>
                                 <Stack
                                     direction="row"
                                     spacing={0.75}
@@ -287,6 +300,7 @@ export default function DailyReport({ logs, stores, users, registers = [] }) {
                                                     );
                                                 }
                                             }}
+                                            slots={{ openPickerIcon: CalendarPickerIcon }}
                                             slotProps={{
                                                 textField: {
                                                     fullWidth: true,
@@ -338,7 +352,7 @@ export default function DailyReport({ logs, stores, users, registers = [] }) {
                                 </TextField>
                             </Grid>
 
-                            <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+                            <Grid size={{ xs: 12, sm: 6, md: 2 }}>
                                 <TextField
                                     value={formState.user_id}
                                     fullWidth
@@ -352,6 +366,25 @@ export default function DailyReport({ logs, stores, users, registers = [] }) {
                                     {users.map((user) => (
                                         <MenuItem key={user.id} value={user.id}>
                                             {user.name}
+                                        </MenuItem>
+                                    ))}
+                                </TextField>
+                            </Grid>
+
+                            <Grid size={{ xs: 12, sm: 6, md: 2 }}>
+                                <TextField
+                                    value={formState.shift_id}
+                                    fullWidth
+                                    name="shift_id"
+                                    size="small"
+                                    label="Shift"
+                                    onChange={handleFieldChange}
+                                    select
+                                >
+                                    <MenuItem value="All">All shifts</MenuItem>
+                                    {shifts.map((shift) => (
+                                        <MenuItem key={shift.id} value={shift.id}>
+                                            {shift.label}
                                         </MenuItem>
                                     ))}
                                 </TextField>
@@ -377,90 +410,18 @@ export default function DailyReport({ logs, stores, users, registers = [] }) {
                         </Grid>
                     </Paper>
 
-                    <Grid container spacing={1.5}>
-                        {summaryCards.map((card) => {
-                            const Icon = card.icon;
-
-                            return (
-                                <Grid
-                                    key={card.label}
-                                    size={{ xs: 6, md: 3 }}
-                                >
-                                    <Paper
-                                        variant="outlined"
-                                        sx={{
-                                            p: { xs: 1.5, sm: 2 },
-                                            borderRadius: 2,
-                                            height: "100%",
-                                        }}
-                                    >
-                                        <Stack
-                                            direction="row"
-                                            spacing={1.5}
-                                            alignItems="center"
-                                        >
-                                            <Box
-                                                sx={{
-                                                    width: 40,
-                                                    height: 40,
-                                                    borderRadius: 2,
-                                                    display: "grid",
-                                                    placeItems: "center",
-                                                    color: `${card.tone}.main`,
-                                                    bgcolor: (theme) =>
-                                                        alpha(
-                                                            theme.palette[card.tone]
-                                                                .main,
-                                                            0.1
-                                                        ),
-                                                    flexShrink: 0,
-                                                }}
-                                            >
-                                                <Icon fontSize="small" />
-                                            </Box>
-
-                                            <Box sx={{ minWidth: 0 }}>
-                                                <Typography
-                                                    variant="body2"
-                                                    sx={{
-                                                        display: "block",
-                                                        color: "text.secondary",
-                                                    }}
-                                                >
-                                                    {card.label}
-                                                </Typography>
-                                                <Typography
-                                                    variant="h6"
-                                                    sx={{
-                                                        fontWeight: 600,
-                                                        fontVariantNumeric:
-                                                            "tabular-nums",
-                                                        overflow: "hidden",
-                                                        textOverflow: "ellipsis",
-                                                        whiteSpace: "nowrap",
-                                                    }}
-                                                >
-                                                    {card.value}
-                                                </Typography>
-                                                <Typography
-                                                    variant="caption"
-                                                    color="text.secondary"
-                                                    sx={{
-                                                        display: "block",
-                                                        overflow: "hidden",
-                                                        textOverflow: "ellipsis",
-                                                        whiteSpace: "nowrap",
-                                                    }}
-                                                >
-                                                    {card.hint}
-                                                </Typography>
-                                            </Box>
-                                        </Stack>
-                                    </Paper>
-                                </Grid>
-                            );
-                        })}
-                    </Grid>
+                    <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                        {summaryCards.map((card) => (
+                            <KpiCard
+                                key={card.label}
+                                label={card.label}
+                                value={card.value}
+                                note={card.note}
+                                tone={card.tone}
+                                icon={card.icon}
+                            />
+                        ))}
+                    </dl>
 
                     <Paper
                         variant="outlined"

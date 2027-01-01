@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import './QuantityInput.css'; // Import your CSS file
-import AddIcon from '@mui/icons-material/Add';
-import RemoveIcon from '@mui/icons-material/Remove';
+import { IconMinus, IconPlus } from '@tabler/icons-react';
 import { IconButton } from '@mui/material';
 import { useSales as useCart } from '@/Context/SalesContext';
 
@@ -53,7 +52,7 @@ const QuantityInput = ({ cartItem }) => {
         disabled={quantity <= min}
         aria-label={`Decrease quantity of ${cartItem.name}`}
       >
-        <RemoveIcon></RemoveIcon>
+        <IconMinus size={18} stroke={1.8} />
       </IconButton>
       <input
         type="number"
@@ -71,7 +70,7 @@ const QuantityInput = ({ cartItem }) => {
         disabled={quantity >= max}
         aria-label={`Increase quantity of ${cartItem.name}`}
       >
-        <AddIcon></AddIcon>
+        <IconPlus size={18} stroke={1.8} />
       </IconButton>
     </div>
   );

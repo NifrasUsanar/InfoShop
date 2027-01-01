@@ -1,18 +1,15 @@
 import React from 'react';
 import { Card, CardContent, Typography, Box } from '@mui/material';
-import { Folder } from 'lucide-react';
-import CategoryIcon from '@mui/icons-material/Category';
-import LocalOfferIcon from '@mui/icons-material/LocalOffer';
-import BrandingWatermarkIcon from '@mui/icons-material/BrandingWatermark';
+import { IconBuildingStore, IconCategory, IconFolder, IconTag } from '@tabler/icons-react';
 
 export default function CollectionItem({ collection, onClick, hasChildren = false }) {
 
     const getIcon = (type) => {
         switch (type) {
-            case 'category': return <CategoryIcon fontSize="large" color="primary" />;
-            case 'brand': return <BrandingWatermarkIcon fontSize="large" color="secondary" />;
-            case 'tag': return <LocalOfferIcon fontSize="large" color="action" />;
-            default: return <Folder size={32} color="currentColor" />;
+            case 'category': return <IconCategory size={32} stroke={1.7} color="#1976d2" />;
+            case 'brand': return <IconBuildingStore size={32} stroke={1.7} color="#9c27b0" />;
+            case 'tag': return <IconTag size={32} stroke={1.7} color="#757575" />;
+            default: return <IconFolder size={32} stroke={1.7} color="currentColor" />;
         }
     };
 
@@ -57,7 +54,7 @@ export default function CollectionItem({ collection, onClick, hasChildren = fals
                         boxShadow: '0 2px 4px rgba(0, 0, 0, 0.2)'
                     }}
                 >
-                    <Folder size={18} />
+                    <IconFolder size={18} stroke={1.8} />
                 </Box>
             )}
             <CardContent sx={{

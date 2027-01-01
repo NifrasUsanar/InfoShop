@@ -6,10 +6,11 @@ import Swal from 'sweetalert2';
 
 
 
-export default function UserRoleDialog({ open, handleClose, user_role }) {
+export default function UserRoleDialog({ open, handleClose, user_role, onSaved }) {
   const [formState, setFormState] = useState({
     user_role: '',
     permissions: [],
+    requires_open_shift: false,
   });
 
   const permissions = [
@@ -41,11 +42,13 @@ export default function UserRoleDialog({ open, handleClose, user_role }) {
       setFormState({
         user_role: user_role.name || '', // Set the user role from the user data
         permissions: user_role.permissions?.map(p => p.name) || [],
+        requires_open_shift: Boolean(user_role.requires_open_shift),
       });
     } else {
       setFormState({
         user_role: '', // Default to an empty string
         permissions: [], // Default to no permissions
+        requires_open_shift: false,
       });
     }
   }, [user_role]);
@@ -68,6 +71,13 @@ export default function UserRoleDialog({ open, handleClose, user_role }) {
     });
   };
 
+  const handleShiftRequirementChange = (event) => {
+    setFormState((prevState) => ({
+      ...prevState,
+      requires_open_shift: event.target.checked,
+    }));
+  };
+
   const handleSubmit = (event) => {
     event.preventDefault();
 
@@ -88,6 +98,7 @@ export default function UserRoleDialog({ open, handleClose, user_role }) {
           toast: true,
         });
         handleClose(); // Close dialog on success
+        onSaved?.(); // Refresh the role table so the new shift flag shows at once
       },
       onError: (errors) => {
         const errorMessages = Object.values(errors).flat().join(' | ');
@@ -134,6 +145,18 @@ export default function UserRoleDialog({ open, handleClose, user_role }) {
           value={formState.user_role}
           onChange={handleChange}
           disabled={formState.user_role === 'admin' || formState.user_role === 'super-admin'}
+        />
+
+        <FormControlLabel
+          sx={{ mt: 1 }}
+          control={
+            <Switch
+              checked={formState.requires_open_shift}
+              onChange={handleShiftRequirementChange}
+              name="requires_open_shift"
+            />
+          }
+          label="Requires open shift before using POS and checkout"
         />
 
         <FormGroup sx={{ mt: '1rem' }}>
