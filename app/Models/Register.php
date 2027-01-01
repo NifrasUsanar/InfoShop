@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\InvoiceNumberService;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -156,15 +157,7 @@ class Register extends Model
      */
     public static function serialFromInvoiceNumber(?string $invoiceNumber): ?int
     {
-        $parts = static::partsOfInvoiceNumber($invoiceNumber);
-
-        if ($parts === null) {
-            return null;
-        }
-
-        $serial = (int) end($parts);
-
-        return $serial > 0 ? $serial : null;
+        return InvoiceNumberService::serialFromInvoiceNumber($invoiceNumber);
     }
 
     /**
@@ -176,21 +169,31 @@ class Register extends Model
      */
     public static function fromInvoiceNumber(?string $invoiceNumber): ?self
     {
-        $parts = static::partsOfInvoiceNumber($invoiceNumber);
+        $code = InvoiceNumberService::registerCodeFromInvoiceNumber($invoiceNumber);
 
-        if ($parts === null) {
-            return null;
-        }
-
-        $middle = strtoupper(trim($parts[1]));
-
-        if ($middle !== '') {
+        if ($code !== null) {
             $byCode = static::query()
-                ->whereRaw('UPPER(code) = ?', [$middle])
+                ->whereRaw('UPPER(code) = ?', [$code])
                 ->first();
 
             if ($byCode) {
                 return $byCode;
+            }
+        }
+
+        $storeCode = InvoiceNumberService::storeCodeFromInvoiceNumber($invoiceNumber);
+
+        if ($storeCode !== null) {
+            $store = \App\Models\Store::query()
+                ->whereRaw('UPPER(sale_prefix) = ?', [strtoupper($storeCode)])
+                ->first();
+
+            if ($store) {
+                $register = static::defaultFor((int) $store->id);
+
+                if ($register) {
+                    return $register;
+                }
             }
         }
 

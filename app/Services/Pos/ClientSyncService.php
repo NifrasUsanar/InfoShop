@@ -7,6 +7,7 @@ use App\Models\Contact;
 use App\Models\Product;
 use App\Models\Register;
 use App\Models\Sale;
+use App\Services\InvoiceNumberService;
 use App\Support\DatabaseBackup;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -2464,12 +2465,34 @@ class ClientSyncService
             $invoiceCode = trim((string) ($values['code'] ?? ''))
                 ?: str_pad((string) $registerNo, 2, '0', STR_PAD_LEFT);
 
-            $issued = DB::table('sales')
-                ->where('invoice_number', 'like', '%/'.$invoiceCode.'/%')
-                ->pluck('invoice_number');
+            // Invoice numbers may use a custom format, so do not rely only on
+            // the legacy slash shape when finding the highest serial already
+            // issued under this register code.
+            $numberingFormat = InvoiceNumberService::settings()['format'];
+            $issuedQuery = DB::table('sales')->whereNotNull('invoice_number');
+
+            if (str_contains($numberingFormat, '{register}') && $invoiceCode !== '') {
+                $issuedQuery->where('invoice_number', 'like', '%'.$invoiceCode.'%');
+            }
+
+            $issued = $issuedQuery->pluck('invoice_number');
 
             foreach ($issued as $invoiceNumber) {
-                $counter = max($counter, (int) Register::serialFromInvoiceNumber($invoiceNumber));
+                $issuedCode = InvoiceNumberService::registerCodeFromInvoiceNumber($invoiceNumber);
+
+                if (
+                    $issuedCode !== null
+                    && $issuedCode !== ''
+                    && strtoupper($issuedCode) !== strtoupper($invoiceCode)
+                ) {
+                    continue;
+                }
+
+                $serial = Register::serialFromInvoiceNumber($invoiceNumber);
+
+                if ($serial !== null) {
+                    $counter = max($counter, $serial);
+                }
             }
 
             $values['current_serial'] = $counter;

@@ -19,6 +19,7 @@ import { styled, alpha } from '@mui/material/styles';
 
 import { useSales as useCart } from "@/Context/SalesContext";
 import { SharedContext } from "@/Context/SharedContext";
+import useHoverMenu from "@/hooks/useHoverMenu";
 import { usePage, Link } from "@inertiajs/react";
 
 import HeldItemsModal from "./HeldItemsModal";
@@ -89,14 +90,15 @@ export default function CartFooter() {
     const theme = useTheme();
     const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
 
-    const [anchorEl, setAnchorEl] = React.useState(null);
-    const open = Boolean(anchorEl);
+    const moreMenu = useHoverMenu();
+    const open = moreMenu.open;
     const handleClick = (event) => {
-        setAnchorEl(event.currentTarget);
+        moreMenu.openOnClick(event.currentTarget);
     };
-    const handleClose = () => {
-        setAnchorEl(null);
+    const handleHoverOpen = (event) => {
+        moreMenu.openOnHover(event.currentTarget);
     };
+    const handleClose = moreMenu.close;
 
     const onCartHold = () => {
         handleClose();
@@ -181,6 +183,8 @@ export default function CartFooter() {
                         fullWidth
                         disableElevation
                         onClick={handleClick}
+                        onMouseEnter={handleHoverOpen}
+                        onMouseLeave={moreMenu.scheduleClose}
                         endIcon={<IconDotsVertical size={18} stroke={1.8} />}
                         sx={{
                             bgcolor: "#1A2027",
@@ -193,12 +197,17 @@ export default function CartFooter() {
                     </Button>
                     <StyledMenu
                         id="demo-customized-menu"
-                        MenuListProps={{
-                            'aria-labelledby': 'demo-customized-button',
-                        }}
-                        anchorEl={anchorEl}
+                        anchorEl={moreMenu.anchorEl}
                         open={open}
                         onClose={handleClose}
+                        disableScrollLock
+                        disableAutoFocusItem={moreMenu.openedByHover}
+                        slotProps={{
+                            ...moreMenu.slotProps,
+                            list: {
+                                'aria-labelledby': 'demo-customized-button',
+                            },
+                        }}
                     >
 
                         {isMobile ? (

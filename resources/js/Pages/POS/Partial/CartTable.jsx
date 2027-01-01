@@ -21,6 +21,7 @@ import CartItemModal from './CartItemModal';
 
 import { useSales as useCart } from '@/Context/SalesContext';
 import { SharedContext } from '@/Context/SharedContext';
+import useHoverMenu from '@/hooks/useHoverMenu';
 import { useCurrencyFormatter } from '@/lib/currencyFormatter';
 
 const unitDiscount = (item) => Number(item.discount || 0);
@@ -43,18 +44,23 @@ export default function CartTable() {
     const { setCartItemModalOpen, setSelectedCartItem, cartItemModalOpen } = useContext(SharedContext);
 
     // Handle cart item menu
-    const [anchorEl, setAnchorEl] = useState(null);
     const [menuItem, setMenuItem] = useState(null);
-    const open = Boolean(anchorEl);
+    const cartMenu = useHoverMenu({
+        onClose: () => setMenuItem(null),
+    });
+    const open = cartMenu.open;
 
     const handleClick = (event, item) => {
-        setAnchorEl(event.currentTarget);
         setMenuItem(item); // store the specific item
+        cartMenu.openOnClick(event.currentTarget);
     };
 
-    const handleClose = () => {
-        setAnchorEl(null);
+    const handleHoverOpen = (event, item) => {
+        setMenuItem(item);
+        cartMenu.openOnHover(event.currentTarget);
     };
+
+    const handleClose = cartMenu.close;
     // Handle cart item menu end
 
     const handleCartMenuClick = (item, type) => {
@@ -174,6 +180,8 @@ export default function CartTable() {
                                                 aria-controls="cart-table-menu"
                                                 aria-expanded={open && menuItem === item ? 'true' : undefined}
                                                 onClick={(e) => handleClick(e, item)}
+                                                onMouseEnter={(e) => handleHoverOpen(e, item)}
+                                                onMouseLeave={cartMenu.scheduleClose}
                                             >
                                                 <IconDotsVertical size={18} stroke={1.8} />
                                             </IconButton>
@@ -188,9 +196,12 @@ export default function CartTable() {
 
             <Menu
                 id="cart-table-menu"
-                anchorEl={anchorEl}
-                open={open}
+                anchorEl={cartMenu.anchorEl}
+                open={cartMenu.open}
                 onClose={handleClose}
+                disableScrollLock
+                disableAutoFocusItem={cartMenu.openedByHover}
+                slotProps={cartMenu.slotProps}
             >
                 <MenuItem onClick={() => handleCartMenuClick(menuItem, 'free')}>
                     ADD FREE COPY{menuItem ? ` OF ${menuItem.name}` : ''}

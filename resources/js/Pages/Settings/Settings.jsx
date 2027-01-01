@@ -36,6 +36,7 @@ import MailSetting from "./Partials/MailSetting";
 import TelegramSetting from "./Partials/TelegramSetting";
 import LoyaltyPointsSetting from "./Partials/LoyaltyPointsSetting";
 import CurrencySetting from "./Partials/CurrencySetting";
+import InvoiceNumberingSetting from "./Partials/InvoiceNumberingSetting";
 import BarcodeTemplateEditor from "./Partials/BarcodeTemplateEditor";
 import BarcodeTemplateDesigner from "./Partials/BarcodeTemplateDesigner";
 import ReceiptSettingsPreview from "./Partials/ReceiptSettingsPreview";
@@ -55,7 +56,7 @@ const VisuallyHiddenInput = styled("input")({
     width: 1,
 });
 
-const SETTINGS_TABS = ["shop", "receipt", "email", "barcode", "currency", "misc", "modules", "loyalty", "mail", "telegram"];
+const SETTINGS_TABS = ["shop", "receipt", "email", "barcode", "currency", "numbering", "misc", "modules", "loyalty", "mail", "telegram"];
 
 // The selected tab lives in the address (?tab=currency), so a refresh opens the
 // same tab again. Anything else falls back to the first tab.
@@ -138,6 +139,35 @@ export default function Setting({ settings }) {
             }
         }
 
+        let invoiceNumberingSettings = {
+            invoice_number_format: "{year}/{register}/{serial}",
+            invoice_serial_padding: "4",
+        };
+
+        if (settings.invoice_number_settings) {
+            try {
+                const parsed = JSON.parse(settings.invoice_number_settings);
+                invoiceNumberingSettings = {
+                    ...invoiceNumberingSettings,
+                    ...(parsed.format
+                        ? { invoice_number_format: parsed.format }
+                        : {}),
+                    ...(parsed.serial_padding
+                        ? {
+                              invoice_serial_padding: String(
+                                  parsed.serial_padding
+                              ),
+                          }
+                        : {}),
+                };
+            } catch (error) {
+                console.error(
+                    "Failed to parse invoice numbering settings:",
+                    error
+                );
+            }
+        }
+
         return {
             shop_logo: settings.shop_logo,
             app_icon: settings.app_icon,
@@ -164,6 +194,7 @@ export default function Setting({ settings }) {
             enable_free_quantity: 'no',
             cart_first_focus: 'quantity',
             ...currencySettings,
+            ...invoiceNumberingSettings,
         };
     });
 
@@ -278,7 +309,18 @@ export default function Setting({ settings }) {
             })
             .catch((error) => {
                 console.error("Submission failed with errors:", error);
-                console.log(formJson);
+                const response = error?.response?.data;
+                const errors = response?.errors;
+                const message =
+                    response?.message ||
+                    (errors
+                        ? Object.values(errors).flat().join("\n")
+                        : "Could not save settings.");
+                Swal.fire({
+                    icon: "error",
+                    title: "Save failed",
+                    text: message,
+                });
             });
     };
 
@@ -317,6 +359,7 @@ export default function Setting({ settings }) {
                         <Tab label="EMAIL" value="email" />
                         <Tab label="BARCODE" value="barcode" />
                         <Tab label="CURRENCY" value="currency" />
+                        <Tab label="NUMBERING" value="numbering" />
                         <Tab label="MISC" value="misc" />
                         <Tab label="MODULES" value="modules" />
                         <Tab label="LOYALTY" value="loyalty" />
@@ -773,6 +816,9 @@ export default function Setting({ settings }) {
                     <CurrencySetting handleSubmit={handleSubmit} settingFormData={settingFormData} handleChange={handleChange} />
                 </TabPanel>
 
+                <TabPanel value={tabValue} index={'numbering'}>
+                    <InvoiceNumberingSetting handleSubmit={handleSubmit} settingFormData={settingFormData} handleChange={handleChange} setSettingFormData={setSettingFormData} />
+                </TabPanel>
                 <TabPanel value={tabValue} index={'misc'}>
                     <MiscSetting handleSubmit={handleSubmit} settingFormData={settingFormData} handleChange={handleChange} setSettingFormData={setSettingFormData} settings={settings} />
                 </TabPanel>

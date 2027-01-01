@@ -20,12 +20,13 @@ import SaleSyncBadge from "@/Components/SaleSyncBadge";
 import DateRangeFilter from "@/Components/ui/DateRangeFilter";
 import FilterDialog from "@/Components/FilterDialog";
 import { usePosMode } from "@/hooks/usePosMode";
+import useHoverMenu from "@/hooks/useHoverMenu";
 
 import { useTheme } from "@mui/material/styles";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import SalesList from "./Partials/SalesList";
 
-const columns = (handleRowClick, formatCurrency, isClient, openActionMenu) => [
+const columns = (handleRowClick, formatCurrency, isClient, openActionMenu, openActionMenuOnHover, scheduleActionMenuClose) => [
     {
         field: "id",
         headerName: "ID",
@@ -149,6 +150,8 @@ const columns = (handleRowClick, formatCurrency, isClient, openActionMenu) => [
                     color="primary"
                     aria-label="Sale actions"
                     onClick={(event) => openActionMenu(event.currentTarget, params.row)}
+                    onMouseEnter={(event) => openActionMenuOnHover(event.currentTarget, params.row)}
+                    onMouseLeave={scheduleActionMenuClose}
                 >
                     <IconDotsVertical size={20} stroke={1.8} />
                 </IconButton>
@@ -169,18 +172,22 @@ export default function Sale({ sales, contacts }) {
     const [amountLimit, setAmountLimit] = useState(0);
     const [dataSales, setDataSales] = useState(sales);
     const [initialized, setInitialized] = useState(false); //To avoid re fetch data on page load
-    const [actionMenuAnchor, setActionMenuAnchor] = useState(null);
     const [actionSale, setActionSale] = useState(null);
+    const actionMenu = useHoverMenu({
+        onClose: () => setActionSale(null),
+    });
 
     const openActionMenu = (anchor, sale) => {
-        setActionMenuAnchor(anchor);
         setActionSale(sale);
+        actionMenu.openOnClick(anchor);
     };
 
-    const closeActionMenu = () => {
-        setActionMenuAnchor(null);
-        setActionSale(null);
+    const openActionMenuOnHover = (anchor, sale) => {
+        setActionSale(sale);
+        actionMenu.openOnHover(anchor);
     };
+
+    const closeActionMenu = actionMenu.close;
 
     const [searchTerms, setSearchTerms] = useState({
         start_date: '',
@@ -485,7 +492,7 @@ export default function Sale({ sales, contacts }) {
                 <DataGridContainer reserveBottom={80}>
                     <DataGrid
                         rows={dataSales.data}
-                        columns={columns(handleRowClick, formatCurrency, isClient, openActionMenu)}
+                        columns={columns(handleRowClick, formatCurrency, isClient, openActionMenu, openActionMenuOnHover, actionMenu.scheduleClose)}
                         initialState={{
                             columns: {
                                 columnVisibilityModel: {
@@ -531,9 +538,12 @@ export default function Sale({ sales, contacts }) {
             />
 
             <Menu
-                anchorEl={actionMenuAnchor}
-                open={Boolean(actionMenuAnchor)}
+                anchorEl={actionMenu.anchorEl}
+                open={actionMenu.open}
                 onClose={closeActionMenu}
+                disableScrollLock
+                disableAutoFocusItem={actionMenu.openedByHover}
+                slotProps={actionMenu.slotProps}
             >
                 {actionSale && [
                     <MenuItem

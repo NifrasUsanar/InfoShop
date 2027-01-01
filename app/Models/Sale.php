@@ -9,6 +9,7 @@ use Spatie\Activitylog\LogOptions;
 use Spatie\Activitylog\Traits\LogsActivity;
 use App\Models\Store;
 use App\Helpers\Pos;
+use App\Services\InvoiceNumberService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -122,15 +123,19 @@ class Sale extends Model
                     return;
                 }
 
-                $year = $sale->sale_date instanceof \Carbon\Carbon
-                    ? $sale->sale_date->year
-                    : \Carbon\Carbon::parse($sale->sale_date)->year;
+                $store = Store::find($sale->store_id);
+                $storePrefix = trim((string) ($store?->sale_prefix ?? ''));
 
-                // {year}/{register code}/{serial} — e.g. 2026/C1/0042
-                $sale->invoice_number = $year.'/'
-                    .$register->invoiceCode()
-                    .'/'
-                    .str_pad($sale_number, 4, '0', STR_PAD_LEFT);
+                if ($storePrefix === '' && $sale->store_id !== null) {
+                    $storePrefix = (string) $sale->store_id;
+                }
+
+                $sale->invoice_number = InvoiceNumberService::formatInvoice([
+                    'sale_date' => $sale->sale_date,
+                    'register' => $register->invoiceCode(),
+                    'store' => $storePrefix,
+                    'serial' => $sale_number,
+                ]);
 
                 // Save the updated invoice number
                 $sale->save();

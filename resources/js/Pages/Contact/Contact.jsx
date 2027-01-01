@@ -21,10 +21,11 @@ import useMediaQuery from "@mui/material/useMediaQuery";
 import MobileContactsList from './Partial/MobileContactsList';
 import LoyaltyDialog from './Partial/LoyaltyDialog';
 import { usePosMode } from '@/hooks/usePosMode';
+import useHoverMenu from '@/hooks/useHoverMenu';
 import { useCurrencyFormatter } from '@/lib/currencyFormatter';
 import { balanceMeaning, totalBalanceLabel } from '@/lib/contactBalance';
 
-const columns = (handleRowClick, handleDelete, isClient, openMenu, type, formatCurrency) => [
+const columns = (handleRowClick, handleDelete, isClient, openMenu, openMenuOnHover, scheduleMenuClose, type, formatCurrency) => [
     // A counter's own customers use a local id (1000000000...) until the master
     // has them. That number means nothing to the shop, so it is not shown there.
     ...(isClient ? [] : [{ field: 'id', headerName: 'ID', width: 80 }]),
@@ -85,6 +86,8 @@ const columns = (handleRowClick, handleDelete, isClient, openMenu, type, formatC
                     color="primary"
                     aria-label="Contact actions"
                     onClick={(event) => openMenu(event.currentTarget, params.row)}
+                    onMouseEnter={(event) => openMenuOnHover(event.currentTarget, params.row)}
+                    onMouseLeave={scheduleMenuClose}
                 >
                     <IconDotsVertical size={20} stroke={1.8} />
                 </IconButton>
@@ -101,19 +104,23 @@ export default function Contact({ contacts, type, stores, total_balance }) {
     const [loyaltyContact, setLoyaltyContact] = useState(null)
 
     const [dataContacts, setDataContacts] = useState(contacts);
-    const [menuAnchor, setMenuAnchor] = useState(null);
     const [menuContact, setMenuContact] = useState(null);
+    const contactMenu = useHoverMenu({
+        onClose: () => setMenuContact(null),
+    });
     const formatCurrency = useCurrencyFormatter();
 
     const openMenu = (anchor, contact) => {
-        setMenuAnchor(anchor);
         setMenuContact(contact);
+        contactMenu.openOnClick(anchor);
     };
 
-    const closeMenu = () => {
-        setMenuAnchor(null);
-        setMenuContact(null);
+    const openMenuOnHover = (anchor, contact) => {
+        setMenuContact(contact);
+        contactMenu.openOnHover(anchor);
     };
+
+    const closeMenu = contactMenu.close;
 
     const theme = useTheme();
     const isMobile = useMediaQuery(theme.breakpoints.down("sm"));
@@ -210,9 +217,12 @@ export default function Contact({ contacts, type, stores, total_balance }) {
             <Head title={type[0].toUpperCase() + type.slice(1) + "s"} />
 
             <Menu
-                anchorEl={menuAnchor}
-                open={Boolean(menuAnchor)}
+                anchorEl={contactMenu.anchorEl}
+                open={contactMenu.open}
                 onClose={closeMenu}
+                disableScrollLock
+                disableAutoFocusItem={contactMenu.openedByHover}
+                slotProps={contactMenu.slotProps}
             >
                 {menuContact && (() => {
                     const basePath = menuContact.type === "vendor" ? "/purchases" : "/sales";
@@ -364,7 +374,7 @@ export default function Contact({ contacts, type, stores, total_balance }) {
                     <DataGridContainer reserveBottom={80}>
                         <DataGrid
                             rows={dataContacts.data}
-                            columns={columns(handleRowClick, handleDelete, isClient, openMenu, type, formatCurrency)}
+                            columns={columns(handleRowClick, handleDelete, isClient, openMenu, openMenuOnHover, contactMenu.scheduleClose, type, formatCurrency)}
                             getRowId={(row) => row.id}
                             slotProps={{
                                 toolbar: {

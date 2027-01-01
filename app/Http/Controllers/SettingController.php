@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use App\Models\Setting;
+use App\Services\InvoiceNumberService;
 use Illuminate\Support\Facades\File;
 
 class SettingController extends Controller
@@ -270,6 +271,24 @@ class SettingController extends Controller
             if ($request->has('barcodeSettings')) {
                 $settingsData['barcode_settings'] = $request->input('barcodeSettings');
             }
+        }
+        else if ($setting_type == 'invoice_numbering')
+        {
+            $format = trim((string) $request->input('invoice_number_format', InvoiceNumberService::DEFAULT_FORMAT));
+            $padding = (int) $request->input('invoice_serial_padding', InvoiceNumberService::DEFAULT_PADDING);
+            $error = InvoiceNumberService::validationError($format);
+
+            if ($error !== null) {
+                return response()->json([
+                    'message' => $error,
+                    'errors' => ['invoice_number_format' => [$error]],
+                ], 422);
+            }
+
+            $settingsData['invoice_number_settings'] = json_encode([
+                'format' => $format,
+                'serial_padding' => max(1, min(10, $padding ?: InvoiceNumberService::DEFAULT_PADDING)),
+            ]);
         }
         else if ($setting_type == 'misc_settings') {
             $miscSettings = [
