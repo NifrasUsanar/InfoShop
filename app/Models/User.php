@@ -68,8 +68,38 @@ class User extends Authenticatable
         ];
     }
 
+    const ROLE_SUPER_ADMIN = 'super-admin';
     const ROLE_ADMIN = 'admin';
     const ROLE_USER = 'user';
+
+    /**
+     * Is this member of the staff a super administrator?
+     *
+     * The display column and the Spatie role are kept in step, but legacy
+     * rows may only carry one of them; both count.
+     */
+    public function isSuperAdmin(): bool
+    {
+        if ($this->user_role === self::ROLE_SUPER_ADMIN) {
+            return true;
+        }
+
+        return method_exists($this, 'hasRole')
+            && $this->hasRole(self::ROLE_SUPER_ADMIN);
+    }
+
+    /**
+     * Is this member of the staff an administrator (admin or super-admin)?
+     */
+    public function isAdmin(): bool
+    {
+        if (in_array($this->user_role, [self::ROLE_ADMIN, self::ROLE_SUPER_ADMIN], true)) {
+            return true;
+        }
+
+        return method_exists($this, 'hasAnyRole')
+            && $this->hasAnyRole([self::ROLE_ADMIN, self::ROLE_SUPER_ADMIN]);
+    }
 
     /**
      * Does any role of this user require an open shift before selling?

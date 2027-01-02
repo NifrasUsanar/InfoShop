@@ -235,7 +235,7 @@ class ClientSyncService
                 'opening_float' => 'opening_float', 'expected_cash' => 'expected_cash',
                 'counted_cash' => 'counted_cash', 'variance' => 'variance',
                 'closing_note' => 'closing_note', 'status' => 'status', 'created_at' => 'created_at',
-                'updated_at' => 'updated_at', 'synced_at' => 'updated_at',
+                'updated_at' => 'updated_at', 'deleted_at' => 'deleted_at', 'synced_at' => 'updated_at',
             ],
         ],
         'held_carts' => [
@@ -247,7 +247,8 @@ class ClientSyncService
                 'discount' => 'discount', 'item_count' => 'item_count',
                 'total' => 'total', 'deposit' => 'deposit', 'status' => 'status',
                 'expires_at' => 'expires_at', 'resumed_at' => 'resumed_at',
-                'created_at' => 'created_at', 'updated_at' => 'updated_at', 'synced_at' => 'updated_at',
+                'created_at' => 'created_at', 'updated_at' => 'updated_at',
+                'deleted_at' => 'deleted_at', 'synced_at' => 'updated_at',
             ],
         ],
         'loyalty_point_transactions' => [
@@ -283,7 +284,7 @@ class ClientSyncService
      * The columns that carry a date.
      */
     private const DATES = [
-        'created_at', 'updated_at', 'expiry_date',
+        'created_at', 'updated_at', 'deleted_at', 'expiry_date',
         'opened_at', 'closed_at', 'expires_at', 'resumed_at', 'synced_at',
     ];
 
@@ -316,7 +317,7 @@ class ClientSyncService
     /**
      * The columns that carry a json value.
      */
-    private const JSONS = ['meta_data', 'meta_value', 'items'];
+    private const JSONS = ['meta_data', 'meta_value', 'items', 'charges'];
 
     /**
      * The last time each table changed on either side of the replication.
@@ -420,10 +421,27 @@ class ClientSyncService
         // counter is missing.
         $this->syncFiles();
 
+        $failedTables = [];
+
+        foreach ((array) ($result['tables'] ?? []) as $table => $state) {
+            if (is_string($state) && str_starts_with($state, 'failed')) {
+                $reason = trim(substr($state, strlen('failed:')));
+                $failedTables[] = $table . ($reason !== '' ? ' (' . $reason . ')' : '');
+            }
+        }
+
+        if ($failedTables !== []) {
+            $result['error'] = 'Some tables could not be pulled: ' . implode('; ', $failedTables);
+            Cache::put('pos.last_error', $result['error'], now()->addDays(7));
+        } else {
+            Cache::put('pos.last_error', null, now()->addDays(7));
+        }
+
+        // Keep ok true so the counter still pushes its sales; the error above
+        // is what the sync page and the next resync show.
         $result['ok'] = true;
 
         Cache::put('pos.last_pull', now()->toIso8601String(), now()->addDays(30));
-        Cache::put('pos.last_error', null, now()->addDays(7));
 
         $this->ensureOwnRegister();
 
@@ -922,15 +940,16 @@ class ClientSyncService
 
                     foreach ((array) ($pull['tables'] ?? []) as $table => $state) {
                         if (is_string($state) && str_starts_with($state, 'failed')) {
-                            $failedTables[] = (string) $table;
+                            $reason = trim(substr($state, strlen('failed:')));
+                            $failedTables[] = (string) $table . ($reason !== '' ? ' (' . $reason . ')' : '');
                         }
                     }
 
                     if ($failedTables !== []) {
                         throw new \RuntimeException(
-                            'Some tables could not be pulled ('
-                            . implode(', ', $failedTables)
-                            . '); the local data was kept as it was.'
+                            'Some tables could not be pulled: '
+                            . implode('; ', $failedTables)
+                            . '; the local data was kept as it was.'
                         );
                     }
                 });
@@ -1236,7 +1255,10 @@ class ClientSyncService
             'pushed' => (int) ($push['sales']['pushed'] ?? 0)
                 + (int) ($push['contacts']['pushed'] ?? 0)
                 + (int) ($push['cash_logs']['pushed'] ?? 0),
-            'ok' => (bool) ($pull['ok'] ?? false) && (bool) ($push['ok'] ?? false),
+            'ok' => (bool) ($pull['ok'] ?? false)
+                && empty($pull['error'])
+                && (bool) ($push['ok'] ?? false)
+                && empty($push['error']),
             'error' => $pull['error'] ?? $push['error'] ?? null,
         ];
 
@@ -1614,8 +1636,10 @@ class ClientSyncService
             }
 
             // A row the master still has is alive on the counter, even when a
-            // change feed delete had soft-deleted it here before.
-            if (Schema::hasColumn($target, 'deleted_at')) {
+            // change feed delete had soft-deleted it here before. Tables such
+            // as shifts and held carts send their own deleted_at explicitly,
+            // so an explicit value from the master is kept.
+            if (Schema::hasColumn($target, 'deleted_at') && ! array_key_exists('deleted_at', $values)) {
                 $values['deleted_at'] = null;
             }
 

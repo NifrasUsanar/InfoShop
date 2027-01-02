@@ -1557,4 +1557,64 @@ class ReplicationTest extends TestCase
 
         $this->assertSame(1, Sale::where('sync_id', 'sale-sync-6')->count());
     }
+
+    public function test_the_counter_pulls_held_carts_with_charges_and_deleted_state(): void
+    {
+        $this->asClient();
+        $this->cashier();
+
+        $baseCart = [
+            'store_id' => 1,
+            'register_id' => 1,
+            'user_id' => 1,
+            'contact_id' => null,
+            'note' => 'Customer will return',
+            'items' => [['id' => 1, 'name' => 'Cola', 'quantity' => 2, 'price' => 100]],
+            'discount' => 5,
+            'item_count' => 2,
+            'total' => 195,
+            'deposit' => 0,
+            'status' => 'held',
+            'expires_at' => null,
+            'resumed_at' => null,
+            'created_at' => '2027-01-02T10:00:00+00:00',
+            'updated_at' => '2027-01-02T10:00:00+00:00',
+        ];
+
+        $this->fakeMaster([
+            'held_carts' => [
+                $baseCart + [
+                    'sync_id' => 'cart-sync-1',
+                    'label' => 'Table 5',
+                    'charges' => [['id' => 1, 'name' => 'VAT', 'amount' => 10]],
+                    'deleted_at' => null,
+                ],
+                $baseCart + [
+                    'sync_id' => 'cart-sync-2',
+                    'label' => 'Removed cart',
+                    'charges' => [],
+                    'deleted_at' => '2027-01-02 11:00:00',
+                ],
+            ],
+        ]);
+
+        $answer = app(\App\Services\Pos\ClientSyncService::class)->pull();
+
+        $this->assertTrue($answer['ok'], json_encode($answer));
+        $this->assertSame('ok', $answer['tables']['held_carts'] ?? null);
+
+        $cart = DB::table('held_carts')->where('sync_id', 'cart-sync-1')->first();
+        $this->assertNotNull($cart);
+        $this->assertSame('Table 5', $cart->label);
+        $this->assertSame(
+            [['id' => 1, 'name' => 'VAT', 'amount' => 10]],
+            json_decode($cart->charges, true)
+        );
+        $this->assertNull($cart->deleted_at);
+
+        $removed = DB::table('held_carts')->where('sync_id', 'cart-sync-2')->first();
+        $this->assertNotNull($removed);
+        $this->assertSame('[]', $removed->charges);
+        $this->assertNotNull($removed->deleted_at);
+    }
 }

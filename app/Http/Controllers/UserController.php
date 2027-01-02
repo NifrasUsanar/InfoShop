@@ -7,8 +7,10 @@ use Inertia\Inertia;
 use App\Models\User;
 use App\Models\Store;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Redirect;
+use Illuminate\Validation\ValidationException;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\Models\Permission;
 use Illuminate\Support\Facades\Validator;
@@ -16,6 +18,10 @@ use Illuminate\Support\Facades\Validator;
 class UserController extends Controller
 {
     public function index(Request $request){
+        if ($denied = $this->adminGuard()) {
+            return $denied;
+        }
+
         $filters = $request->only(['per_page']);
         $perPage = (int) ($filters['per_page'] ?? 100);
 
@@ -40,6 +46,10 @@ class UserController extends Controller
     }
 
     public function userRole(Request $request){
+        if ($denied = $this->adminGuard()) {
+            return $denied;
+        }
+
         $filters = $request->only(['per_page']);
         $perPage = (int) ($filters['per_page'] ?? 100);
 
@@ -68,27 +78,42 @@ class UserController extends Controller
 
     public function storeRole(Request $request)
     {
+        if ($denied = $this->adminGuard()) {
+            return $denied;
+        }
+
         // Validation
         $validator = Validator::make($request->all(), [
-            'user_role' => 'required|unique:roles,name',
+            'user_role' => 'required|string|unique:roles,name',
             'requires_open_shift' => 'nullable|boolean',
+            'permissions' => 'nullable|array',
+            'permissions.*' => 'string',
         ]);
 
         if ($validator->fails()) {
             return back()->withErrors($validator)->withInput();
         }
 
-        $role = Role::create([
-            'name' => $request->user_role,  // Set the role name from the request
-            'requires_open_shift' => $request->boolean('requires_open_shift'),
-        ]);
+        $roleName = trim((string) $request->user_role);
 
-        $permissions = collect($request->permissions)->map(function ($permission) {
-            return Permission::firstOrCreate(['name' => $permission]);
+        if ($roleName === User::ROLE_SUPER_ADMIN && ! $this->callerIsSuperAdmin()) {
+            abort(403, 'Only a super administrator may create the super-admin role.');
+        }
+
+        $permissionNames = $this->validatedPermissionNames($request->input('permissions', []));
+        $this->ensureCanGrantPermissions($permissionNames);
+
+        DB::transaction(function () use ($roleName, $request, $permissionNames) {
+            $role = Role::create([
+                'name' => $roleName,  // Set the role name from the request
+                'requires_open_shift' => $request->boolean('requires_open_shift'),
+            ]);
+
+            // Attach the permissions to the new role
+            $role->syncPermissions(
+                Permission::whereIn('name', $permissionNames)->get()
+            );
         });
-
-        // Attach the permissions to the new role
-        $role->syncPermissions($permissions);
 
         // Redirect back to the user roles page with success message
         return redirect()->route('user.role')
@@ -97,10 +122,16 @@ class UserController extends Controller
 
     public function updateRole(Request $request, $roleId)
     {
+        if ($denied = $this->adminGuard()) {
+            return $denied;
+        }
+
         // Validation
         $validator = Validator::make($request->all(), [
             'user_role' => 'required|exists:roles,name',  // Ensure the role exists
             'requires_open_shift' => 'nullable|boolean',
+            'permissions' => 'nullable|array',
+            'permissions.*' => 'string',
         ]);
 
         if ($validator->fails()) {
@@ -110,13 +141,19 @@ class UserController extends Controller
         // Find role by ID
         $role = Role::findOrFail($roleId);
 
-        // Sync permissions to the role (replace the existing permissions with the new ones)
-        $permissions = collect($request->permissions ?? [])->map(function ($permission) {
-            return Permission::firstOrCreate(['name' => $permission]);
+        $this->ensureCanManageRole($role);
+
+        $permissionNames = $this->validatedPermissionNames($request->input('permissions', []));
+        $this->ensureCanGrantPermissions($permissionNames);
+
+        DB::transaction(function () use ($role, $request, $permissionNames) {
+            // Sync permissions to the role (replace the existing permissions with the new ones)
+            $role->syncPermissions(
+                Permission::whereIn('name', $permissionNames)->get()
+            );
+            $role->requires_open_shift = $request->boolean('requires_open_shift');
+            $role->save();
         });
-        $role->syncPermissions($permissions);
-        $role->requires_open_shift = $request->boolean('requires_open_shift');
-        $role->save();
 
         // Redirect back to the user roles page with success message
         return redirect()->route('user.role')
@@ -125,6 +162,10 @@ class UserController extends Controller
 
     public function store(Request $request)
     {
+        if ($denied = $this->adminGuard()) {
+            return $denied;
+        }
+
         // Validate the incoming request
         $request->validate([
             'name' => 'required|string|max:255',
@@ -134,25 +175,35 @@ class UserController extends Controller
             'user_role' => 'required|string|exists:roles,name',
         ]);
 
-        // Create a new user
-        $user = User::create([
-            'name' => $request->name,
-            'email' => $request->email,
-            'password' => Hash::make($request->password), // Hash the password
-            'user_name' => $request->user_name,
-            'user_role' => $request->user_role,
-            'store_id' => $request->store_id,
-        ]);
+        $this->ensureRoleAssignable($request->user_role);
 
-        $user->assignRole($request->user_role);
+        // Create a new user
+        DB::transaction(function () use ($request) {
+            $user = User::create([
+                'name' => $request->name,
+                'email' => $request->email,
+                'password' => Hash::make($request->password), // Hash the password
+                'user_name' => $request->user_name,
+                'user_role' => $request->user_role,
+                'store_id' => $request->store_id,
+            ]);
+
+            $user->assignRole($request->user_role);
+        });
 
         return Redirect::route('users.index');
     }
 
     public function update(Request $request, $id)
     {
+        if ($denied = $this->adminGuard()) {
+            return $denied;
+        }
+
         // Find the user by ID
         $user = User::findOrFail($id);
+
+        $this->ensureNotSuperAdminTarget($user, 'modify');
 
         // Validate the incoming request
         $request->validate([
@@ -163,26 +214,38 @@ class UserController extends Controller
             'user_role' => 'required|string|exists:roles,name',
         ]);
 
-        // Update user details
-        $user->name = $request->name;
-        $user->email = $request->email;
-        $user->user_name = $request->user_name;
-        $user->user_role = $request->user_role;
-        $user->store_id= $request->store_id;
+        $this->ensureRoleAssignable($request->user_role, $user);
 
-        // Only update the password if it is provided
-        if ($request->filled('password')) {
-            $user->password = Hash::make($request->password);
+        if ($user->isSuperAdmin() && $request->user_role !== User::ROLE_SUPER_ADMIN) {
+            $this->ensureNotLastActiveSuperAdmin($user);
         }
 
-        $user->syncRoles($request->user_role);
+        DB::transaction(function () use ($request, $user) {
+            // Update user details
+            $user->name = $request->name;
+            $user->email = $request->email;
+            $user->user_name = $request->user_name;
+            $user->user_role = $request->user_role;
+            $user->store_id= $request->store_id;
 
-        $user->save();
+            // Only update the password if it is provided
+            if ($request->filled('password')) {
+                $user->password = Hash::make($request->password);
+            }
+
+            $user->syncRoles($request->user_role);
+
+            $user->save();
+        });
 
         return Redirect::route('users.index');
     }
 
     public function userDeactivate($id){
+        if ($denied = $this->adminGuard()) {
+            return $denied;
+        }
+
         $user = User::findOrFail($id);
 
         if (Auth::user()->id === $user->id) {
@@ -191,21 +254,192 @@ class UserController extends Controller
             ], 403);
         }
 
-        // Prevent deactivating the last active super-admin
-        if ($user->user_role === 'super-admin') {
-            $activeSuperAdmins = User::where('user_role', 'super-admin')
-                ->where('is_active', 1)
-                ->count();
+        $this->ensureNotSuperAdminTarget($user, 'deactivate');
 
-            if ($activeSuperAdmins <= 1) {
-                return response()->json([
-                    'message' => 'Cannot deactivate the last active super-admin. At least one super-admin must remain active.'
-                ], 403);
-            }
+        // Prevent deactivating the last active super-admin
+        if ($user->is_active) {
+            $this->ensureNotLastActiveSuperAdmin($user);
         }
 
         $user->is_active = 0;
         $user->save();
         return response()->json(['message' => 'User deactivated successfully.']);
+    }
+
+    private function callerIsSuperAdmin(): bool
+    {
+        return (bool) Auth::user()?->isSuperAdmin();
+    }
+
+    /**
+     * The effective permission names of the signed-in caller.
+     *
+     * @return array<int, string>
+     */
+    private function callerPermissionNames(): array
+    {
+        $caller = Auth::user();
+
+        if (! $caller) {
+            return [];
+        }
+
+        if ($caller->isSuperAdmin()) {
+            return ['*'];
+        }
+
+        $names = $caller->getAllPermissions()->pluck('name')->all();
+
+        // Legacy accounts may only have the user_role column populated.
+        if ($names === [] && ! empty($caller->user_role)) {
+            $role = Role::where('name', $caller->user_role)
+                ->where('guard_name', 'web')
+                ->first();
+
+            if ($role) {
+                $names = $role->permissions()->pluck('name')->all();
+            }
+        }
+
+        return array_values(array_unique($names));
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function rolePermissionNames(string $roleName): array
+    {
+        $role = Role::where('name', $roleName)
+            ->where('guard_name', 'web')
+            ->first();
+
+        return $role ? $role->permissions()->pluck('name')->all() : [];
+    }
+
+    /**
+     * Validate requested permission names without letting a caller invent new
+     * permissions by typing them into the role dialog.
+     *
+     * @return array<int, string>
+     */
+    private function validatedPermissionNames($input): array
+    {
+        if (! is_array($input)) {
+            return [];
+        }
+
+        $names = [];
+
+        foreach ($input as $value) {
+            if (! is_string($value)) {
+                continue;
+            }
+
+            $value = trim($value);
+
+            if ($value !== '' && ! in_array($value, $names, true)) {
+                $names[] = $value;
+            }
+        }
+
+        $existing = Permission::whereIn('name', $names)->pluck('name')->all();
+        $unknown = array_values(array_diff($names, $existing));
+
+        if ($unknown !== []) {
+            throw ValidationException::withMessages([
+                'permissions' => 'Unknown permission(s): '.implode(', ', $unknown),
+            ]);
+        }
+
+        return $names;
+    }
+
+    /**
+     * A non-super-admin may only grant permissions they already hold.
+     *
+     * @param  array<int, string>  $permissionNames
+     */
+    private function ensureCanGrantPermissions(array $permissionNames): void
+    {
+        if ($this->callerIsSuperAdmin()) {
+            return;
+        }
+
+        $extra = array_values(array_diff($permissionNames, $this->callerPermissionNames()));
+
+        if ($extra !== []) {
+            abort(403, 'You cannot grant permissions you do not have: '.implode(', ', $extra));
+        }
+    }
+
+    private function ensureCanManageRole(Role $role): void
+    {
+        if ($role->name === User::ROLE_SUPER_ADMIN && ! $this->callerIsSuperAdmin()) {
+            abort(403, 'Only a super administrator may modify the super-admin role.');
+        }
+
+        if (! $this->callerIsSuperAdmin()) {
+            $extra = array_values(array_diff(
+                $role->permissions()->pluck('name')->all(),
+                $this->callerPermissionNames()
+            ));
+
+            if ($extra !== []) {
+                abort(403, 'You cannot modify a role with permissions you do not have.');
+            }
+        }
+    }
+
+    private function ensureRoleAssignable(string $roleName, ?User $target = null): void
+    {
+        $caller = Auth::user();
+
+        if (! $caller) {
+            abort(403, 'You are not authorized to perform this action.');
+        }
+
+        if ($target) {
+            $this->ensureNotSuperAdminTarget($target, 'modify');
+        }
+
+        if ($roleName === User::ROLE_SUPER_ADMIN && ! $caller->isSuperAdmin()) {
+            abort(403, 'Only a super administrator may assign the super-admin role.');
+        }
+
+        if (! $caller->isSuperAdmin()) {
+            $extra = array_values(array_diff(
+                $this->rolePermissionNames($roleName),
+                $this->callerPermissionNames()
+            ));
+
+            if ($extra !== []) {
+                abort(403, 'You cannot assign a role with permissions you do not have.');
+            }
+        }
+    }
+
+    private function ensureNotSuperAdminTarget(User $target, string $action): void
+    {
+        if ($target->isSuperAdmin() && ! $this->callerIsSuperAdmin()) {
+            abort(403, 'Only a super administrator may '.$action.' a super administrator account.');
+        }
+    }
+
+    private function activeSuperAdminCount(): int
+    {
+        return User::query()
+            ->where('is_active', 1)
+            ->where(function ($query) {
+                $query->where('user_role', User::ROLE_SUPER_ADMIN)
+                    ->orWhereHas('roles', fn ($roleQuery) => $roleQuery->where('name', User::ROLE_SUPER_ADMIN));
+            })
+            ->count();
+    }
+
+    private function ensureNotLastActiveSuperAdmin(User $target): void
+    {
+        if ($target->isSuperAdmin() && $target->is_active && $this->activeSuperAdminCount() <= 1) {
+            abort(403, 'Cannot remove the last active super-admin. At least one super-admin must remain active.');
+        }
     }
 }

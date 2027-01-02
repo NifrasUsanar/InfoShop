@@ -299,52 +299,143 @@ class ReportController extends Controller
         ]);
     }
 
+    /**
+     * Classify an independent (not sale/purchase linked) contact transaction.
+     *
+     * Negative amounts are money owed by the customer / to the supplier, so
+     * they are shown as a debit. Positive amounts are payments, shown as credit.
+     *
+     * @return array{debit: float, credit: float}
+     */
+    private function independentTransactionAmounts($transaction): array
+    {
+        $amount = (float) $transaction->amount;
+
+        if ($amount < 0) {
+            return ['debit' => abs($amount), 'credit' => 0.0];
+        }
+
+        return ['debit' => 0.0, 'credit' => $amount];
+    }
+
+    /**
+     * Build the opening/period/all-time/closing summary shared by the contact
+     * reports.
+     *
+     * @return array<string, mixed>
+     */
+    private function contactReportSummary(
+        float $openingDebit,
+        float $openingCredit,
+        float $periodDebit,
+        float $periodCredit,
+        ?Contact $contact,
+        int $storeId,
+        string $startDate,
+        string $endDate
+    ): array {
+        $openingDebit = round($openingDebit, 2);
+        $openingCredit = round($openingCredit, 2);
+        $periodDebit = round($periodDebit, 2);
+        $periodCredit = round($periodCredit, 2);
+        $allTimeDebit = round($openingDebit + $periodDebit, 2);
+        $allTimeCredit = round($openingCredit + $periodCredit, 2);
+
+        return [
+            'opening_debit' => $openingDebit,
+            'opening_credit' => $openingCredit,
+            'opening_balance' => round($openingDebit - $openingCredit, 2),
+            'period_debit' => $periodDebit,
+            'period_credit' => $periodCredit,
+            'period_net' => round($periodDebit - $periodCredit, 2),
+            'all_time_debit' => $allTimeDebit,
+            'all_time_credit' => $allTimeCredit,
+            'closing_balance' => round($allTimeDebit - $allTimeCredit, 2),
+            'contact_balance' => round((float) ($contact->balance ?? 0), 2),
+            'store_filtered' => $storeId > 0,
+            'start_date' => $startDate,
+            'end_date' => $endDate,
+        ];
+    }
+
     public function getCustomerReport(Request $request, $id)
     {
         $start_date = $request->input('start_date', Carbon::now()->startOfMonth()->toDateString());
         $end_date = $request->input('end_date', Carbon::today()->toDateString());
         $contact_id = $id;
+        $store_id = (int) $request->input('store', 0);
+        $balanceMethods = PaymentMethodService::balanceMethodKeys();
 
         // Fetch sales for the customer within the date range
-        $salesQuery = Sale::with(['transactions' => function ($query) use ($start_date, $end_date) {
+        $salesQuery = Sale::with(['transactions' => function ($query) use ($start_date, $end_date, $store_id, $balanceMethods) {
             // Filter transactions (payments and refunds) within the date range
             $query->whereBetween('transaction_date', [$start_date, $end_date])
-                ->whereNotIn('payment_method', PaymentMethodService::balanceMethodKeys())
-                ->select('id', 'sales_id', 'transaction_date', 'amount', 'payment_method', 'transaction_type')
+                ->whereNotIn('payment_method', $balanceMethods)
+                ->when($store_id > 0, fn ($q) => $q->where('store_id', $store_id))
+                ->select('id', 'sales_id', 'store_id', 'transaction_date', 'amount', 'payment_method', 'transaction_type')
                 ->orderBy('transaction_date', 'asc');
         }])
             ->select('id', 'invoice_number', 'sale_date', 'total_amount', 'profit_amount', 'status', 'store_id', 'contact_id')
             ->where('contact_id', $contact_id) // Filter sales for the specific customer
             ->whereBetween('sale_date', [$start_date, $end_date]) // Filter within the date range
+            ->when($store_id > 0, fn ($q) => $q->where('store_id', $store_id))
             ->orderBy('sale_date', 'asc');
 
         // Execute the query to get sales
         $sales = $salesQuery->get();
         $report = [];
 
-        // Calculate previous credits (payments) made by the customer
-        $previousCredits = Transaction::where('contact_id', $contact_id)
+        // Previous sale-linked payments (Credit/Account are balance movements,
+        // not cash received, so they stay out of the credit total).
+        $previousCredits = (float) Transaction::where('contact_id', $contact_id)
+            ->whereNotNull('sales_id')
             ->where('transaction_date', '<', $start_date)
-            ->whereNotIn('payment_method', PaymentMethodService::balanceMethodKeys())
+            ->whereNotIn('payment_method', $balanceMethods)
+            ->when($store_id > 0, fn ($q) => $q->where('store_id', $store_id))
             ->sum('amount');
 
-        // If the sum of previous credits is negative, treat it as a debit
-        $previousDebitsFromCredits = $previousCredits < 0 ? abs($previousCredits) : 0; // Refunds or negative credits treated as debits
+        // Previous independent transactions (account adjustments/payments not
+        // linked to a sale) use the same classification as current-period rows.
+        $previousIndependentTransactions = Transaction::where('contact_id', $contact_id)
+            ->whereNull('sales_id')
+            ->where('transaction_date', '<', $start_date)
+            ->when($store_id > 0, fn ($q) => $q->where('store_id', $store_id))
+            ->orderBy('transaction_date', 'asc')
+            ->get();
 
         // Calculate the previous debits (amounts owed by the customer)
-        $previousDebits = Sale::where('contact_id', $contact_id)
+        $previousDebits = (float) Sale::where('contact_id', $contact_id)
             ->where('sale_date', '<', $start_date)
+            ->when($store_id > 0, fn ($q) => $q->where('store_id', $store_id))
             ->sum('total_amount');
+
+        foreach ($previousIndependentTransactions as $transaction) {
+            $amounts = $this->independentTransactionAmounts($transaction);
+            $previousDebits += $amounts['debit'];
+            $previousCredits += $amounts['credit'];
+        }
+
+        // If the previous credits are negative, treat them as a debit.
+        if ($previousCredits < 0) {
+            $previousDebits += abs($previousCredits);
+            $previousCredits = 0.0;
+        }
+
+        $previousDebits = round($previousDebits, 2);
+        $previousCredits = round($previousCredits, 2);
 
         // Combine both previous debits and credits into a single row
         $report = [
             [
                 'date' => '-', // Static label to show it's previous data
                 'description' => 'Previous Balance', // Combined previous data
-                'debit' => $previousDebits + $previousDebitsFromCredits, // Previous Debits + Refunds (treated as debit)
-                'credit' => $previousCredits > 0 ? $previousCredits : 0, // Previous Credits (positive amounts paid)
+                'debit' => $previousDebits,
+                'credit' => $previousCredits,
             ],
         ];
+
+        $periodDebit = 0.0;
+        $periodCredit = 0.0;
 
         // Loop through each sale to build the report
         foreach ($sales as $sale) {
@@ -355,6 +446,7 @@ class ReportController extends Controller
                 'debit' => $sale->total_amount, // Amount owed by customer
                 'credit' => 0, // No payment yet
             ];
+            $periodDebit += (float) $sale->total_amount;
 
             // Add related Transaction records (payment or refund - credit)
             foreach ($sale->transactions as $transaction) {
@@ -365,43 +457,49 @@ class ReportController extends Controller
                     'debit' => 0, // No amount owed due to the payment
                     'credit' => $transaction->amount, // Amount paid by the customer
                 ];
+                $periodCredit += (float) $transaction->amount;
             }
         }
 
         $independentTransactions = Transaction::where('contact_id', $id)
             ->whereNull('sales_id') // These transactions are not linked to any sale
             ->whereBetween('transaction_date', [$start_date, $end_date]) // Filter within the date range
+            ->when($store_id > 0, fn ($q) => $q->where('store_id', $store_id))
             ->orderBy('transaction_date', 'asc')
             ->get();
 
         foreach ($independentTransactions as $transaction) {
             $transactionDescription = PaymentMethodService::labelFor($transaction->payment_method) . ' #' . str_pad($transaction->id, 4, '0', STR_PAD_LEFT) . ($transaction->note ? ' | ' . $transaction->note : '');
-            // Check if transaction type is 'account' and the amount is negative, then treat it as debit
-            if ($transaction->transaction_type === 'account' && $transaction->amount < 0) {
-                $debit = abs($transaction->amount); // Negative amount means debit (amount owed)
-                $credit = 0; // No credit in this case
-            } else {
-                $debit = 0; // No amount owed for other transaction types
-                $credit = $transaction->amount; // Amount paid by the customer
-            }
+            $amounts = $this->independentTransactionAmounts($transaction);
 
             $report[] = [
                 'date' => $transaction->transaction_date,
                 'description' => $transactionDescription,
-                'debit' => $debit, // Amount owed (if it's an 'account' transaction with a negative amount)
-                'credit' => $credit, // Amount paid (for other cases)
+                'debit' => $amounts['debit'],
+                'credit' => $amounts['credit'],
             ];
+            $periodDebit += $amounts['debit'];
+            $periodCredit += $amounts['credit'];
         }
 
         usort($report, function ($a, $b) {
             return strtotime($a['date']) - strtotime($b['date']);
         });
 
-        // return response()->json($report)
-
         $stores = Store::forCurrentUser()->select('id', 'name')->get();
         $contacts = Contact::select('id', 'name', 'balance')->customers()->get();
         $contact = Contact::find($contact_id);
+        $summary = $this->contactReportSummary(
+            $previousDebits,
+            $previousCredits,
+            $periodDebit,
+            $periodCredit,
+            $contact,
+            $store_id,
+            $start_date,
+            $end_date
+        );
+
         return Inertia::render('Report/ContactReport', [
             'stores' => $stores,
             'report' => $report,
@@ -409,6 +507,7 @@ class ReportController extends Controller
             'contact' => $contact,
             'type' => 'customer',
             'pageLabel' => 'Customer Report',
+            'summary' => $summary,
             'previousCredits' => $previousCredits,
             'previousDebits' => $previousDebits,
         ]);
@@ -419,45 +518,77 @@ class ReportController extends Controller
         $start_date = $request->input('start_date', Carbon::now()->startOfMonth()->toDateString());
         $end_date = $request->input('end_date', Carbon::today()->toDateString());
         $contact_id = $id;
+        $store_id = (int) $request->input('store', 0);
+        $balanceMethods = PaymentMethodService::balanceMethodKeys();
 
         // Fetch purchases from the supplier within the date range
-        $purchasesQuery = Purchase::with(['transactions' => function ($query) use ($start_date, $end_date) {
+        $purchasesQuery = Purchase::with(['transactions' => function ($query) use ($start_date, $end_date, $store_id, $balanceMethods) {
             // Filter transactions (payments and refunds) within the date range
             $query->whereBetween('transaction_date', [$start_date, $end_date])
-                ->whereNotIn('payment_method', PaymentMethodService::balanceMethodKeys())
-                ->select('id', 'purchase_id', 'transaction_date', 'amount', 'payment_method', 'transaction_type')
+                ->whereNotIn('payment_method', $balanceMethods)
+                ->when($store_id > 0, fn ($q) => $q->where('store_id', $store_id))
+                ->select('id', 'purchase_id', 'store_id', 'transaction_date', 'amount', 'payment_method', 'transaction_type')
                 ->orderBy('transaction_date', 'asc');
         }])
             ->select('id', 'reference_no', 'purchase_date', 'total_amount', 'discount', 'amount_paid', 'status', 'store_id', 'contact_id')
             ->where('contact_id', $contact_id) // Filter purchases for the specific supplier
             ->whereBetween('purchase_date', [$start_date, $end_date]) // Filter within the date range
+            ->when($store_id > 0, fn ($q) => $q->where('store_id', $store_id))
             ->orderBy('purchase_date', 'asc');
 
         // Execute the query to get purchases
         $purchases = $purchasesQuery->get();
         $report = [];
 
-        // Calculate previous credits (payments made to the supplier before the date range)
-        $previousCredits = PurchaseTransaction::where('contact_id', $contact_id)
+        // Previous purchase-linked payments (Credit/Account are balance
+        // movements, not cash paid, so they stay out of the credit total).
+        $previousCredits = (float) PurchaseTransaction::where('contact_id', $contact_id)
+            ->whereNotNull('purchase_id')
             ->where('transaction_date', '<', $start_date)
-            ->whereNotIn('payment_method', PaymentMethodService::balanceMethodKeys())
+            ->whereNotIn('payment_method', $balanceMethods)
+            ->when($store_id > 0, fn ($q) => $q->where('store_id', $store_id))
             ->sum('amount');
 
-        // If the sum of previous credits is negative, treat it as a debit
-        $previousDebitsFromCredits = $previousCredits < 0 ? abs($previousCredits) : 0; // Refunds or negative credits treated as debits
+        // Previous independent transactions use the same classification as
+        // current-period rows.
+        $previousIndependentTransactions = PurchaseTransaction::where('contact_id', $contact_id)
+            ->whereNull('purchase_id')
+            ->where('transaction_date', '<', $start_date)
+            ->when($store_id > 0, fn ($q) => $q->where('store_id', $store_id))
+            ->orderBy('transaction_date', 'asc')
+            ->get();
 
         // Calculate the previous debits (purchases owed to the supplier before the date range)
-        $previousDebits = Purchase::where('contact_id', $contact_id)
+        $previousDebits = (float) Purchase::where('contact_id', $contact_id)
             ->where('purchase_date', '<', $start_date)
+            ->when($store_id > 0, fn ($q) => $q->where('store_id', $store_id))
             ->sum('total_amount');
+
+        foreach ($previousIndependentTransactions as $transaction) {
+            $amounts = $this->independentTransactionAmounts($transaction);
+            $previousDebits += $amounts['debit'];
+            $previousCredits += $amounts['credit'];
+        }
+
+        // If the previous credits are negative, treat them as a debit.
+        if ($previousCredits < 0) {
+            $previousDebits += abs($previousCredits);
+            $previousCredits = 0.0;
+        }
+
+        $previousDebits = round($previousDebits, 2);
+        $previousCredits = round($previousCredits, 2);
 
         // Combine both previous debits and credits into a single row
         $report[] = [
             'date' => '-', // Static label to show it's previous data
             'description' => 'Previous Balance', // Combined previous data
-            'debit' => $previousDebits + $previousDebitsFromCredits, // Previous Debits + Refunds (treated as debit)
-            'credit' => $previousCredits > 0 ? $previousCredits : 0, // Previous Credits (positive amounts paid)
+            'debit' => $previousDebits,
+            'credit' => $previousCredits,
         ];
+
+        $periodDebit = 0.0;
+        $periodCredit = 0.0;
 
         // Loop through each purchase to build the report
         foreach ($purchases as $purchase) {
@@ -468,6 +599,7 @@ class ReportController extends Controller
                 'debit' => $purchase->total_amount, // Amount owed to the supplier
                 'credit' => 0, // No payment yet
             ];
+            $periodDebit += (float) $purchase->total_amount;
 
             // Add related Transaction records (payment or refund - credit)
             foreach ($purchase->transactions as $transaction) {
@@ -478,6 +610,7 @@ class ReportController extends Controller
                     'debit' => 0, // No amount owed due to the payment
                     'credit' => $transaction->amount, // Amount paid to the supplier
                 ];
+                $periodCredit += (float) $transaction->amount;
             }
         }
 
@@ -485,26 +618,22 @@ class ReportController extends Controller
         $independentTransactions = PurchaseTransaction::where('contact_id', $id)
             ->whereNull('purchase_id') // These transactions are not linked to any purchase
             ->whereBetween('transaction_date', [$start_date, $end_date]) // Filter within the date range
+            ->when($store_id > 0, fn ($q) => $q->where('store_id', $store_id))
             ->orderBy('transaction_date', 'asc')
             ->get();
 
         foreach ($independentTransactions as $transaction) {
             $transactionDescription = PaymentMethodService::labelFor($transaction->payment_method) . ($transaction->note ? ' | ' . $transaction->note : '');
-            // Check if transaction type is 'account' and the amount is negative, then treat it as debit
-            if ($transaction->transaction_type === 'account' && $transaction->amount < 0) {
-                $debit = abs($transaction->amount); // Negative amount means debit (amount owed)
-                $credit = 0; // No credit in this case
-            } else {
-                $debit = 0; // No amount owed for other transaction types
-                $credit = $transaction->amount; // Amount paid to the supplier
-            }
+            $amounts = $this->independentTransactionAmounts($transaction);
 
             $report[] = [
                 'date' => $transaction->transaction_date,
                 'description' => $transactionDescription,
-                'debit' => $debit, // Amount owed (if it's an 'account' transaction with a negative amount)
-                'credit' => $credit, // Amount paid (for other cases)
+                'debit' => $amounts['debit'],
+                'credit' => $amounts['credit'],
             ];
+            $periodDebit += $amounts['debit'];
+            $periodCredit += $amounts['credit'];
         }
 
         // Sort the report by date
@@ -515,6 +644,17 @@ class ReportController extends Controller
         $stores = Store::forCurrentUser()->select('id', 'name')->get();
         $contacts = Contact::select('id', 'name', 'balance')->vendors()->get();
         $contact = Contact::find($contact_id);
+        $summary = $this->contactReportSummary(
+            $previousDebits,
+            $previousCredits,
+            $periodDebit,
+            $periodCredit,
+            $contact,
+            $store_id,
+            $start_date,
+            $end_date
+        );
+
         return Inertia::render('Report/ContactReport', [
             'stores' => $stores,
             'report' => $report,
@@ -522,6 +662,7 @@ class ReportController extends Controller
             'contact' => $contact,
             'type' => 'vendor',
             'pageLabel' => 'Vendor Report',
+            'summary' => $summary,
             'previousCredits' => $previousCredits,
             'previousDebits' => $previousDebits,
         ]);

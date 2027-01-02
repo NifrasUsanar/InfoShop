@@ -7,6 +7,7 @@ use App\Support\DatabaseBackup;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 use ZipArchive;
 
@@ -56,7 +57,9 @@ class BackupTest extends TestCase
     {
         Storage::fake('local');
 
-        $user = User::factory()->create();
+        $role = Role::firstOrCreate(['name' => 'admin', 'guard_name' => 'web']);
+        $user = User::factory()->create(['user_role' => 'admin']);
+        $user->assignRole($role);
         $this->actingAs($user);
 
         $response = $this->get('/backup-now');
@@ -185,7 +188,9 @@ class BackupTest extends TestCase
         $backupDir = storage_path('app/backups');
         $before = is_dir($backupDir) ? array_diff(scandir($backupDir), ['.', '..']) : [];
 
-        $user = User::factory()->create();
+        $role = Role::firstOrCreate(['name' => 'admin', 'guard_name' => 'web']);
+        $user = User::factory()->create(['user_role' => 'admin']);
+        $user->assignRole($role);
         $this->actingAs($user);
 
         $response = $this->get('/api/maintenance/database/backup');

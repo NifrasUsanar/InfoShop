@@ -6,6 +6,7 @@ use App\Http\Controllers\DevDatabaseController;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
+use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 /**
@@ -18,10 +19,18 @@ class MaintenanceTest extends TestCase
 {
     use RefreshDatabase;
 
+    private function admin(): User
+    {
+        $role = Role::firstOrCreate(['name' => 'admin', 'guard_name' => 'web']);
+        $user = User::factory()->create(['user_role' => 'admin']);
+        $user->assignRole($role);
+
+        return $user;
+    }
+
     public function test_the_maintenance_page_lists_the_tables_and_their_columns(): void
     {
-        $user = User::factory()->create();
-        $this->actingAs($user);
+        $this->actingAs($this->admin());
 
         $response = $this->get('/api/maintenance/database/tables');
         $response->assertOk();
@@ -37,8 +46,7 @@ class MaintenanceTest extends TestCase
 
     public function test_the_maintenance_page_lists_the_migrations(): void
     {
-        $user = User::factory()->create();
-        $this->actingAs($user);
+        $this->actingAs($this->admin());
 
         $response = $this->get('/api/maintenance/database/migrations');
         $response->assertOk();

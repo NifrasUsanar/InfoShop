@@ -141,7 +141,7 @@ Route::middleware(['auth'])->group(function () {
     // The backup automation token is an administrator's secret: only an admin
     // may see, generate or revoke it. Both the master and a counter run their
     // own backup, so this is not master-only.
-    Route::middleware(['pos.till-admin'])->group(function () {
+    Route::middleware(['pos.admin'])->group(function () {
         Route::get('/api/backups/automation-token', [BackupController::class, 'automationToken'])->name('backups.automation-token');
         Route::post('/api/backups/automation-token', [BackupController::class, 'generateAutomationToken'])->name('backups.automation-token.generate');
         Route::delete('/api/backups/automation-token', [BackupController::class, 'revokeAutomationToken'])->name('backups.automation-token.revoke');
@@ -214,8 +214,10 @@ Route::middleware(['auth'])->group(function () {
     Route::post('/employee-balance', [EmployeeBalanceController::class, 'store']);
     Route::get('/employee-balance-log', [EmployeeBalanceController::class, 'balanceLog']);
 
-    Route::get('/users', [UserController::class, 'index'])->name('users.index');
-    Route::get('/user/role', [UserController::class, 'userRole'])->name('user.role');
+    Route::middleware(['pos.admin'])->group(function () {
+        Route::get('/users', [UserController::class, 'index'])->name('users.index');
+        Route::get('/user/role', [UserController::class, 'userRole'])->name('user.role');
+    });
 
     // Route::get('reports/daily',[ReportController::class, 'getDailyReport'])->name('reports.daily');
     Route::get('reports/dailycash', [ReportController::class, 'getDailyCashReport'])->name('reports.dailycash');
@@ -233,22 +235,35 @@ Route::middleware(['auth'])->group(function () {
     Route::get('/link-storage', function () {
         Artisan::call('storage:link');
         return 'Linked with storage';
-    });
+    })->middleware('pos.admin');
 
-    // Maintenance Routes
-    Route::get('/maintenance', [UpgradeController::class, 'showMaintenance'])->name('maintenance.index');
-    Route::post('/upload-v2', [UpgradeController::class, 'handleUploadV2'])->name('maintenance.upload');
-    Route::get('/api/maintenance/update/check', [UpgradeController::class, 'checkUpdate'])->name('maintenance.update.check');
-    Route::post('/api/maintenance/update/install', [UpgradeController::class, 'installUpdate'])->name('maintenance.update.install');
-Route::get('/update', [UpgradeController::class, 'showUploadForm'])->name('upload.form');
-    Route::post('/upload', [UpgradeController::class, 'handleUpload'])->name('upload.handle');
-    
-    // Database Management Routes
-    Route::get('/api/maintenance/database/tables', [UpgradeController::class, 'getDatabaseTables']);
-    Route::get('/api/maintenance/database/migrations', [UpgradeController::class, 'getMigrationStatus']);
-    Route::post('/api/maintenance/database/migrate', [UpgradeController::class, 'runMigrations']);
-    Route::post('/api/maintenance/database/seed', [UpgradeController::class, 'runSeeders']);
-    Route::get('/api/maintenance/database/backup', [UpgradeController::class, 'backupDatabase']);
+    // Maintenance Routes — administrator tools; application updates are
+    // super-admin only.
+    Route::middleware(['pos.admin'])->group(function () {
+        Route::get('/maintenance', [UpgradeController::class, 'showMaintenance'])->name('maintenance.index');
+        Route::post('/upload-v2', [UpgradeController::class, 'handleUploadV2'])
+            ->middleware('pos.super-admin')
+            ->name('maintenance.upload');
+        Route::get('/api/maintenance/update/check', [UpgradeController::class, 'checkUpdate'])
+            ->middleware('pos.super-admin')
+            ->name('maintenance.update.check');
+        Route::post('/api/maintenance/update/install', [UpgradeController::class, 'installUpdate'])
+            ->middleware('pos.super-admin')
+            ->name('maintenance.update.install');
+        Route::get('/update', [UpgradeController::class, 'showUploadForm'])
+            ->middleware('pos.super-admin')
+            ->name('upload.form');
+        Route::post('/upload', [UpgradeController::class, 'handleUpload'])
+            ->middleware('pos.super-admin')
+            ->name('upload.handle');
+
+        // Database Management Routes
+        Route::get('/api/maintenance/database/tables', [UpgradeController::class, 'getDatabaseTables']);
+        Route::get('/api/maintenance/database/migrations', [UpgradeController::class, 'getMigrationStatus']);
+        Route::post('/api/maintenance/database/migrate', [UpgradeController::class, 'runMigrations']);
+        Route::post('/api/maintenance/database/seed', [UpgradeController::class, 'runSeeders']);
+        Route::get('/api/maintenance/database/backup', [UpgradeController::class, 'backupDatabase']);
+    });
 
     Route::get('/media', [MediaController::class, 'index']);
     Route::get('/migrate-images', [MediaController::class, 'migrateImages']);
@@ -284,25 +299,27 @@ Route::get('/update', [UpgradeController::class, 'showUploadForm'])->name('uploa
         Artisan::call('optimize:clear');
 
         return 'All caches cleared and configurations updated!';
-    });
+    })->middleware('pos.admin');
 
     Route::get('/check-update', function () {
         return 'Update';
     });
 
-    Route::get('/api/backups', [BackupController::class, 'listBackups'])->name('backups.list');
-    Route::delete('/api/backups/{file}', [BackupController::class, 'deleteBackup'])
-        ->where('file', '[A-Za-z0-9._-]+')
-        ->name('backups.delete');
-    Route::get('/download-backup/{file}', [BackupController::class, 'download'])->name('backups.download');
-    Route::get('/backup-now', [BackupController::class, 'downloadBackupZip'])->name('backups.download-now');
+    Route::middleware(['pos.admin'])->group(function () {
+        Route::get('/api/backups', [BackupController::class, 'listBackups'])->name('backups.list');
+        Route::delete('/api/backups/{file}', [BackupController::class, 'deleteBackup'])
+            ->where('file', '[A-Za-z0-9._-]+')
+            ->name('backups.delete');
+        Route::get('/download-backup/{file}', [BackupController::class, 'download'])->name('backups.download');
+        Route::get('/backup-now', [BackupController::class, 'downloadBackupZip'])->name('backups.download-now');
+    });
 
     Route::post('/test-mail', function (Request $request) {
         Mail::raw('Test email', function ($message) use ($request) {
             $message->to($request->input('test_mail'))->subject('Mail received');
         });
         return 'Mail sent';
-    });
+    })->middleware('pos.admin');
 
     Route::get('/activity-log', [ActivityLogController::class, 'index'])->name('activity-log.index');
     Route::get('/activity-log/prune-count', [ActivityLogController::class, 'pruneCount'])->name('activity-log.prune-count');
@@ -389,11 +406,13 @@ Route::post('/settings/receipt-template', [SettingController::class, 'saveReceip
         Route::post('/expense/{id}/delete', [ExpenseController::class, 'delete'])->name('expenses.delete');
 
         // Users and roles
-        Route::post('/user', [UserController::class, 'store'])->name('user.store');
-        Route::post('/user/role', [UserController::class, 'storeRole'])->name('user.storeRole');
-        Route::post('/user/{roleId}/role', [UserController::class, 'updateRole'])->name('user.updateRole');
-        Route::post('/user/{id}', [UserController::class, 'update'])->name('user.update');
-        Route::post('/users/{id}/deactivate', [UserController::class, 'userDeactivate'])->name('user.deactivate');
+        Route::middleware(['pos.admin'])->group(function () {
+            Route::post('/user', [UserController::class, 'store'])->name('user.store');
+            Route::post('/user/role', [UserController::class, 'storeRole'])->name('user.storeRole');
+            Route::post('/user/{roleId}/role', [UserController::class, 'updateRole'])->name('user.updateRole');
+            Route::post('/user/{id}', [UserController::class, 'update'])->name('user.update');
+            Route::post('/users/{id}/deactivate', [UserController::class, 'userDeactivate'])->name('user.deactivate');
+        });
     });
 });
 

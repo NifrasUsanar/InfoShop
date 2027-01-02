@@ -36,11 +36,13 @@ export default function ContactReport({
     contacts,
     type,
     contact,
+    summary = null,
 }) {
     const formatMoney = useCurrencyFormatter();
     const isVendor = type === "vendor";
 
     const [dataReport, setDataReport] = useState(report ?? []);
+    const [dataSummary, setDataSummary] = useState(summary);
     const [searchTerms, setSearchTerms] = useState({
         start_date: dayjs().startOf("month").format("YYYY-MM-DD"),
         end_date: dayjs().format("YYYY-MM-DD"),
@@ -58,9 +60,10 @@ export default function ContactReport({
         const options = {
             preserveState: true,
             preserveScroll: true,
-            only: ["report"],
+            only: ["report", "summary"],
             onSuccess: (response) => {
                 setDataReport(response.props.report);
+                setDataSummary(response.props.summary);
             },
         };
         router.get(url, searchTerms, options);
@@ -81,41 +84,91 @@ export default function ContactReport({
     );
 
     const contactBalance = parseFloat(contact?.balance) || 0;
+    const reportSummary = dataSummary ?? {
+        opening_debit: 0,
+        opening_credit: 0,
+        opening_balance: 0,
+        period_debit: totals.totalDebit,
+        period_credit: totals.totalCredit,
+        period_net: totals.totalBalance,
+        all_time_debit: totals.totalDebit,
+        all_time_credit: totals.totalCredit,
+        closing_balance: totals.totalBalance,
+        contact_balance: contactBalance,
+        start_date: searchTerms.start_date,
+        end_date: searchTerms.end_date,
+        store_filtered: false,
+    };
+
+    const closingBalance = parseFloat(reportSummary.closing_balance) || 0;
+    const periodNet = parseFloat(reportSummary.period_net) || 0;
     const balanceLabel = isVendor ? "Balance / To be paid" : "Balance / Receivable";
     const contactLabel = isVendor ? "Supplier" : "Customer";
     const balanceTone =
-        totals.totalBalance > 0
+        closingBalance > 0
             ? "error"
-            : totals.totalBalance < 0
+            : closingBalance < 0
               ? "success"
               : "primary";
+
+    const formatDateLabel = (value) =>
+        value && dayjs(value).isValid() ? dayjs(value).format("DD MMM YYYY") : "-";
+
+    const closingAmount = formatMoney(Math.abs(closingBalance));
+    const closingValue =
+        Math.abs(closingBalance) < 0.005
+            ? formatMoney(0)
+            : isVendor
+              ? closingBalance > 0
+                  ? `To pay ${closingAmount}`
+                  : `Advance paid ${closingAmount}`
+              : closingBalance > 0
+                ? `Owes ${closingAmount}`
+                : `Advance ${closingAmount}`;
+
+    const contactBalanceValue = formatMoney(Math.abs(contactBalance));
+    const contactBalanceText =
+        Math.abs(contactBalance) < 0.005
+            ? "Settled up"
+            : isVendor
+              ? contactBalance < 0
+                  ? `Shop owes ${contactBalanceValue}`
+                  : `Advance paid ${contactBalanceValue}`
+              : contactBalance < 0
+                ? `Owes ${contactBalanceValue}`
+                : `Advance ${contactBalanceValue}`;
+
+    const allTimeHint = `All time · up to ${formatDateLabel(reportSummary.end_date)}`;
 
     const summaryCards = [
         {
             label: contactLabel,
             value: contact?.name || "-",
-            hint: `Current balance: ${formatMoney(contactBalance)}`,
+            hint: `Current balance: ${contactBalanceText}`,
             icon: PersonOutlinedIcon,
             tone: "primary",
         },
         {
             label: "Debit (Owed)",
-            value: formatMoney(totals.totalDebit),
-            hint: "This period",
+            value: formatMoney(reportSummary.all_time_debit),
+            hint: allTimeHint,
+            secondary: `This period: ${formatMoney(reportSummary.period_debit)}`,
             icon: ReceiptLongOutlinedIcon,
             tone: "primary",
         },
         {
             label: "Credit (Paid)",
-            value: formatMoney(totals.totalCredit),
-            hint: "This period",
+            value: formatMoney(reportSummary.all_time_credit),
+            hint: allTimeHint,
+            secondary: `This period: ${formatMoney(reportSummary.period_credit)}`,
             icon: PaymentsOutlinedIcon,
             tone: "success",
         },
         {
             label: balanceLabel,
-            value: formatMoney(totals.totalBalance),
-            hint: "This period",
+            value: closingValue,
+            hint: `Closing · up to ${formatDateLabel(reportSummary.end_date)}`,
+            secondary: `This period: ${formatMoney(periodNet)}`,
             icon: AccountBalanceWalletOutlinedIcon,
             tone: balanceTone,
         },
@@ -279,6 +332,21 @@ export default function ContactReport({
                                             >
                                                 {card.hint}
                                             </Typography>
+                                            {card.secondary ? (
+                                                <Typography
+                                                    variant="caption"
+                                                    color="text.secondary"
+                                                    sx={{
+                                                        display: "block",
+                                                        overflow: "hidden",
+                                                        textOverflow: "ellipsis",
+                                                        whiteSpace: "nowrap",
+                                                        fontWeight: 500,
+                                                    }}
+                                                >
+                                                    {card.secondary}
+                                                </Typography>
+                                            ) : null}
                                         </Box>
                                     </Stack>
                                 </Paper>
@@ -521,7 +589,7 @@ export default function ContactReport({
                                                 variant="body2"
                                                 sx={{ fontWeight: 600 }}
                                             >
-                                                Total
+                                                Total (all time)
                                             </Typography>
                                         </TableCell>
                                         <TableCell align="right">
@@ -534,7 +602,7 @@ export default function ContactReport({
                                                 }}
                                             >
                                                 {formatMoney(
-                                                    totals.totalDebit,
+                                                    reportSummary.all_time_debit,
                                                     false
                                                 )}
                                             </Typography>
@@ -550,7 +618,7 @@ export default function ContactReport({
                                                 }}
                                             >
                                                 {formatMoney(
-                                                    totals.totalCredit,
+                                                    reportSummary.all_time_credit,
                                                     false
                                                 )}
                                             </Typography>
@@ -751,7 +819,7 @@ export default function ContactReport({
                                 color: `${balanceTone}.main`,
                             }}
                         >
-                            {formatMoney(totals.totalBalance)}
+                            {closingValue}
                         </Typography>
                     </Box>
                 </Paper>

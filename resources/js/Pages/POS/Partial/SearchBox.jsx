@@ -19,18 +19,40 @@ import { previewCartAddition } from "@/Context/useCartBase";
 import { SharedContext } from "@/Context/SharedContext";
 import { useCurrencyFormatter } from "@/lib/currencyFormatter";
 
-/**
- * A product whose barcode or sku is exactly the searched text.
- * Barcodes are scanned, so they are matched exactly and not by "contains".
- */
-const findExactCode = (products, query) => {
+const findExactBarcodeMatches = (products, query) => {
     const needle = String(query || '').trim().toLowerCase();
-    if (!needle || !Array.isArray(products)) return null;
+    if (!needle || !Array.isArray(products)) return [];
 
-    return products.find((product) =>
-        (product.barcode && String(product.barcode).trim().toLowerCase() === needle) ||
-        (product.sku && String(product.sku).trim().toLowerCase() === needle)
-    ) || null;
+    return products.filter(
+        (product) =>
+            product.barcode &&
+            String(product.barcode).trim().toLowerCase() === needle
+    );
+};
+
+const findExactSkuMatches = (products, query) => {
+    const needle = String(query || '').trim().toLowerCase();
+    if (!needle || !Array.isArray(products)) return [];
+
+    return products.filter(
+        (product) =>
+            product.sku &&
+            String(product.sku).trim().toLowerCase() === needle
+    );
+};
+
+/**
+ * Products whose barcode or sku is exactly the searched text.
+ * Barcode wins over SKU, and multiple rows may share a barcode when the
+ * product has several batches.
+ */
+const findExactCodeMatches = (products, query) => {
+    const barcodeMatches = findExactBarcodeMatches(products, query);
+    if (barcodeMatches.length > 0) {
+        return barcodeMatches;
+    }
+
+    return findExactSkuMatches(products, query);
 };
 
 export default function SearchBox({ sx, compact = false }) {
@@ -45,6 +67,9 @@ export default function SearchBox({ sx, compact = false }) {
     const [inputValue, setInputValue] = useState("");
     const [notice, setNotice] = useState("");
     const searchRef = useRef(null);
+    const highlightedOptionRef = useRef(null);
+    const requestSeqRef = useRef(0);
+    const optionsQueryRef = useRef("");
 
     // The debounced search runs with the state of the first render, so the
     // cart and sale mode are kept in refs to always work on current state.
@@ -81,15 +106,31 @@ export default function SearchBox({ sx, compact = false }) {
             cart_index: preview.cartIndex,
         });
         setCartItemModalOpen(true);
+        clearSearch();
     };
 
-    const fetchProducts = (query, { notifyEmpty = false } = {}) => {
+    const clearSearch = () => {
+        requestSeqRef.current += 1;
+        debouncedFetchProducts.cancel();
+        optionsQueryRef.current = "";
+        setInputValue("");
+        setQuery("");
+        setOptions([]);
+        setNotice("");
+        highlightedOptionRef.current = null;
+        if (searchRef.current) {
+            searchRef.current.value = "";
+        }
+    };
+
+    const fetchProducts = (query, { notifyEmpty = false, addFirstResult = false } = {}) => {
         const searchText = String(query || '').trim();
 
         if (searchText.length < 1) {
             return;
         }
 
+        const requestId = ++requestSeqRef.current;
         setNotice("");
         setLoading(true);
         axios
@@ -97,8 +138,15 @@ export default function SearchBox({ sx, compact = false }) {
                 params: { search_query: searchText },
             })
             .then((response) => {
+                if (requestId !== requestSeqRef.current) {
+                    return;
+                }
+
                 const products = response.data.products || [];
-                setOptions(products);
+                const exactMatches = findExactCodeMatches(products, searchText);
+                const visibleProducts = exactMatches.length > 1 ? exactMatches : products;
+                optionsQueryRef.current = searchText.toLowerCase();
+                setOptions(visibleProducts);
                 setLoading(false);
 
                 if (products.length === 0) {
@@ -108,9 +156,10 @@ export default function SearchBox({ sx, compact = false }) {
                     return;
                 }
 
-                // An exact barcode/sku match is added right away, even when the
-                // search returned more than one product.
-                const exactMatch = findExactCode(products, searchText);
+                // An exact barcode/sku match is added only when it points at one
+                // batch. Several batches sharing a code stay in the list for the
+                // cashier to choose from.
+                const exactMatch = exactMatches.length === 1 ? exactMatches[0] : null;
                 // A single result is added as before, but only for queries long
                 // enough to be meaningful (a one character query only lists
                 // suggestions).
@@ -119,9 +168,17 @@ export default function SearchBox({ sx, compact = false }) {
 
                 if (productToAdd) {
                     addProductToCart(productToAdd);
+                    return;
+                }
+
+                if (addFirstResult && exactMatches.length === 0 && products.length > 0) {
+                    addProductToCart(products[0]);
                 }
             })
             .catch((error) => {
+                if (requestId !== requestSeqRef.current) {
+                    return;
+                }
                 console.error(error);
                 setLoading(false);
                 setNotice("Product search failed. Please try again.");
@@ -153,35 +210,84 @@ export default function SearchBox({ sx, compact = false }) {
         if (!searchText) return;
 
         debouncedFetchProducts.cancel();
-        const knownExact = findExactCode(options, searchText);
+        const optionsCurrent = optionsQueryRef.current === searchText.toLowerCase();
+        const exactMatches = optionsCurrent ? findExactCodeMatches(options, searchText) : [];
 
-        if (knownExact) {
-            setNotice("");
-            addProductToCart(knownExact);
-            return;
+        if (optionsCurrent) {
+            if (exactMatches.length === 1) {
+                setNotice("");
+                addProductToCart(exactMatches[0]);
+                return;
+            }
+
+            if (exactMatches.length > 1) {
+                // Let the cashier pick the batch from the suggestions.
+                setNotice("");
+                return;
+            }
         }
 
         fetchProducts(searchText, { notifyEmpty: true });
     };
 
+    const submitEnter = () => {
+        const domValue = searchRef.current?.value;
+        const searchText = String(
+            domValue !== undefined ? domValue : search_query || inputValue || ""
+        ).trim();
+
+        if (!searchText) return;
+
+        const optionsCurrent = optionsQueryRef.current === searchText.toLowerCase();
+        const highlighted = optionsCurrent ? highlightedOptionRef.current : null;
+        if (highlighted && typeof highlighted === "object" && highlighted.id) {
+            setNotice("");
+            addProductToCart(highlighted);
+            highlightedOptionRef.current = null;
+            return;
+        }
+
+        debouncedFetchProducts.cancel();
+        const exactMatches = optionsCurrent ? findExactCodeMatches(options, searchText) : [];
+
+        if (optionsCurrent) {
+            if (exactMatches.length === 1) {
+                setNotice("");
+                addProductToCart(exactMatches[0]);
+                return;
+            }
+
+            if (exactMatches.length > 1) {
+                // Multiple batches share this code: leave the list open so the
+                // cashier can choose the right batch instead of guessing.
+                setNotice("");
+                return;
+            }
+
+            if (options.length > 0) {
+                setNotice("");
+                addProductToCart(options[0]);
+                return;
+            }
+        }
+
+        fetchProducts(searchText, { notifyEmpty: true, addFirstResult: true });
+    };
+
     const onSearchInputChange = (e) => {
         const input = e.target.value;
+        requestSeqRef.current += 1;
+        debouncedFetchProducts.cancel();
+        optionsQueryRef.current = "";
+        highlightedOptionRef.current = null;
         setQuery(input);
+        setOptions([]);
 
         const searchText = input.trim();
 
         if (!searchText) {
-            debouncedFetchProducts.cancel();
-            setOptions([]);
+            setLoading(false);
             setNotice("");
-            return;
-        }
-
-        // A barcode/sku that is already known is looked up immediately,
-        // without waiting for the debounce.
-        if (findExactCode(options, searchText)) {
-            debouncedFetchProducts.cancel();
-            fetchProducts(searchText);
             return;
         }
 
@@ -231,10 +337,16 @@ export default function SearchBox({ sx, compact = false }) {
                         const nextValue = event?.type === "reset" ? "" : value;
                         setInputValue(nextValue);
                         if (event?.type === "reset") {
+                            requestSeqRef.current += 1;
+                            optionsQueryRef.current = "";
                             setQuery("");
                             setOptions([]);
                             setNotice("");
+                            highlightedOptionRef.current = null;
                         }
+                    }}
+                    onHighlightChange={(event, option) => {
+                        highlightedOptionRef.current = option;
                     }}
                     getOptionLabel={(option) =>
                         typeof option === "string"
@@ -281,7 +393,7 @@ export default function SearchBox({ sx, compact = false }) {
                                         if (event.key === "Enter") {
                                             event.preventDefault();
                                             event.stopPropagation();
-                                            submitSearch();
+                                            submitEnter();
                                             return;
                                         }
                                         params.slotProps?.htmlInput?.onKeyDown?.(event);

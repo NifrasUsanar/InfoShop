@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Services\AppUpdaterService;
 use App\Support\DatabaseBackup;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
 use ZipArchive;
@@ -17,6 +18,8 @@ class UpgradeController extends Controller
 {
     public function showUploadForm()
     {
+        $this->ensureSuperAdmin();
+
         return Inertia::render('Update/Update',[
             'pageLabel'=>'Update',
         ]);
@@ -24,6 +27,8 @@ class UpgradeController extends Controller
 
     public function showUploadFormV2()
     {
+        $this->ensureSuperAdmin();
+
         return Inertia::render('Update/UpdateV2',[
             'pageLabel'=>'Update V2',
         ]);
@@ -34,6 +39,8 @@ class UpgradeController extends Controller
      */
     public function showMaintenance()
     {
+        $this->ensureAdmin();
+
         return Inertia::render('Maintenance/Maintenance', [
             'pageLabel' => 'Maintenance',
             'currentVersion' => config('version.version'),
@@ -45,6 +52,8 @@ class UpgradeController extends Controller
      */
     public function getDatabaseTables()
     {
+        $this->ensureAdmin();
+
         try {
             $schema = DB::connection()->getSchemaBuilder();
             $tables = [];
@@ -138,6 +147,8 @@ class UpgradeController extends Controller
      */
     public function getMigrationStatus()
     {
+        $this->ensureAdmin();
+
         try {
             // Get file system migrations
             $migrationsPath = database_path('migrations');
@@ -221,6 +232,8 @@ class UpgradeController extends Controller
      */
     public function runMigrations()
     {
+        $this->ensureAdmin();
+
         try {
             Artisan::call('migrate', ['--force' => true]);
             $output = Artisan::output();
@@ -243,6 +256,8 @@ class UpgradeController extends Controller
      */
     public function runSeeders()
     {
+        $this->ensureAdmin();
+
         try {
             Artisan::call('db:seed');
             $output = Artisan::output();
@@ -265,6 +280,8 @@ class UpgradeController extends Controller
      */
     public function backupDatabase()
     {
+        $this->ensureAdmin();
+
         try {
             // Create backups directory if not exists
             $backupDir = storage_path('app/backups');
@@ -310,9 +327,24 @@ class UpgradeController extends Controller
      * bootstrap/, database/ and public/ (and the V2 one runs migrations), so
      * an ordinary staff account must never reach them.
      */
-    private function ensureSuperAdmin(Request $request): void
+    private function ensureSuperAdmin(?Request $request = null): void
     {
-        abort_unless($request->user()?->hasRole('super-admin'), 403, 'Only a super administrator may upload an update.');
+        $user = $request?->user() ?? Auth::user();
+
+        abort_unless(
+            $user?->isSuperAdmin(),
+            403,
+            'Only a super administrator may upload an update.'
+        );
+    }
+
+    private function ensureAdmin(): void
+    {
+        abort_unless(
+            Auth::user()?->isAdmin(),
+            403,
+            'Only an administrator may access maintenance tools.'
+        );
     }
 
     public function handleUpload(Request $request)

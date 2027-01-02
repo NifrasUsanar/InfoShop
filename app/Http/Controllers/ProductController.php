@@ -485,15 +485,15 @@ class ProductController extends Controller
 
     public function searchProduct(Request $request)
     {
-        $search_query = $request->input('search_query');
+        $search_query = trim((string) $request->input('search_query'));
         $is_purchase = $request->input('is_purchase', 0);
 
-        $products = Product::select(
+        $baseQuery = Product::select(
             'products.id',
             'products.image_url',
             'products.name',
             'products.barcode',
-            // DB::raw("COALESCE(products.sku, 'N/A') AS sku"), //if we comment it, it will not generate on front end
+            'products.sku',
             'products.is_stock_managed',
             'products.unit',
             'products.unit_type_id',
@@ -510,46 +510,77 @@ class ProductController extends Controller
             'product_batches.discount',
             'product_batches.discount_percentage',
         )
-            ->leftJoin('product_batches', 'products.id', '=', 'product_batches.product_id') // Join with product_batches using product_id
-            ->leftJoin('product_stocks', 'product_batches.id', '=', 'product_stocks.batch_id') // Join with product_stocks using batch_id
+            ->leftJoin('product_batches', 'products.id', '=', 'product_batches.product_id')
+            ->leftJoin('product_stocks', 'product_batches.id', '=', 'product_stocks.batch_id')
             ->leftJoin('collections', 'products.category_id', '=', 'collections.id')
             ->leftJoin('unit_types AS ut', 'products.unit_type_id', '=', 'ut.id')
             ->where('product_batches.is_active', 1)
-            ->where(function ($query) use ($search_query) {
-                Sql::whereLike($query, 'products.barcode', $search_query, 'and', prefix: true);
-                Sql::whereLike($query, 'products.sku', $search_query, 'or');
-                Sql::whereLike($query, 'products.name', $search_query, 'or');
-            });
+            ->whereNull('product_batches.deleted_at');
 
-        // it means, If it is a sale
+        // A sale only offers products stocked in the current store.
         if ($is_purchase == 0) {
-            $products = $products->where('product_stocks.store_id', session('store_id', Auth::user()->store_id));
+            $baseQuery->where('product_stocks.store_id', session('store_id', Auth::user()->store_id));
         }
 
-        $products = $products
-            ->groupBy(
-                'products.id',
-                'product_batches.id',
-                'product_batches.batch_number',
-                'product_stocks.quantity',
-                'products.image_url',
-                'products.name',
-                'products.discount',
-                'products.is_stock_managed',
-                'products.unit',
-                'products.unit_type_id',
-                'ut.allow_decimal',
-                'product_batches.cost',
-                'product_batches.price',
-                'products.barcode',
-                'products.sku',
-                'products.meta_data',
-                'products.product_type',
-                'products.alert_quantity',
-                'product_batches.discount',
-                'product_batches.discount_percentage',
-            )
-            ->limit(10)->get();
+        $groupBy = [
+            'products.id',
+            'product_batches.id',
+            'product_batches.batch_number',
+            'product_stocks.quantity',
+            'products.image_url',
+            'products.name',
+            'products.discount',
+            'products.is_stock_managed',
+            'products.unit',
+            'products.unit_type_id',
+            'ut.allow_decimal',
+            'product_batches.cost',
+            'product_batches.price',
+            'products.barcode',
+            'products.sku',
+            'products.meta_data',
+            'products.product_type',
+            'products.alert_quantity',
+            'product_batches.discount',
+            'product_batches.discount_percentage',
+        ];
+
+        $products = null;
+
+        // A scanned barcode must win over any fuzzy name/SKU/prefix match.
+        // Returning every active batch of that exact barcode lets the POS
+        // show only those batches when the code is shared by several batches.
+        if ($search_query !== '') {
+            $needle = mb_strtolower($search_query);
+
+            $products = (clone $baseQuery)
+                ->whereRaw('LOWER(TRIM(products.barcode)) = ?', [$needle])
+                ->groupBy($groupBy)
+                ->limit(50)
+                ->get();
+
+            if ($products->isEmpty()) {
+                $products = (clone $baseQuery)
+                    ->whereRaw('LOWER(TRIM(products.sku)) = ?', [$needle])
+                    ->groupBy($groupBy)
+                    ->limit(50)
+                    ->get();
+            }
+
+            if ($products->isEmpty()) {
+                $products = (clone $baseQuery)
+                    ->where(function ($query) use ($search_query) {
+                        Sql::whereLike($query, 'products.barcode', $search_query, 'and', prefix: true);
+                        Sql::whereLike($query, 'products.sku', $search_query, 'or');
+                        Sql::whereLike($query, 'products.name', $search_query, 'or');
+                    })
+                    ->groupBy($groupBy)
+                    ->limit(10)
+                    ->get();
+            }
+        } else {
+            $products = collect();
+        }
 
         // Convert image_url to proper storage URLs
         $products = $products->map(function ($item) {

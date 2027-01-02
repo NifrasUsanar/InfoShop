@@ -32,6 +32,10 @@ return Application::configure(basePath: dirname(__DIR__))
             // A counter proves which counter it is: the token and the header
             // have to say the same thing.
             'pos.sync-client' => \App\Http\Middleware\EnsureSyncClient::class,
+            // Administrator-only sections (backups, maintenance, users/roles).
+            'pos.admin' => \App\Http\Middleware\RequireAdmin::class,
+            // Application update/upload routes.
+            'pos.super-admin' => \App\Http\Middleware\RequireSuperAdmin::class,
             // The counters of a shop are the administrator's business: the page
             // hands out their tokens.
             'pos.till-admin' => \App\Http\Middleware\RequireTillAdmin::class,

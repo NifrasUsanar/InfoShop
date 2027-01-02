@@ -74,6 +74,39 @@ class SyncContractTest extends TestCase
         $this->assertArrayHasKey('discount', $heldCartColumns);
     }
 
+    public function test_the_master_allows_every_table_the_counter_pulls(): void
+    {
+        $service = new ReflectionClass(ClientSyncService::class);
+        $pullOrder = $service->getReflectionConstant('PULL_ORDER')->getValue();
+
+        $controller = new ReflectionClass(\App\Http\Controllers\SyncController::class);
+        $allowed = $controller->getReflectionConstant('ALLOWED_TABLES')->getValue();
+
+        $this->assertSame([], array_values(array_diff($pullOrder, $allowed)));
+
+        $columns = $service->getReflectionConstant('COLUMNS')->getValue();
+        $this->assertSame([], array_values(array_diff($pullOrder, array_keys($columns))));
+    }
+
+    public function test_json_and_soft_delete_converters_cover_the_synced_payloads(): void
+    {
+        $reflection = new ReflectionClass(ClientSyncService::class);
+        $jsons = $reflection->getReflectionConstant('JSONS')->getValue();
+        $dates = $reflection->getReflectionConstant('DATES')->getValue();
+
+        foreach (['meta_data', 'meta_value', 'items', 'charges'] as $column) {
+            $this->assertContains($column, $jsons, "JSON column [{$column}] is not converted before insert.");
+        }
+
+        foreach (['created_at', 'updated_at', 'deleted_at', 'expires_at', 'resumed_at'] as $column) {
+            $this->assertContains($column, $dates, "Date column [{$column}] is not converted before insert.");
+        }
+
+        $columns = $reflection->getReflectionConstant('COLUMNS')->getValue();
+        $this->assertArrayHasKey('deleted_at', $columns['held_carts']['columns']);
+        $this->assertArrayHasKey('deleted_at', $columns['shifts']['columns']);
+    }
+
     public function test_master_sales_endpoint_returns_adjustments(): void
     {
         config(['pos.mode' => 'master']);

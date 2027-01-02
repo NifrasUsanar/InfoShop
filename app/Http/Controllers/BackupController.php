@@ -15,6 +15,10 @@ class BackupController extends Controller
 {
     public function download(string $file)
     {
+        if ($denied = $this->adminGuard()) {
+            return $denied;
+        }
+
         $fileName = $this->sanitizeBackupName($file);
         $relativePath = "backups/{$fileName}";
 
@@ -27,6 +31,10 @@ class BackupController extends Controller
 
     public function downloadBackupZip()
     {
+        if ($denied = $this->adminGuard()) {
+            return $denied;
+        }
+
         [$storagePath, $zipFileName] = $this->generateAndStoreBackup();
 
         return response()->download($this->absoluteStoragePath($storagePath), $zipFileName);
@@ -72,6 +80,10 @@ class BackupController extends Controller
      */
     public function automationToken()
     {
+        if ($denied = $this->adminGuard()) {
+            return $denied;
+        }
+
         return response()->json($this->automationState());
     }
 
@@ -80,6 +92,10 @@ class BackupController extends Controller
      */
     public function generateAutomationToken()
     {
+        if ($denied = $this->adminGuard()) {
+            return $denied;
+        }
+
         $token = bin2hex(random_bytes(32));
 
         Setting::setBackupToken($token);
@@ -94,6 +110,10 @@ class BackupController extends Controller
      */
     public function revokeAutomationToken()
     {
+        if ($denied = $this->adminGuard()) {
+            return $denied;
+        }
+
         Setting::setBackupToken(null);
 
         return response()->json($this->automationState() + [
@@ -119,6 +139,10 @@ class BackupController extends Controller
 
     public function listBackups()
     {
+        if ($denied = $this->adminGuard()) {
+            return $denied;
+        }
+
         $disk = Storage::disk('local');
         if (! $disk->exists('backups')) {
             return response()->json(['files' => []]);
@@ -147,6 +171,10 @@ class BackupController extends Controller
 
     public function deleteBackup(string $file)
     {
+        if ($denied = $this->adminGuard()) {
+            return $denied;
+        }
+
         $fileName = $this->sanitizeBackupName($file);
         $path = "backups/{$fileName}";
         $disk = Storage::disk('local');
