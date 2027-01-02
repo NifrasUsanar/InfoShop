@@ -32,10 +32,11 @@ class ShiftReportService
             ->selectRaw('payment_method, COUNT(*) as count, SUM(amount) as amount')
             ->groupBy('payment_method')
             ->get()
-            ->map(fn ($row) => [
-                'payment_method' => $row->payment_method ?: 'Other',
-                'count' => (int) $row->count,
-                'amount' => round((float) $row->amount, 2),
+            ->groupBy(fn ($row) => PaymentMethodService::keyFor($row->payment_method ?: 'Other'))
+            ->map(fn ($rows, $key) => [
+                'payment_method' => PaymentMethodService::labelFor($key),
+                'count' => (int) $rows->sum('count'),
+                'amount' => round((float) $rows->sum('amount'), 2),
             ])
             ->values()
             ->all();

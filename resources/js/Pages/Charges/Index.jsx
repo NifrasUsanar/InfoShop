@@ -22,6 +22,7 @@ import { useState, useEffect } from "react";
 import ChargeDialog from "./Partials/ChargeDialog";
 import CustomPagination from "@/Components/CustomPagination";
 import DataGridContainer from "@/Components/DataGridContainer";
+import { chargeKindLabel, rateTypeShortLabel } from "@/lib/charges";
 
 export default function ChargesIndex({
     charges,
@@ -60,7 +61,7 @@ export default function ChargesIndex({
             width: 150,
             renderCell: (params) => (
                 <Typography variant="body2">
-                    {params.value.replace(/_/g, " ")}
+                    {chargeKindLabel(params.value)}
                 </Typography>
             ),
         },
@@ -76,7 +77,7 @@ export default function ChargesIndex({
             width: 120,
             renderCell: (params) => (
                 <Typography variant="body2">
-                    {params.value === "percentage" ? "Percentage" : "Fixed"}
+                    {rateTypeShortLabel(params.value)}
                 </Typography>
             ),
         },

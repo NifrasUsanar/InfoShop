@@ -1,7 +1,8 @@
 import { nanoid } from "nanoid";
 import dayjs from "dayjs";
+import { normalizeAdjustmentCharge } from "./charges";
 
-export const RECEIPT_TEMPLATE_VERSION = 1;
+export const RECEIPT_TEMPLATE_VERSION = 2;
 
 export const RECEIPT_BLOCK_LIBRARY = [
     { type: "logo", label: "Logo", hint: "Shop logo image" },
@@ -34,6 +35,7 @@ export const RECEIPT_BINDINGS = [
     { value: "customer", label: "Customer" },
     { value: "receipt_note", label: "Receipt note" },
     { value: "receipt_note2", label: "Second receipt note" },
+    { value: "total_discount_message", label: "Total savings message" },
     { value: "total", label: "Grand total" },
     { value: "paid", label: "Paid" },
     { value: "balance", label: "Balance" },
@@ -285,6 +287,19 @@ const DEFAULT_TEMPLATE = {
             style: { ...DEFAULT_STYLE_BY_TYPE.payments },
         },
         {
+            id: "savings-message",
+            type: "text",
+            binding: "total_discount_message",
+            text: "You saved Rs. 200.00 on this bill!",
+            style: {
+                ...DEFAULT_STYLE_BY_TYPE.text,
+                font_size: 13,
+                font_weight: 700,
+                margin_top: 4,
+                margin_bottom: 4,
+            },
+        },
+        {
             id: "divider-barcode-top",
             type: "divider",
             style: { ...DEFAULT_STYLE_BY_TYPE.divider },
@@ -352,7 +367,7 @@ export function normalizeReceiptTemplate(raw) {
         "meta",
     ];
 
-    const elements = Array.isArray(source.elements)
+    let elements = Array.isArray(source.elements)
         ? source.elements
               .filter((element) => element && allowedTypes.includes(element.type))
               .flatMap((element) => {
@@ -405,6 +420,42 @@ export function normalizeReceiptTemplate(raw) {
                   return [normalizeReceiptElement(element)];
               })
         : fallback.elements;
+
+    // Version 1 templates predate the total savings message. Add it once
+    // above the footer note, then mark the template current so removing it
+    // later is not undone on the next render.
+    if (Number(source.version ?? 1) < RECEIPT_TEMPLATE_VERSION) {
+        const hasSavingsMessage = elements.some(
+            (element) => element.binding === "total_discount_message"
+        );
+
+        if (!hasSavingsMessage) {
+            const savingsBlock = {
+                ...createReceiptBlock("text"),
+                id: "savings-message",
+                binding: "total_discount_message",
+                text: "You saved Rs. 200.00 on this bill!",
+                style: {
+                    ...DEFAULT_STYLE_BY_TYPE.text,
+                    font_size: 13,
+                    font_weight: 700,
+                    margin_top: 4,
+                    margin_bottom: 4,
+                },
+            };
+            const footerIndex = elements.findIndex(
+                (element) =>
+                    element.binding === "receipt_note" ||
+                    element.binding === "receipt_note2"
+            );
+
+            if (footerIndex >= 0) {
+                elements.splice(footerIndex, 0, savingsBlock);
+            } else {
+                elements.push(savingsBlock);
+            }
+        }
+    }
 
     return {
         version: RECEIPT_TEMPLATE_VERSION,
@@ -499,13 +550,15 @@ export function sampleReceiptData(settings = {}) {
         : null;
 
     const items = [
-        { name: "Sample Product A", qty: 2, price: 450, discount: 0, total: 900 },
-        { name: "Sample Product B", qty: 1, price: 250, discount: 0, total: 250 },
+        { name: "Sample Product A", qty: 2, price: 500, discount: 100, total: 900 },
+        { name: "Sample Product B", qty: 1, price: 250, discount: 50, total: 200 },
     ];
-    const subtotal = 1150;
+    const subtotal = 1100;
     const discount = 50;
+    const itemDiscount = 150;
+    const totalDiscount = itemDiscount + discount;
     const total = subtotal - discount;
-    const paid = 1000;
+    const paid = 1100;
 
     return {
         shop_logo: logo,
@@ -520,6 +573,10 @@ export function sampleReceiptData(settings = {}) {
         charges: [],
         subtotal,
         discount,
+        item_discount: itemDiscount,
+        bill_discount: discount,
+        loyalty_discount: 0,
+        total_discount: totalDiscount,
         total,
         paid,
         balance: Math.max(0, total - paid),
@@ -529,7 +586,7 @@ export function sampleReceiptData(settings = {}) {
     };
 }
 
-export function buildReceiptTemplateData({ sale, salesItems, settings = {}, userName }) {
+export function buildReceiptTemplateData({ sale, salesItems, adjustments = [], settings = {}, userName }) {
     const logoPath = settings.shop_logo || "";
     const shopLogo = logoPath
         ? logoPath.startsWith("data:") || logoPath.startsWith("http")
@@ -538,15 +595,11 @@ export function buildReceiptTemplateData({ sale, salesItems, settings = {}, user
         : null;
 
     const rawItems = Array.isArray(salesItems) ? salesItems : [];
-    const productItems = rawItems.filter((item) => !item.charge_id);
-    const chargeItems = rawItems
-        .filter((item) => item.charge_id)
-        .map((item) => ({
-            description: item.description || "Charge",
-            rate_type: item.rate_type || "fixed",
-            rate_value: Number(item.rate_value ?? 0),
-            amount: Number(item.unit_price ?? 0),
-        }));
+    const productItems = rawItems.filter(
+        (item) => !item.charge_id && item.item_type !== "charge"
+    );
+    const adjustmentItems = Array.isArray(adjustments) ? adjustments : [];
+    const chargeItems = adjustmentItems.map(normalizeAdjustmentCharge);
 
     const items = productItems.map((item) => {
         const quantity = Number(item.quantity ?? 0);
@@ -568,7 +621,10 @@ export function buildReceiptTemplateData({ sale, salesItems, settings = {}, user
     });
 
     const subtotal = items.reduce((sum, item) => sum + item.total, 0);
+    const itemDiscount = items.reduce((sum, item) => sum + item.discount, 0);
     const discount = Number(sale?.discount ?? 0);
+    const loyaltyDiscount = Number(sale?.loyalty_discount ?? 0);
+    const totalDiscount = itemDiscount + discount + loyaltyDiscount;
     const total = Number(sale?.total_amount ?? 0);
     const paid = Number(sale?.amount_received ?? 0);
 
@@ -594,6 +650,10 @@ export function buildReceiptTemplateData({ sale, salesItems, settings = {}, user
         charges: chargeItems,
         subtotal,
         discount,
+        item_discount: itemDiscount,
+        bill_discount: discount,
+        loyalty_discount: loyaltyDiscount,
+        total_discount: totalDiscount,
         total,
         paid,
         balance: paid - total,

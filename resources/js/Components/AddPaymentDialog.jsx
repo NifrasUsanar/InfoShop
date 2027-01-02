@@ -1,4 +1,4 @@
-import React, { useState, useContext, useMemo } from "react";
+import React, { useState, useContext, useMemo, useEffect } from "react";
 import {
     IconButton,
     TextField,
@@ -18,10 +18,13 @@ import Swal from "sweetalert2";
 import dayjs from "dayjs";
 import { useCurrencyStore } from "../stores/currencyStore";
 import MUIDatePicker from "@/Components/ui/MUIDatePicker";
+import { usePage } from "@inertiajs/react";
+import { findPaymentMethod, paymentMethodKey } from "@/lib/paymentMethods";
 
 const initialPaymentFormState = {
     amount: 0,
     payment_method: 'Cash',
+    reference: '',
     transaction_date: dayjs().format("YYYY-MM-DD"), // Today's date in 'YYYY-MM-DD' format
     note: '',
     store_id: 1,
@@ -40,18 +43,56 @@ export default function AddPaymentDialog({
     const [loading, setLoading] = useState(false);
     const [paymentForm, setPaymentFormState] = useState(initialPaymentFormState);
     const currencySymbol = useCurrencyStore((state) => state.settings.currency_symbol);
+    const sharedPaymentMethods = usePage().props.paymentMethods ?? [];
+    const paymentMethods = useMemo(
+        () =>
+            sharedPaymentMethods.filter(
+                (method) =>
+                    method.is_active && method.behavior !== "credit"
+            ),
+        [sharedPaymentMethods]
+    );
+
+    const selectedMethod = useMemo(
+        () => findPaymentMethod(paymentForm.payment_method, paymentMethods),
+        [paymentForm.payment_method, paymentMethods]
+    );
+
+    useEffect(() => {
+        if (!open || paymentMethods.length === 0) return;
+
+        if (!findPaymentMethod(paymentForm.payment_method, paymentMethods)) {
+            setPaymentFormState((prev) => ({
+                ...prev,
+                payment_method: paymentMethods[0].key,
+            }));
+        }
+    }, [open, paymentMethods]);
+
+    useEffect(() => {
+        setPaymentFormState((prev) => {
+            if (prev.payment_method) return prev;
+            return {
+                ...prev,
+                payment_method: paymentMethods[0]?.key || "Cash",
+            };
+        });
+    }, [paymentMethods]);
 
     const getButtonText = () => {
         if (loading) {
             return 'Loading...';
         }
-        if (paymentForm.payment_method === 'Cash' || paymentForm.payment_method === 'Cheque') {
-            return paymentForm.amount < 0 ? 'REFUND' : 'PAY';
-        }
-        if (paymentForm.payment_method === 'Account Balance') {
+        if (selectedMethod?.behavior === 'account') {
             return paymentForm.amount < 0 ? 'CREDIT' : 'UPDATE BALANCE';
         }
-        return 'ADD PAYMENT'; // Default text
+        if (
+            selectedMethod?.behavior === 'cash' ||
+            ['cheque', 'bank'].includes(selectedMethod?.behavior)
+        ) {
+            return paymentForm.amount < 0 ? 'REFUND' : 'PAY';
+        }
+        return paymentForm.amount < 0 ? 'REFUND' : 'ADD PAYMENT';
     };
 
     const handleClose = () => {
@@ -183,18 +224,26 @@ export default function AddPaymentDialog({
                                     select
                                     fullWidth
                                 >
-                                    <MenuItem value={'Cash'}>Cash</MenuItem>
-                                    <MenuItem value={'Cheque'}>Cheque</MenuItem>
-                                    <MenuItem value={'Card'}>Card</MenuItem>
-                                    <MenuItem value={'Bank'}>Bank</MenuItem>
-                                    {selectedTransaction === null && (
-                                        <MenuItem value={'Account Balance'}>Account Balance</MenuItem>
-                                    )}
-                                    {selectedTransaction !== null && (
-                                        <MenuItem value={'Account'}>Account</MenuItem>
-                                    )}
+                                    {paymentMethods.map((method) => (
+                                        <MenuItem key={method.key} value={method.key}>
+                                            {method.name}
+                                        </MenuItem>
+                                    ))}
                                 </TextField>
                         </Grid>
+
+                        {selectedMethod?.requires_reference && (
+                            <Grid size={12}>
+                                <TextField
+                                    fullWidth
+                                    required
+                                    name="reference"
+                                    label={selectedMethod.reference_label || "Reference"}
+                                    value={paymentForm.reference}
+                                    onChange={handleFieldChange}
+                                />
+                            </Grid>
+                        )}
 
                         <Grid size={{ xs: 12, sm: 4 }}>
                             <MUIDatePicker
@@ -267,7 +316,11 @@ export default function AddPaymentDialog({
                             value={'credit'}
                             disabled={paymentForm.amount == 0 || (amountLimit !== undefined && paymentForm.amount > amountLimit) || loading}
                         >
-                            {loading ? 'Loading...' : (paymentForm.payment_method === 'Cash' || paymentForm.payment_method === 'Cheque' ? 'REFUND' : 'CREDIT')}
+                            {loading
+                                ? 'Loading...'
+                                : selectedMethod?.behavior === 'cash'
+                                  ? 'REFUND'
+                                  : 'CREDIT'}
                         </Button>
                     )}
                 </DialogActions>

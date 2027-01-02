@@ -20,6 +20,7 @@ use App\Models\PurchaseItem;
 use App\Models\SaleItem;
 use App\Models\User;
 use App\Models\Expense;
+use App\Services\PaymentMethodService;
 use App\Models\SalaryRecord;
 use Illuminate\Support\Facades\Auth;
 
@@ -236,7 +237,7 @@ class ReportController extends Controller
         $salesQuery = Sale::with(['transactions' => function ($query) use ($start_date, $end_date) {
             // Filter transactions within the date range
             $query->whereBetween('transaction_date', [$start_date, $end_date])
-                ->whereNotIn('payment_method', ['Credit'])
+                ->whereNotIn('payment_method', PaymentMethodService::keysForBehavior('credit'))
                 ->select('id', 'sales_id', 'transaction_date', 'amount', 'payment_method', 'transaction_type')
                 ->orderBy('transaction_date', 'asc');
         }])
@@ -266,7 +267,7 @@ class ReportController extends Controller
 
             // Add the related Transaction records
             foreach ($sale->transactions as $transaction) {
-                $transactionDescription = ucfirst($transaction->payment_method) . ' | #' . $sale->invoice_number;
+                $transactionDescription = PaymentMethodService::labelFor($transaction->payment_method) . ' | #' . $sale->invoice_number;
                 $report[] = [
                     'date' => $transaction->transaction_date,
                     'description' => $transactionDescription,
@@ -308,7 +309,7 @@ class ReportController extends Controller
         $salesQuery = Sale::with(['transactions' => function ($query) use ($start_date, $end_date) {
             // Filter transactions (payments and refunds) within the date range
             $query->whereBetween('transaction_date', [$start_date, $end_date])
-                ->whereNotIn('payment_method', ['Credit', 'Account'])
+                ->whereNotIn('payment_method', PaymentMethodService::balanceMethodKeys())
                 ->select('id', 'sales_id', 'transaction_date', 'amount', 'payment_method', 'transaction_type')
                 ->orderBy('transaction_date', 'asc');
         }])
@@ -324,7 +325,7 @@ class ReportController extends Controller
         // Calculate previous credits (payments) made by the customer
         $previousCredits = Transaction::where('contact_id', $contact_id)
             ->where('transaction_date', '<', $start_date)
-            ->whereNotIn('payment_method', ['Credit', 'Account'])
+            ->whereNotIn('payment_method', PaymentMethodService::balanceMethodKeys())
             ->sum('amount');
 
         // If the sum of previous credits is negative, treat it as a debit
@@ -357,7 +358,7 @@ class ReportController extends Controller
 
             // Add related Transaction records (payment or refund - credit)
             foreach ($sale->transactions as $transaction) {
-                $transactionDescription = ucfirst($transaction->payment_method) . ' | #' . $sale->invoice_number;
+                $transactionDescription = PaymentMethodService::labelFor($transaction->payment_method) . ' | #' . $sale->invoice_number;
                 $report[] = [
                     'date' => $transaction->transaction_date,
                     'description' => $transactionDescription,
@@ -374,7 +375,7 @@ class ReportController extends Controller
             ->get();
 
         foreach ($independentTransactions as $transaction) {
-            $transactionDescription = ucfirst($transaction->payment_method) . ' #' . str_pad($transaction->id, 4, '0', STR_PAD_LEFT) . ($transaction->note ? ' | ' . $transaction->note : '');
+            $transactionDescription = PaymentMethodService::labelFor($transaction->payment_method) . ' #' . str_pad($transaction->id, 4, '0', STR_PAD_LEFT) . ($transaction->note ? ' | ' . $transaction->note : '');
             // Check if transaction type is 'account' and the amount is negative, then treat it as debit
             if ($transaction->transaction_type === 'account' && $transaction->amount < 0) {
                 $debit = abs($transaction->amount); // Negative amount means debit (amount owed)
@@ -423,7 +424,7 @@ class ReportController extends Controller
         $purchasesQuery = Purchase::with(['transactions' => function ($query) use ($start_date, $end_date) {
             // Filter transactions (payments and refunds) within the date range
             $query->whereBetween('transaction_date', [$start_date, $end_date])
-                ->whereNotIn('payment_method', ['Credit', 'Account'])
+                ->whereNotIn('payment_method', PaymentMethodService::balanceMethodKeys())
                 ->select('id', 'purchase_id', 'transaction_date', 'amount', 'payment_method', 'transaction_type')
                 ->orderBy('transaction_date', 'asc');
         }])
@@ -439,7 +440,7 @@ class ReportController extends Controller
         // Calculate previous credits (payments made to the supplier before the date range)
         $previousCredits = PurchaseTransaction::where('contact_id', $contact_id)
             ->where('transaction_date', '<', $start_date)
-            ->whereNotIn('payment_method', ['Credit', 'Account'])
+            ->whereNotIn('payment_method', PaymentMethodService::balanceMethodKeys())
             ->sum('amount');
 
         // If the sum of previous credits is negative, treat it as a debit
@@ -470,7 +471,7 @@ class ReportController extends Controller
 
             // Add related Transaction records (payment or refund - credit)
             foreach ($purchase->transactions as $transaction) {
-                $transactionDescription = ucfirst($transaction->payment_method) . ' | #' . $purchase->reference_no;
+                $transactionDescription = PaymentMethodService::labelFor($transaction->payment_method) . ' | #' . $purchase->reference_no;
                 $report[] = [
                     'date' => $transaction->transaction_date,
                     'description' => $transactionDescription,
@@ -488,7 +489,7 @@ class ReportController extends Controller
             ->get();
 
         foreach ($independentTransactions as $transaction) {
-            $transactionDescription = ucfirst($transaction->payment_method) . ($transaction->note ? ' | ' . $transaction->note : '');
+            $transactionDescription = PaymentMethodService::labelFor($transaction->payment_method) . ($transaction->note ? ' | ' . $transaction->note : '');
             // Check if transaction type is 'account' and the amount is negative, then treat it as debit
             if ($transaction->transaction_type === 'account' && $transaction->amount < 0) {
                 $debit = abs($transaction->amount); // Negative amount means debit (amount owed)
@@ -530,9 +531,13 @@ class ReportController extends Controller
     {
         $transaction_id = $request->transaction_id;
         $query = ($type === 'sale') ? Transaction::query() : PurchaseTransaction::query();
-        $query = $query->select('amount', 'payment_method', 'transaction_date', 'id', 'parent_id');
+        $query = $query->select('amount', 'payment_method', 'transaction_date', 'id', 'parent_id', 'reference');
         $query = ($type === 'sale') ? $query->where('sales_id', $transaction_id) : $query->where('purchase_id', $transaction_id);
-        $paymentResults = $query->get();
+        $paymentResults = $query->get()->map(function ($row) {
+            $row->payment_method_label = PaymentMethodService::labelFor($row->payment_method);
+            $row->payment_method_behavior = PaymentMethodService::behaviorOf($row->payment_method);
+            return $row;
+        });
         // Item Query
         $itemQuery = ($type === 'sale') ? SaleItem::query() : PurchaseItem::query();
         $itemQuery = $itemQuery->select(
@@ -612,9 +617,10 @@ class ReportController extends Controller
 
         $report['total_discount'] = $sale_items->total_discount + $sales->sale_discount;
         $report['total_expenses'] = Expense::StoreId($store_id)->DateFilter($start_date, $end_date)->sum('amount');
-        $report['cash_sale'] = Transaction::StoreId($store_id)->DateFilter($start_date, $end_date)->where('payment_method', 'cash')->where('amount', '>=', 0)->sum('amount');
-        $report['cash_refund'] = Transaction::StoreId($store_id)->DateFilter($start_date, $end_date)->where('payment_method', 'cash')->where('amount', '<', 0)->sum('amount');
-        $report['cash_purchase'] = PurchaseTransaction::StoreId($store_id)->DateFilter($start_date, $end_date)->where('payment_method', 'cash')->sum('amount');
+        $cashMethods = PaymentMethodService::keysForBehavior('cash');
+        $report['cash_sale'] = Transaction::StoreId($store_id)->DateFilter($start_date, $end_date)->whereIn('payment_method', $cashMethods)->where('amount', '>=', 0)->sum('amount');
+        $report['cash_refund'] = Transaction::StoreId($store_id)->DateFilter($start_date, $end_date)->whereIn('payment_method', $cashMethods)->where('amount', '<', 0)->sum('amount');
+        $report['cash_purchase'] = PurchaseTransaction::StoreId($store_id)->DateFilter($start_date, $end_date)->whereIn('payment_method', $cashMethods)->sum('amount');
         $report['salary_expense'] = SalaryRecord::StoreId($store_id)->DateFilter($start_date, $end_date)->sum('net_salary');
         $report['total_expenses'] += $report['salary_expense'];
 

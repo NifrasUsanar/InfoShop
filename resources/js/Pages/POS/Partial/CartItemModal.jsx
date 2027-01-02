@@ -4,7 +4,7 @@ import Dialog from "@mui/material/Dialog";
 import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
-import { IconButton, TextField, Grid, Box, Alert, Chip } from "@mui/material";
+import { IconButton, TextField, Grid, Box, Alert, Chip, Typography } from "@mui/material";
 import { IconEye, IconEyeOff, IconX } from "@tabler/icons-react";
 import InputAdornment from "@mui/material/InputAdornment";
 import { usePage } from "@inertiajs/react";
@@ -13,11 +13,14 @@ import { useSales } from "@/Context/SalesContext";
 import { SharedContext } from "@/Context/SharedContext";
 import Commission from "../ProductTypes/Commission";
 import { useCurrencyStore } from "@/stores/currencyStore";
+import { useCurrencyFormatter } from "@/lib/currencyFormatter";
+import { focusPosSearch } from "../posShortcuts";
 
 export default function CartItemModal() {
     const { return_sale, cart_first_focus, misc_settings } = usePage().props ?? {};
     const [showCost, setShowCost] = useState(false);
     const currencySymbol = useCurrencyStore((state) => state.settings.currency_symbol);
+    const formatCurrency = useCurrencyFormatter();
     const handleClickShowCost = () => setShowCost((show) => !show);
     const focusInputRef = useRef(null);
 
@@ -36,10 +39,12 @@ export default function CartItemModal() {
         setFormState([]);
         setShowCost(false);
         setCartItemModalOpen(false);
+        focusPosSearch();
     };
 
     const handleAddToCartSubmit = async (event) => {
         event.preventDefault();
+        if (discountInvalid) return;
 
         if (return_sale) {
             const updatedFormState = {
@@ -57,6 +62,20 @@ export default function CartItemModal() {
             setFormState(selectedCartItem);
         }
     }, [selectedCartItem]);
+
+    useEffect(() => {
+        if (!cartItemModalOpen) return;
+
+        const focusField = () => {
+            if (!focusInputRef.current) return;
+            focusInputRef.current.focus();
+            focusInputRef.current.select?.();
+        };
+
+        focusField();
+        const timeout = window.setTimeout(focusField, 120);
+        return () => window.clearTimeout(timeout);
+    }, [cartItemModalOpen, selectedCartItem]);
 
     // Handle form input changes
     const handleInputChange = (e) => {
@@ -128,6 +147,27 @@ export default function CartItemModal() {
         });
     };
 
+    const clearDiscount = () => {
+        setFormState((prevState) => ({
+            ...prevState,
+            discount: 0,
+            discount_percentage: 0,
+            flat_discount: 0,
+        }));
+    };
+
+    const price = Number(formState.price) || 0;
+    const quantity = Number(formState.quantity) || 0;
+    const unitDiscount = Number(formState.discount) || 0;
+    const flatDiscount = Number(formState.flat_discount) || 0;
+    const lineTotal = (price - unitDiscount) * quantity - flatDiscount;
+    const hasDiscount = unitDiscount > 0 || flatDiscount > 0;
+    const discountInvalid =
+        unitDiscount < 0 ||
+        flatDiscount < 0 ||
+        unitDiscount > price ||
+        (quantity > 0 && lineTotal < 0);
+
     return (
         <React.Fragment>
             <Dialog
@@ -135,7 +175,6 @@ export default function CartItemModal() {
                 maxWidth={"sm"}
                 open={cartItemModalOpen}
                 disableRestoreFocus={true}
-                disableEnforceFocus
                 onClose={handleClose}
                 aria-labelledby="alert-dialog-title"
                 component={"form"}
@@ -235,6 +274,9 @@ export default function CartItemModal() {
                                         inputLabel: {
                                             shrink: true,
                                         },
+                                        htmlInput: {
+                                            step: Number(formState.unit_allow_decimal) === 1 ? "0.01" : "1",
+                                        },
                                     }}
                                 />
                             ) : (
@@ -292,6 +334,113 @@ export default function CartItemModal() {
                                         />
                                     </Grid>
                                 )}
+
+                        {formState.product_type === "simple" && (
+                            <>
+                                {misc_settings.enable_flat_item_discount === 'yes' && (
+                                    <Grid size={6}>
+                                        <TextField
+                                            fullWidth
+                                            type="number"
+                                            name="flat_discount"
+                                            label="Flat Discount"
+                                            variant="outlined"
+                                            required
+                                            value={formState.flat_discount ?? 0}
+                                            onChange={handleInputChange}
+                                            sx={{
+                                                mt: "0.5rem",
+                                                input: { fontSize: "1rem" },
+                                            }}
+                                            onFocus={(event) => {
+                                                event.target.select();
+                                            }}
+                                            slotProps={{
+                                                inputLabel: {
+                                                    shrink: true,
+                                                },
+                                                input: {
+                                                    startAdornment: (
+                                                        <InputAdornment position="start">
+                                                            {currencySymbol}
+                                                        </InputAdornment>
+                                                    ),
+                                                },
+                                            }}
+                                        />
+                                    </Grid>
+                                )}
+
+                                {misc_settings.enable_unit_discount === 'yes' && (
+                                    <>
+                                        <Grid size={6}>
+                                            <TextField
+                                                fullWidth
+                                                type="number"
+                                                name="discount"
+                                                label="Unit Discount"
+                                                variant="outlined"
+                                                required
+                                                value={formState.discount}
+                                                onChange={handleInputChange}
+                                                inputRef={cart_first_focus === "discount" ? focusInputRef : undefined}
+                                                sx={{
+                                                    mt: "0.5rem",
+                                                    input: { fontSize: "1rem" },
+                                                }}
+                                                onFocus={(event) => {
+                                                    event.target.select();
+                                                }}
+                                                slotProps={{
+                                                    inputLabel: {
+                                                        shrink: true,
+                                                    },
+                                                    input: {
+                                                        startAdornment: (
+                                                            <InputAdornment position="start">
+                                                                {currencySymbol}
+                                                            </InputAdornment>
+                                                        ),
+                                                    },
+                                                }}
+                                            />
+                                        </Grid>
+
+                                        <Grid size={6}>
+                                            <TextField
+                                                fullWidth
+                                                type="number"
+                                                name="discount_percentage"
+                                                label="Unit Discount (%)"
+                                                variant="outlined"
+                                                required
+                                                value={formState.discount_percentage || 0}
+                                                onChange={handleInputChange}
+                                                sx={{
+                                                    mt: "0.5rem",
+                                                    input: { fontSize: "1rem" },
+                                                }}
+                                                onFocus={(event) => {
+                                                    event.target.select();
+                                                }}
+                                                slotProps={{
+                                                    inputLabel: {
+                                                        shrink: true,
+                                                    },
+                                                    input: {
+                                                        endAdornment: (
+                                                            <InputAdornment position="start">
+                                                                %
+                                                            </InputAdornment>
+                                                        ),
+                                                    },
+                                                }}
+                                            />
+                                        </Grid>
+                                    </>
+                                )}
+                            </>
+                        )}
 
                         <Grid size={6}>
                             <TextField
@@ -498,113 +647,7 @@ export default function CartItemModal() {
                         </Grid>
                             </>
                         )}
-                        {formState.product_type === "simple" && (
-                            <>
-                                {misc_settings.enable_flat_item_discount === 'yes' && (
-                                    <Grid size={{ sm: 6, xs: 6, md: 4 }}>
-                                        <TextField
-                                            fullWidth
-                                            type="number"
-                                            name="flat_discount"
-                                            label="Flat Discount"
-                                            variant="outlined"
-                                            required
-                                            value={formState.flat_discount ?? 0}
-                                            onChange={handleInputChange}
-                                            sx={{
-                                                mt: "0.5rem",
-                                                input: { fontSize: "1rem" },
-                                            }}
-                                            onFocus={(event) => {
-                                                event.target.select();
-                                            }}
-                                            slotProps={{
-                                                inputLabel: {
-                                                    shrink: true,
-                                                },
-                                                input: {
-                                                    startAdornment: (
-                                                        <InputAdornment position="start">
-                                                            {currencySymbol}
-                                                        </InputAdornment>
-                                                    ),
-                                                },
-                                            }}
-                                        />
-                                    </Grid>
-                                )}
-
-                                {misc_settings.enable_unit_discount === 'yes' && (
-                                    <>
-                                        <Grid size={{ sm: 6, xs: 6, md: 4 }}>
-                                            <TextField
-                                                fullWidth
-                                                type="number"
-                                                name="discount"
-                                                label="Unit Discount"
-                                                variant="outlined"
-                                                required
-                                                value={formState.discount}
-                                                onChange={handleInputChange}
-                                                inputRef={cart_first_focus === "discount" ? focusInputRef : undefined}
-                                                sx={{
-                                                    mt: "0.5rem",
-                                                    input: { fontSize: "1rem" },
-                                                }}
-                                                onFocus={(event) => {
-                                                    event.target.select();
-                                                }}
-                                                slotProps={{
-                                                    inputLabel: {
-                                                        shrink: true,
-                                                    },
-                                                    input: {
-                                                        startAdornment: (
-                                                            <InputAdornment position="start">
-                                                                {currencySymbol}
-                                                            </InputAdornment>
-                                                        ),
-                                                    },
-                                                }}
-                                            />
-                                        </Grid>
-
-                                        <Grid size={{ sm: 6, xs: 6, md: 4 }}>
-                                            <TextField
-                                                fullWidth
-                                                type="number"
-                                                name="discount_percentage"
-                                                label="Unit Discount (%)"
-                                                variant="outlined"
-                                                required
-                                                value={formState.discount_percentage || 0}
-                                                onChange={handleInputChange}
-                                                sx={{
-                                                    mt: "0.5rem",
-                                                    input: { fontSize: "1rem" },
-                                                }}
-                                                onFocus={(event) => {
-                                                    event.target.select();
-                                                }}
-                                                slotProps={{
-                                                    inputLabel: {
-                                                        shrink: true,
-                                                    },
-                                                    input: {
-                                                        endAdornment: (
-                                                            <InputAdornment position="start">
-                                                                %
-                                                            </InputAdornment>
-                                                        ),
-                                                    },
-                                                }}
-                                            />
-                                        </Grid>
-                                    </>
-                                )}
-                            </>
-                        )}
-                        <Grid size={{ sm: 12, xs: 12, md: 4 }}>
+                        <Grid size={formState.product_type === "simple" ? 6 : { sm: 12, xs: 12, md: 4 }}>
                             <TextField
                                 fullWidth
                                 type={showCost ? "number" : "text"}
@@ -663,7 +706,57 @@ export default function CartItemModal() {
                         </Grid>
                     </Grid>
 
-                    {(formState.price - formState.discount) < formState.cost && (
+                    <Box
+                        sx={{
+                            mt: 2,
+                            pt: 1.5,
+                            borderTop: "1px dashed",
+                            borderColor: "divider",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: 1,
+                            flexWrap: "wrap",
+                        }}
+                    >
+                        <Button
+                            type="button"
+                            size="small"
+                            variant="text"
+                            color="inherit"
+                            startIcon={<IconX size={15} stroke={1.8} />}
+                            onClick={clearDiscount}
+                            disabled={!hasDiscount}
+                            sx={{
+                                textTransform: "none",
+                                color: "text.secondary",
+                            }}
+                        >
+                            Clear discount
+                        </Button>
+                        <Box sx={{ display: "flex", alignItems: "baseline", gap: 1, ml: "auto" }}>
+                            <Typography variant="body2" color="text.secondary">
+                                Line total
+                            </Typography>
+                            <Typography
+                                variant="subtitle1"
+                                sx={{
+                                    fontWeight: 700,
+                                    fontVariantNumeric: "tabular-nums",
+                                }}
+                            >
+                                {formatCurrency(lineTotal)}
+                            </Typography>
+                        </Box>
+                    </Box>
+
+                    {discountInvalid && (
+                        <Alert severity="error" sx={{ mt: 1.5 }}>
+                            Discount cannot be more than the selling price.
+                        </Alert>
+                    )}
+
+                    {!discountInvalid && (price - unitDiscount) < Number(formState.cost || 0) && (
                         <Alert severity="error" sx={{ mt: 2 }}>
                             Selling at a <b>lower price</b>. Please be cautious.
                         </Alert>
@@ -685,7 +778,9 @@ export default function CartItemModal() {
                                     }}
                                     type="button"
                                     color={"error"}
+                                    disabled={discountInvalid}
                                     onClick={(e) => {
+                                        if (discountInvalid) return;
                                         // Update the quantity to a negative value before submitting the form
                                         const updatedFormState = {
                                             ...formState,
@@ -712,6 +807,7 @@ export default function CartItemModal() {
                                     fontSize: { xs: "1rem", sm: "1.2rem" },
                                 }}
                                 type="submit"
+                                disabled={discountInvalid}
                                 color={formState.quantity < 0 ? "error" : "primary"}
                             >
                                 {formState.quantity < 0 ? "RETURN" : "UPDATE"}

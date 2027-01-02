@@ -5,11 +5,13 @@ import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
 import {
+    Box,
     IconButton,
     TextField,
      Grid,
     Divider,
-    MenuItem
+    MenuItem,
+    Typography
 } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
 import InputAdornment from "@mui/material/InputAdornment";
@@ -18,6 +20,7 @@ import Swal from "sweetalert2";
 import dayjs from "dayjs";
 import { useCurrencyStore } from "../../../stores/currencyStore";
 import MUIDatePicker from "@/Components/ui/MUIDatePicker";
+import CustomFields, { useCustomFields } from "@/Components/CustomFields";
 
 const initialPaymentFormState = {
     amount: 0,
@@ -36,6 +39,7 @@ export default function ExpenseDialog({
 
     const [expensesForm, setPaymentFormState] = useState(initialPaymentFormState);
     const { settings: currencySettings } = useCurrencyStore();
+    const expenseCustomFields = useCustomFields("expense");
 
     const handleClose = () => {
         setOpen(false);
@@ -208,6 +212,16 @@ export default function ExpenseDialog({
                                 </TextField>
                         </Grid>
                     </Grid>
+
+                    {expenseCustomFields.length > 0 && (
+                        <Box sx={{ mt: 2 }}>
+                            <Divider sx={{ mb: 2 }} />
+                            <Typography variant="subtitle2" sx={{ mb: 1.5 }}>
+                                Additional Information
+                            </Typography>
+                            <CustomFields entity="expense" columns={1} />
+                        </Box>
+                    )}
 
                     <Divider sx={{ py: "0.5rem" }}></Divider>
                 </DialogContent>

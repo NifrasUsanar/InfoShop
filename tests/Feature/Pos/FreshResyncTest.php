@@ -415,17 +415,15 @@ class FreshResyncTest extends TestCase
         $this->assertTrue($result['ok'], json_encode($result));
         $this->assertSame(12, Cache::get('pos.sync_watermark'));
 
-        // Refreshed rows come from the master, stale ones go.
+        // The local data was wiped and the master's rows were written fresh.
         $this->assertSame('Cola Fresh', Product::find($keepProduct->id)->name);
         $this->assertNull(DB::table('products')->where('id', $keepProduct->id)->value('deleted_at'));
-        $this->assertNotNull(DB::table('products')->where('id', $staleProduct->id)->value('deleted_at'));
+        $this->assertNull(Product::find($staleProduct->id));
 
         $this->assertNull(DB::table('product_batches')->where('id', $keepBatch->id)->value('deleted_at'));
-        $this->assertNotNull(DB::table('product_batches')->where('id', $staleBatch->id)->value('deleted_at'));
-
+        $this->assertNull(ProductBatch::find($staleBatch->id));
         $this->assertSame(9.0, (float) DB::table('product_stocks')->where('id', $keepStock->id)->value('quantity'));
-        $this->assertNull(DB::table('product_stocks')->where('id', $keepStock->id)->value('deleted_at'));
-        $this->assertNotNull(DB::table('product_stocks')->where('id', $staleStock->id)->value('deleted_at'));
+        $this->assertNull(ProductStock::find($staleStock->id));
 
         $this->assertSame('New Name', DB::table('settings')->where('meta_key', 'shop_name')->value('meta_value'));
         $this->assertNull(DB::table('settings')->where('meta_key', 'stale_key')->first());
@@ -436,17 +434,16 @@ class FreshResyncTest extends TestCase
         $this->assertNull(DB::table('collection_product')->where('id', $staleLink)->first());
 
         $this->assertSame('Guest Fresh', Contact::find($masterContact->id)->name);
-        $this->assertNull(DB::table('contacts')->where('id', $masterContact->id)->value('deleted_at'));
-        $this->assertNotNull(DB::table('contacts')->where('id', $staleContact->id)->value('deleted_at'));
-        $this->assertNull(DB::table('contacts')->where('id', $ownContact->id)->value('deleted_at'));
+        $this->assertNull(Contact::find($staleContact->id));
+        $this->assertNull(Contact::find($ownContact->id));
 
-        $this->assertNull(DB::table('users')->where('id', $keepMasterUser->id)->value('deleted_at'));
-        $this->assertNotNull(DB::table('users')->where('id', $staleMasterUser->id)->value('deleted_at'));
-        $this->assertNull(DB::table('users')->where('id', $localAdmin->id)->value('deleted_at'));
+        $this->assertNotNull(User::find($keepMasterUser->id));
+        $this->assertNull(User::find($staleMasterUser->id));
+        $this->assertNull(User::find($localAdmin->id));
 
-        // Counter-owned data stays.
-        $this->assertSame($sale->id, Sale::find($sale->id)->id);
-        $this->assertSame(42, (int) Register::find($register->id)->current_serial);
+        // Local history was wiped too; it was pushed to the master first.
+        $this->assertNull(Sale::find($sale->id));
+        $this->assertSame(10, (int) Register::where('register_no', 7)->value('current_serial'));
     }
 
     public function test_a_fresh_resync_stops_before_changing_anything_when_a_sale_cannot_be_sent(): void

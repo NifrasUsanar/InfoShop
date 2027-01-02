@@ -90,23 +90,29 @@ export default function SaleTemplateItem({ templates, setTemplates }) {
                         sx={{ height: '100%', position: 'relative' }}
                     >
                         <IconButton
-                            aria-label="delete"
-                            size="large"
+                            aria-label={`Delete ${template.name}`}
+                            size="small"
                             color="error"
                             sx={{
                                 position: 'absolute',
-                                top: 0,
-                                right: 0,
+                                top: 4,
+                                right: 4,
                                 zIndex: 1,
+                                width: 28,
+                                height: 28,
+                                p: 0,
                                 color: 'white',
                                 backgroundColor: '#E43636',
                                 '&:hover': {
                                     backgroundColor: '#E43647',
                                 },
                             }}
-                            onClick={() => { deleteTemplate(template) }}
+                            onClick={(event) => {
+                                event.stopPropagation();
+                                deleteTemplate(template);
+                            }}
                         >
-                            <IconTrash size={18} stroke={1.8} />
+                            <IconTrash size={15} stroke={1.8} />
                         </IconButton>
 
                         <CardMedia

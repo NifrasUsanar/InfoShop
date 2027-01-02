@@ -67,7 +67,20 @@ export default function CartItems() {
                 <ButtonBase
                   component="button"
                   type="button"
-                  sx={{ fontWeight: 'bold', fontSize: { sm: '1rem', xs: '0.9rem' }, lineHeight: 1.35, textAlign: 'left' }}
+                  tabIndex={0}
+                  sx={{
+                    fontWeight: 'bold',
+                    fontSize: { sm: '1rem', xs: '0.9rem' },
+                    lineHeight: 1.35,
+                    textAlign: 'left',
+                    borderRadius: 0.5,
+                    '&:focus-visible': {
+                      outline: '2px solid',
+                      outlineColor: 'primary.main',
+                      outlineOffset: 2,
+                      '& .hover\\:underline': { textDecoration: 'underline' },
+                    },
+                  }}
                   onClick={() => { setSelectedCartItem({ ...item, cart_index: index }); setCartItemModalOpen(true); }}
                 >
                   <span className='hover:underline'>

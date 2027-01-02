@@ -5,17 +5,23 @@ import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
 import {
+    Box,
     IconButton,
     TextField,
      Grid,
     Divider,
-    MenuItem
+    MenuItem,
+    Typography
 } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
 import axios from "axios";
 import Swal from "sweetalert2";
 import dayjs from "dayjs";
 import MUIDatePicker from "@/Components/ui/MUIDatePicker";
+import CustomFields, {
+    customFieldValues,
+    useCustomFields,
+} from "@/Components/CustomFields";
 
 const initialEmployeeFormState = {
     name: '',
@@ -40,6 +46,7 @@ export default function EmployeeDialog({
 
     const [employeeForm, setEmployeeFormState] = useState(initialEmployeeFormState);
     const [loading, setLoading] = useState(false);
+    const employeeCustomFields = useCustomFields("employee");
 
     const handleClose = () => {
         setOpen(false);
@@ -290,6 +297,21 @@ export default function EmployeeDialog({
                             </TextField>
                         </Grid>
                     </Grid>
+
+                    {employeeCustomFields.length > 0 && (
+                        <Box sx={{ mt: 2 }}>
+                            <Divider sx={{ mb: 2 }} />
+                            <Typography variant="subtitle2" sx={{ mb: 1.5 }}>
+                                Additional Information
+                            </Typography>
+                            <CustomFields
+                                key={employee?.id ?? "new"}
+                                entity="employee"
+                                values={customFieldValues(employee?.meta_data)}
+                                columns={1}
+                            />
+                        </Box>
+                    )}
 
                     <Divider sx={{ py: "0.5rem" }}></Divider>
                 </DialogContent>

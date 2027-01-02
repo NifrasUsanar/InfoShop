@@ -8,6 +8,7 @@ use App\Models\Product;
 use App\Models\Register;
 use App\Models\Sale;
 use App\Services\InvoiceNumberService;
+use App\Support\Charges\SaleAdjustmentPresenter;
 use App\Support\DatabaseBackup;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -38,7 +39,10 @@ class ClientSyncService
         'stores',
         'settings',
         'charges',
+        'payment_methods',
+        'custom_fields',
         'collections',
+        'unit_types',
         'products',
         'contacts',
         'batches',
@@ -106,11 +110,40 @@ class ClientSyncService
                 'is_default' => 'is_default',
             ],
         ],
+        'payment_methods' => [
+            'conflict' => ['key'],
+            'columns' => [
+                'id' => 'id', 'key' => 'key', 'name' => 'name',
+                'behavior' => 'behavior', 'requires_reference' => 'requires_reference',
+                'reference_label' => 'reference_label', 'icon' => 'icon',
+                'color' => 'color', 'is_active' => 'is_active',
+                'show_in_pos' => 'show_in_pos', 'sort_order' => 'sort_order',
+                'is_system' => 'is_system',
+            ],
+        ],
+        'custom_fields' => [
+            'conflict' => ['entity', 'key'],
+            'columns' => [
+                'id' => 'id', 'entity' => 'entity', 'key' => 'key',
+                'label' => 'label', 'type' => 'type', 'options' => 'options',
+                'placeholder' => 'placeholder', 'help_text' => 'help_text',
+                'default_value' => 'default_value', 'is_required' => 'is_required',
+                'is_active' => 'is_active', 'sort_order' => 'sort_order',
+            ],
+        ],
         'collections' => [
             'conflict' => ['id'],
             'columns' => [
                 'id' => 'id', 'collection_type' => 'collection_type', 'name' => 'name',
                 'slug' => 'slug', 'description' => 'description', 'parent_id' => 'parent_id',
+            ],
+        ],
+        'unit_types' => [
+            'conflict' => ['id'],
+            'columns' => [
+                'id' => 'id', 'name' => 'name', 'code' => 'code',
+                'allow_decimal' => 'allow_decimal', 'is_active' => 'is_active',
+                'sort_order' => 'sort_order',
             ],
         ],
         'products' => [
@@ -121,7 +154,8 @@ class ClientSyncService
                 // The url of the master points at the master's own storage;
                 // the counter keeps the path and serves it from its own disk.
                 'image_url' => 'image_path',
-                'unit' => 'unit', 'brand_id' => 'brand_id', 'category_id' => 'category_id',
+                'unit' => 'unit', 'unit_type_id' => 'unit_type_id',
+                'brand_id' => 'brand_id', 'category_id' => 'category_id',
                 'product_type' => 'product_type', 'quantity' => 'quantity',
                 'alert_quantity' => 'alert_quantity', 'is_stock_managed' => 'is_stock_managed',
                 'is_active' => 'is_active', 'is_featured' => 'is_featured',
@@ -136,6 +170,7 @@ class ClientSyncService
                 'id' => 'id', 'name' => 'name', 'email' => 'email', 'phone' => 'phone',
                 'whatsapp' => 'whatsapp', 'address' => 'address', 'balance' => 'balance',
                 'loyalty_points' => 'loyalty_points', 'type' => 'type', 'sync_id' => 'sync_id',
+                'meta_data' => 'meta_data',
             ],
         ],
         'batches' => [
@@ -208,7 +243,8 @@ class ClientSyncService
             'columns' => [
                 'sync_id' => 'sync_id', 'store_id' => 'store_id', 'register_id' => 'register_id',
                 'user_id' => 'user_id', 'contact_id' => 'contact_id', 'label' => 'label',
-                'note' => 'note', 'items' => 'items', 'item_count' => 'item_count',
+                'note' => 'note', 'items' => 'items', 'charges' => 'charges',
+                'discount' => 'discount', 'item_count' => 'item_count',
                 'total' => 'total', 'deposit' => 'deposit', 'status' => 'status',
                 'expires_at' => 'expires_at', 'resumed_at' => 'resumed_at',
                 'created_at' => 'created_at', 'updated_at' => 'updated_at', 'synced_at' => 'updated_at',
@@ -540,6 +576,8 @@ class ClientSyncService
             'label' => $cart->label,
             'note' => $cart->note,
             'items' => $cart->items ?? [],
+            'charges' => $cart->charges ?? [],
+            'discount' => (float) ($cart->discount ?? 0),
             'item_count' => (int) $cart->item_count,
             'total' => (float) $cart->total,
             'deposit' => (float) $cart->deposit,
@@ -781,10 +819,9 @@ class ClientSyncService
      *
      * The counter's own work must reach the master first: a sale the master has
      * never heard of may not disappear in a resync. When nothing is waiting,
-     * the local database is backed up, every table the counter mirrors is
-     * pulled whole and the rows the master no longer has are removed the same
-     * way the change feed removes them (soft delete where the table has it).
-     * Sales, receipts, local staff and the counter's own register stay.
+     * the local database is backed up, every local data table is wiped and the
+     * master's tables are pulled whole again. If the pull fails the wipe is
+     * rolled back and the previous local data stays intact.
      *
      * @return array<string, mixed>
      */
@@ -857,34 +894,49 @@ class ClientSyncService
             // 3. Without a watermark the pull takes every table whole.
             Cache::forget('pos.sync_watermark');
 
-            $pull = $this->pull();
-            $result['pull'] = $pull;
+            $pull = null;
 
-            if (! $pull['ok']) {
-                $result['error'] = $pull['error'] ?? 'The master could not be reached.';
+            Schema::disableForeignKeyConstraints();
 
-                return $result;
+            try {
+                DB::transaction(function () use (&$result, &$pull, $push) {
+                    if (DB::getDriverName() === 'sqlite') {
+                        DB::statement('PRAGMA defer_foreign_keys = ON');
+                    }
+
+                    // Wipe every local data table (migrations stay). The backup
+                    // above protects the counter; a failed pull rolls this back.
+                    $result['removed'] = $this->wipeLocalDataForResync();
+                    $result['revived'] = [];
+
+                    $pull = $this->pull();
+                    $result['pull'] = $pull;
+
+                    if (! $pull['ok']) {
+                        throw new \RuntimeException(
+                            $pull['error'] ?? 'The master could not be reached.'
+                        );
+                    }
+
+                    $failedTables = [];
+
+                    foreach ((array) ($pull['tables'] ?? []) as $table => $state) {
+                        if (is_string($state) && str_starts_with($state, 'failed')) {
+                            $failedTables[] = (string) $table;
+                        }
+                    }
+
+                    if ($failedTables !== []) {
+                        throw new \RuntimeException(
+                            'Some tables could not be pulled ('
+                            . implode(', ', $failedTables)
+                            . '); the local data was kept as it was.'
+                        );
+                    }
+                });
+            } finally {
+                Schema::enableForeignKeyConstraints();
             }
-
-            $failedTables = [];
-
-            foreach ((array) ($pull['tables'] ?? []) as $table => $state) {
-                if (is_string($state) && str_starts_with($state, 'failed')) {
-                    $failedTables[] = (string) $table;
-                }
-            }
-
-            if ($failedTables !== []) {
-                $result['error'] = 'Some tables could not be pulled (' . implode(', ', $failedTables) . '), so the local rows were left as they are.';
-
-                return $result;
-            }
-
-            // 4. Remove the rows the master no longer has, the way the change
-            // feed removes them.
-            $reconciled = $this->reconcileWithMaster();
-            $result['removed'] = $reconciled['removed'];
-            $result['revived'] = $reconciled['revived'];
 
             $this->rememberRound($pull, $push);
 
@@ -893,13 +945,32 @@ class ClientSyncService
             return $result;
         } catch (\Throwable $e) {
             Log::error('Pos resync failed', ['error' => $e->getMessage()]);
-
-            $result['error'] = 'The fresh resync failed: ' . $e->getMessage();
+            $result['error'] = $e->getMessage();
 
             return $result;
         } finally {
             $lock->release();
         }
+    }
+
+    /**
+     * Remove all rows from the local data tables, keeping the migrations.
+     *
+     * @return array<string, int>
+     */
+    private function wipeLocalDataForResync(): array
+    {
+        $counts = [];
+
+        foreach (Schema::getTableListing() as $table) {
+            if ($table === 'migrations' || str_starts_with($table, 'sqlite_')) {
+                continue;
+            }
+
+            $counts[$table] = DB::table($table)->delete();
+        }
+
+        return $counts;
     }
 
     /**
@@ -1414,6 +1485,12 @@ class ClientSyncService
      */
     private function store(string $table, array $rows): int
     {
+        // Custom fields are replaced whole: an empty list from the master
+        // means the builder has no fields left, so local definitions go too.
+        if ($table === 'custom_fields') {
+            return $this->storeCustomFields($rows);
+        }
+
         if ($rows === []) {
             return 0;
         }
@@ -1444,6 +1521,27 @@ class ClientSyncService
 
         if ($table === 'loyalty_point_transactions') {
             return $this->storeLoyaltyPointTransactions($rows);
+        }
+
+        if ($table === 'settings') {
+            return $this->storeByNaturalKey($rows, 'settings', 'meta_key', [
+                'meta_key', 'meta_value', 'store_id',
+            ]);
+        }
+
+        if ($table === 'charges') {
+            return $this->storeByNaturalKey($rows, 'charges', 'name', [
+                'name', 'charge_type', 'rate_value', 'rate_type',
+                'description', 'is_active', 'is_default',
+            ]);
+        }
+
+        if ($table === 'payment_methods') {
+            return $this->storePaymentMethods($rows);
+        }
+
+        if ($table === 'collection_product') {
+            return $this->storeCollectionProducts($rows);
         }
 
         $now = now()->format('Y-m-d H:i:s');
@@ -1541,14 +1639,216 @@ class ClientSyncService
         // when it is missing and left alone when it is there, so a second
         // pull of the same rows does not stumble over its own first pull.
         if ($update === []) {
-            DB::table($target)->insertOrIgnore($payload);
+            foreach (array_chunk($payload, 200) as $chunk) {
+                DB::table($target)->insertOrIgnore($chunk);
+            }
 
             return count($payload);
         }
 
-        DB::table($target)->upsert($payload, $spec['conflict'], $update);
+        if ($table === 'products') {
+            DB::transaction(function () use ($target, $payload, $spec, $update) {
+                // Products carry unique sku/barcode values. Existing local
+                // rows under another id (bundle demo rows, or an older copy)
+                // must not make the whole products pull fail.
+                if (DB::table($target)->exists()) {
+                    $this->clearConflictingProductKeys($payload);
+                }
+
+                foreach (array_chunk($payload, 200) as $chunk) {
+                    DB::table($target)->upsert($chunk, $spec['conflict'], $update);
+                }
+            });
+
+            return count($payload);
+        }
+
+        foreach (array_chunk($payload, 200) as $chunk) {
+            DB::table($target)->upsert($chunk, $spec['conflict'], $update);
+        }
 
         return count($payload);
+    }
+
+    /**
+     * Store a table whose unique row identity is a business key, not its id.
+     *
+     * Settings and charges can have different ids on the master and on the
+     * counter (bundle demo rows, re-created rows). Writing the master id over
+     * a local row can collide with the primary key of another row, so the
+     * local id is kept and the row is matched by its business key.
+     */
+    private function storeByNaturalKey(
+        array $rows,
+        string $table,
+        string $key,
+        array $columns
+    ): int {
+        $now = now()->format('Y-m-d H:i:s');
+        $hasTimestamps = Schema::hasColumns($table, ['created_at', 'updated_at']);
+        $written = 0;
+
+        foreach ($rows as $row) {
+            $keyValue = $row[$key] ?? null;
+
+            if ($keyValue === null || $keyValue === '') {
+                continue;
+            }
+
+            $values = [];
+
+            foreach ($columns as $column) {
+                if (! array_key_exists($column, $row)) {
+                    continue;
+                }
+
+                $value = $row[$column];
+
+                if (in_array($column, self::JSONS, true) && is_array($value)) {
+                    $value = json_encode($value);
+                }
+
+                $values[$column] = $value;
+            }
+
+            if ($values === []) {
+                continue;
+            }
+
+            $existing = DB::table($table)->where($key, $keyValue)->first();
+
+            if ($existing) {
+                if ($hasTimestamps) {
+                    $values['updated_at'] = $now;
+                }
+
+                DB::table($table)->where($key, $keyValue)->update($values);
+            } else {
+                if ($hasTimestamps) {
+                    $values['created_at'] = $now;
+                    $values['updated_at'] = $now;
+                }
+
+                DB::table($table)->insert($values);
+            }
+
+            $this->rememberPulledRow($table, [$key], $values + [$key => $keyValue]);
+            $written++;
+        }
+
+        return $written;
+    }
+
+    /**
+     * Replace the collection-product links with the master's copy.
+     *
+     * The pivot is entirely owned by the master and its ids can differ from
+     * local rows; replacing it also avoids primary-key/id collisions. Links
+     * pointing at a product or collection the counter does not have are
+     * skipped so foreign keys stay intact.
+     */
+    private function storeCollectionProducts(array $rows): int
+    {
+        $now = now()->format('Y-m-d H:i:s');
+        $hasTimestamps = Schema::hasColumns('collection_product', ['created_at', 'updated_at']);
+
+        $collections = array_flip(
+            DB::table('collections')->pluck('id')->map(fn ($id) => (int) $id)->all()
+        );
+        $products = array_flip(
+            DB::table('products')
+                ->whereNull('deleted_at')
+                ->pluck('id')
+                ->map(fn ($id) => (int) $id)
+                ->all()
+        );
+
+        $payload = [];
+        $seen = [];
+
+        foreach ($rows as $row) {
+            $id = (int) ($row['id'] ?? 0);
+            $collectionId = (int) ($row['collection_id'] ?? 0);
+            $productId = (int) ($row['product_id'] ?? 0);
+            $pair = $collectionId.'|'.$productId;
+
+            if ($id <= 0
+                || ! isset($collections[$collectionId])
+                || ! isset($products[$productId])
+                || isset($seen[$pair])) {
+                continue;
+            }
+
+            $seen[$pair] = true;
+
+            $values = [
+                'id' => $id,
+                'collection_id' => $collectionId,
+                'product_id' => $productId,
+            ];
+
+            if ($hasTimestamps) {
+                $values['created_at'] = $now;
+                $values['updated_at'] = $now;
+            }
+
+            $this->rememberPulledRow('collection_product', ['collection_id', 'product_id'], $values);
+            $payload[] = $values;
+        }
+
+        DB::transaction(function () use ($payload) {
+            DB::table('collection_product')->delete();
+
+            if ($payload !== []) {
+                DB::table('collection_product')->insert($payload);
+            }
+        });
+
+        return count($payload);
+    }
+
+    /**
+     * Clear sku/barcode values that the incoming products are about to own.
+     *
+     * @param  array<int, array<string, mixed>>  $payload
+     */
+    private function clearConflictingProductKeys(array $payload): void
+    {
+        $ids = [];
+        $skus = [];
+        $barcodes = [];
+
+        foreach ($payload as $values) {
+            if (isset($values['id'])) {
+                $ids[] = (int) $values['id'];
+            }
+
+            if (! empty($values['sku'])) {
+                $skus[] = $values['sku'];
+            }
+
+            if (! empty($values['barcode'])) {
+                $barcodes[] = $values['barcode'];
+            }
+        }
+
+        foreach (array_chunk(array_values(array_unique($ids)), 200) as $chunk) {
+            DB::table('products')
+                ->whereIn('id', $chunk)
+                ->update(['sku' => null, 'barcode' => null]);
+        }
+
+        foreach (array_chunk(array_values(array_unique($skus)), 200) as $chunk) {
+            DB::table('products')
+                ->whereIn('sku', $chunk)
+                ->update(['sku' => null]);
+        }
+
+        foreach (array_chunk(array_values(array_unique($barcodes)), 200) as $chunk) {
+            DB::table('products')
+                ->whereIn('barcode', $chunk)
+                ->update(['barcode' => null]);
+        }
     }
 
     /**
@@ -2170,13 +2470,48 @@ class ClientSyncService
     private function rowsTheTillCanHold(string $table, array $rows): array
     {
         if ($table === 'batches') {
-            $productIds = array_filter(array_column($rows, 'product_id'));
+            $productIds = array_values(array_filter(array_column($rows, 'product_id')));
+            $contactIds = array_values(array_filter(array_column($rows, 'contact_id')));
 
-            $known = $productIds === []
+            $knownProducts = $productIds === []
                 ? []
-                : Product::whereIn('id', $productIds)->pluck('id')->all();
+                : array_flip(
+                    Product::whereIn('id', $productIds)
+                        ->pluck('id')
+                        ->map(fn ($id) => (int) $id)
+                        ->all()
+                );
 
-            return array_values(array_filter($rows, fn ($row) => in_array($row['product_id'] ?? null, $known, true)));
+            $knownContacts = $contactIds === []
+                ? []
+                : array_flip(
+                    Contact::whereIn('id', $contactIds)
+                        ->pluck('id')
+                        ->map(fn ($id) => (int) $id)
+                        ->all()
+                );
+
+            $result = [];
+
+            foreach ($rows as $row) {
+                $productId = (int) ($row['product_id'] ?? 0);
+
+                if (! isset($knownProducts[$productId])) {
+                    continue;
+                }
+
+                $contactId = (int) ($row['contact_id'] ?? 0);
+
+                if ($contactId > 0 && ! isset($knownContacts[$contactId])) {
+                    // The supplier was deleted on the master. Keep the batch
+                    // (and its price/stock) without the missing reference.
+                    $row['contact_id'] = null;
+                }
+
+                $result[] = $row;
+            }
+
+            return $result;
         }
 
         if ($table === 'stocks') {
@@ -2314,6 +2649,16 @@ class ClientSyncService
                 'deleted_at' => null,
             ];
 
+            if (array_key_exists('meta_data', $row)) {
+                $metaData = $row['meta_data'];
+
+                if (is_array($metaData)) {
+                    $metaData = json_encode($metaData);
+                }
+
+                $values['meta_data'] = $metaData;
+            }
+
             if ($syncId && $own->has($syncId)) {
                 // The counter's own customer: everything but the balance belongs
                 // to the master, the balance is the counter's own bookkeeping
@@ -2379,6 +2724,135 @@ class ClientSyncService
      *
      * @param  array<int, array<string, mixed>>  $rows
      */
+    /**
+     * Store payment methods from the master.
+     *
+     * The master owns this list. Rows removed on the master are removed here
+     * as well; transactions keep their stored key/label strings.
+     */
+    /**
+     * Store custom field definitions from the master.
+     *
+     * The master owns the builder. Definitions keyed by entity + key are
+     * updated, missing ones inserted, and definitions the master removed are
+     * removed here as well. Values already saved in meta_data stay untouched.
+     */
+    private function storeCustomFields(array $rows): int
+    {
+        $keys = [];
+        $written = 0;
+        $now = now()->format('Y-m-d H:i:s');
+
+        foreach ($rows as $row) {
+            if (empty($row['entity']) || empty($row['key'])) {
+                continue;
+            }
+
+            $entity = (string) $row['entity'];
+            $key = (string) $row['key'];
+            $keys[$entity.'|'.$key] = true;
+
+            $options = $row['options'] ?? null;
+
+            if (is_array($options)) {
+                $options = $options === [] ? null : json_encode(array_values($options));
+            }
+
+            $values = [
+                'label' => $row['label'] ?? $key,
+                'type' => $row['type'] ?? 'text',
+                'options' => $options,
+                'placeholder' => $row['placeholder'] ?? null,
+                'help_text' => $row['help_text'] ?? null,
+                'default_value' => $row['default_value'] ?? null,
+                'is_required' => (bool) ($row['is_required'] ?? false),
+                'is_active' => (bool) ($row['is_active'] ?? true),
+                'sort_order' => (int) ($row['sort_order'] ?? 0),
+                'updated_at' => $now,
+            ];
+
+            $this->rememberPulledRow('custom_fields', ['entity', 'key'], [
+                'entity' => $entity,
+                'key' => $key,
+            ]);
+
+            $existing = DB::table('custom_fields')
+                ->where('entity', $entity)
+                ->where('key', $key)
+                ->first();
+
+            if ($existing) {
+                DB::table('custom_fields')
+                    ->where('entity', $entity)
+                    ->where('key', $key)
+                    ->update($values);
+            } else {
+                DB::table('custom_fields')->insert(array_merge($values, [
+                    'entity' => $entity,
+                    'key' => $key,
+                    'created_at' => $now,
+                ]));
+            }
+
+            $written++;
+        }
+
+        foreach (DB::table('custom_fields')->get(['id', 'entity', 'key']) as $existing) {
+            if (! isset($keys[$existing->entity.'|'.$existing->key])) {
+                DB::table('custom_fields')->where('id', $existing->id)->delete();
+            }
+        }
+
+        return $written;
+    }
+
+    private function storePaymentMethods(array $rows): int
+    {
+        $keys = [];
+        $written = 0;
+        $now = now()->format('Y-m-d H:i:s');
+
+        foreach ($rows as $row) {
+            if (empty($row['key'])) {
+                continue;
+            }
+
+            $keys[] = (string) $row['key'];
+            $values = [
+                'name' => $row['name'] ?? $row['key'],
+                'behavior' => $row['behavior'] ?? 'standard',
+                'requires_reference' => (bool) ($row['requires_reference'] ?? false),
+                'reference_label' => $row['reference_label'] ?? null,
+                'icon' => $row['icon'] ?? null,
+                'color' => $row['color'] ?? null,
+                'is_active' => (bool) ($row['is_active'] ?? true),
+                'show_in_pos' => (bool) ($row['show_in_pos'] ?? true),
+                'sort_order' => (int) ($row['sort_order'] ?? 0),
+                'is_system' => (bool) ($row['is_system'] ?? false),
+                'updated_at' => $now,
+            ];
+
+            $existing = DB::table('payment_methods')->where('key', $row['key'])->first();
+
+            if ($existing) {
+                DB::table('payment_methods')->where('key', $row['key'])->update($values);
+            } else {
+                DB::table('payment_methods')->insert(array_merge($values, [
+                    'key' => (string) $row['key'],
+                    'created_at' => $now,
+                ]));
+            }
+
+            $written++;
+        }
+
+        if ($keys !== []) {
+            DB::table('payment_methods')->whereNotIn('key', $keys)->delete();
+        }
+
+        return $written;
+    }
+
     private function storeRegisters(array $rows): int
     {
         $registerNo = Pos::registerNo();
@@ -2560,6 +3034,7 @@ class ClientSyncService
                 'whatsapp' => $contact->whatsapp,
                 'address' => $contact->address,
                 'type' => $contact->type,
+                'meta_data' => $contact->meta_data,
                 // The member of the staff who took the customer down.
                 'created_by' => $contact->created_by,
             ];
@@ -2811,9 +3286,9 @@ class ClientSyncService
     {
         $items = $sale->saleItems()->where(function ($query) {
             $query->where('item_type', '!=', 'charge')->orWhereNull('item_type');
-        })->get();
+        })->whereNull('charge_id')->get();
 
-        $charges = $sale->saleItems()->where('item_type', 'charge')->get();
+        $adjustments = $sale->adjustments()->orderBy('sort_order')->orderBy('id')->get();
 
         $transactions = $sale->transactions()->get();
 
@@ -2866,6 +3341,7 @@ class ClientSyncService
             'profit_amount' => (float) ($sale->profit_amount ?? 0),
             'payment_status' => $sale->payment_status,
             'note' => $sale->note,
+            'meta_data' => $sale->meta_data,
             'created_by' => $sale->created_by,
             // What the sale is, and for a return which sale it returns.
             'sale_type' => $isReturn ? 'return' : 'sale',
@@ -2884,16 +3360,17 @@ class ClientSyncService
                 'free_quantity' => (float) ($item->free_quantity ?? 0),
                 'is_free' => (bool) ($item->is_free ?? false),
             ])->all(),
-            'charges' => $charges->map(fn ($item) => [
-                'id' => $item->charge_id,
-                'name' => $item->description,
-                'charge_type' => $item->charge_type,
-                'rate_value' => (float) ($item->rate_value ?? 0),
-                'rate_type' => $item->rate_type,
-            ])->all(),
+            'adjustments' => $adjustments
+                ->map(fn ($adjustment) => SaleAdjustmentPresenter::forCounterPush($adjustment))
+                ->all(),
+            // Older masters read `charges`; new masters prefer `adjustments`.
+            'charges' => $adjustments
+                ->map(fn ($adjustment) => SaleAdjustmentPresenter::legacyChargeForCounterPush($adjustment))
+                ->all(),
             'payments' => $transactions->map(fn ($transaction) => [
                 'payment_method' => $transaction->payment_method,
                 'amount' => (float) $transaction->amount,
+                'reference' => $transaction->reference,
             ])->all(),
         ];
     }

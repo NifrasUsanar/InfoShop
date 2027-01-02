@@ -11,6 +11,7 @@ use App\Models\SaleItem;
 use App\Models\Contact;
 use App\Models\Sale;
 use App\Models\Transaction;
+use App\Services\PaymentMethodService;
 use App\Models\Expense;
 use App\Models\InventoryTransaction;
 use App\Models\Setting;
@@ -77,7 +78,7 @@ class DashboardController extends Controller
 
         $totalPayments = Transaction::selectRaw('date(transaction_date) as date, 0 as sale, SUM(amount) as cash')
             ->whereBetween('transaction_date', [now()->startOfMonth()->subMonths(3), now()])
-            ->where('payment_method', 'Cash')
+            ->whereIn('payment_method', PaymentMethodService::keysForBehavior('cash'))
             ->groupBy('date');
 
         $saleChart =  $totalSaleAmount->unionAll($totalPayments)
@@ -117,7 +118,7 @@ class DashboardController extends Controller
 
         $data['inventory_purchase'] = InventoryTransaction::where('transaction_type', 'purchase')->whereBetween('transaction_date', [$startDate, $endDate])->sum('total');
         $data['total_sales'] = Sale::whereBetween('sale_date', [$startDate, $endDate])->sum('total_amount');
-        $data['cash_in'] = Transaction::where('payment_method', 'cash')->whereBetween('transaction_date', [$startDate, $endDate])->sum('amount');
+        $data['cash_in'] = Transaction::whereIn('payment_method', PaymentMethodService::keysForBehavior('cash'))->whereBetween('transaction_date', [$startDate, $endDate])->sum('amount');
         $data['expenses'] = Expense::whereBetween('expense_date', [$startDate, $endDate])->sum('amount');
         $data['salary_expense'] = SalaryRecord::DateFilter($startDate, $endDate)->sum('net_salary');
         $data['expenses'] += $data['salary_expense'];

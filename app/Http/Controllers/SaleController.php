@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use App\Models\Sale;
+use App\Models\SaleAdjustment;
 use App\Models\SaleItem;
 use App\Models\Setting;
 use App\Models\Contact;
@@ -19,7 +20,9 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
 use App\Notifications\SaleCreated;
 use App\Notifications\SaleDeleted;
+use App\Services\PaymentMethodService;
 use App\Services\ReceiptDataService;
+use App\Support\Charges\SaleAdjustmentPresenter;
 use App\Support\Sql;
 use Carbon\Carbon;
 
@@ -145,6 +148,7 @@ class SaleController extends Controller
         return Inertia::render('Sale/NewReceipt', [
             'sale' => $receiptData['sale'],
             'salesItems' => $receiptData['salesItems'],
+            'adjustments' => $receiptData['adjustments'] ?? [],
             'settings' => $receiptData['settings'],
             'user_name' => $receiptData['user_name'],
             'template' => $template,
@@ -375,18 +379,16 @@ class SaleController extends Controller
         // Build database-agnostic date format SQL
         $dateFormat = Sql::dateLabel('sale_items.sale_date', 'products.name');
 
+        $saleIds = $sales->pluck('id');
+
         $salesItems = SaleItem::select(
             'sale_items.quantity',
             'sale_items.unit_price',
             'sale_items.discount',
             'sale_items.flat_discount',
             'sale_items.free_quantity',
-            'sale_items.charge_id',
             'sale_items.item_type',
             'sale_items.description',
-            'sale_items.charge_type',
-            'sale_items.rate_value',
-            'sale_items.rate_type',
             DB::raw("$dateFormat as name"),
             'sale_items.sale_id', // Include sale_id for mapping
             DB::raw("CASE
@@ -395,13 +397,29 @@ class SaleController extends Controller
                 ELSE NULL
              END as account_number")
         )
-            ->whereIn('sale_items.sale_id', $sales->pluck('id')) // Fetch only items for the selected sales
+            ->whereIn('sale_items.sale_id', $saleIds) // Fetch only items for the selected sales
+            ->where(function ($query) {
+                $query->whereNull('sale_items.item_type')
+                    ->orWhere('sale_items.item_type', '!=', 'charge');
+            })
+            ->whereNull('sale_items.charge_id')
             ->leftJoin('products', 'sale_items.product_id', '=', 'products.id')
             ->leftJoin('reload_and_bill_metas', function ($join) {
                 $join->on('sale_items.id', '=', 'reload_and_bill_metas.sale_item_id')
                     ->where('products.product_type', '=', 'reload');
             })
             ->get();
+
+        $adjustments = SaleAdjustment::whereIn('sale_id', $saleIds)
+            ->orderBy('sale_id')
+            ->orderBy('sort_order')
+            ->orderBy('id')
+            ->get()
+            ->map(fn (SaleAdjustment $adjustment) => [
+                'sale_id' => $adjustment->sale_id,
+            ] + SaleAdjustmentPresenter::forSale($adjustment))
+            ->values()
+            ->all();
 
         $mergedSale = [
             'id' => 'merged', // Use a placeholder ID for the merged sale
@@ -423,6 +441,7 @@ class SaleController extends Controller
         return Inertia::render('Sale/Receipt', [
             'sale' => $mergedSale,
             'salesItems' => $salesItems,
+            'adjustments' => $adjustments,
             'settings' => $settingArray,
             'credit_sale' => true,
             'public_url' => url('/pending-sales-receipt/' . $contact->public_token),
@@ -491,9 +510,11 @@ class SaleController extends Controller
                 $item->delete(); // Soft delete the sale item
             }
 
+            SaleAdjustment::where('sale_id', $sale->id)->delete();
+
             // Delete associated transactions, reversing their balance effects.
             foreach ($sale->transactions as $transaction) {
-                if ($transaction->payment_method === 'Cash') {
+                if (PaymentMethodService::isCash($transaction->payment_method)) {
                     CashLog::where('reference_id', $transaction->id)
                         ->where('source', 'sales')
                         ->delete();
@@ -586,7 +607,7 @@ class SaleController extends Controller
         if ($isOriginal) {
             if (
                 $transaction->transaction_type === 'account'
-                || $transaction->payment_method === 'Credit'
+                || PaymentMethodService::isBalanceMethod($transaction->payment_method)
             ) {
                 return -$amount;
             }
@@ -594,7 +615,7 @@ class SaleController extends Controller
             return 0.0;
         }
 
-        if ($transaction->payment_method === 'Account') {
+        if (PaymentMethodService::isAccount($transaction->payment_method)) {
             return 0.0;
         }
 

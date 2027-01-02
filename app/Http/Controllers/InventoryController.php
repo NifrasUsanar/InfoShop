@@ -9,6 +9,7 @@ use App\Models\InventoryTransactionItem;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use App\Models\Store;
+use App\Models\UnitType;
 use App\Support\Sql;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -24,8 +25,24 @@ class InventoryController extends Controller
         return Inertia::render('Inventory/Inventory', [
             'inventory_items' => $inventory_items,
             'stores' => $stores,
+            'unitTypes' => UnitType::ordered()->get(),
             'pageLabel' => 'Inventory',
         ]);
+    }
+
+    private function resolveUnitType(Request $request): ?UnitType
+    {
+        if ($request->filled('unit_type_id')) {
+            return UnitType::find($request->input('unit_type_id'));
+        }
+
+        $legacy = trim((string) $request->input('unit_type', ''));
+        if ($legacy === '') {
+            return null;
+        }
+
+        return UnitType::whereRaw('LOWER(code) = ?', [mb_strtolower($legacy)])->first()
+            ?? UnitType::whereRaw('LOWER(name) = ?', [mb_strtolower($legacy)])->first();
     }
 
     public function store(Request $request)
@@ -35,6 +52,11 @@ class InventoryController extends Controller
         try {
             $inventory_item = new InventoryItem();
             $inventory_item->fill($request->only($inventory_item->fillable));
+            $unitType = $this->resolveUnitType($request);
+            if ($unitType) {
+                $inventory_item->unit_type_id = $unitType->id;
+                $inventory_item->unit_type = $unitType->code;
+            }
             $inventory_item->save();
 
             InventoryItemStore::create([
@@ -71,6 +93,11 @@ class InventoryController extends Controller
             }
 
             $inventory_item->fill($request->only($inventory_item->fillable));
+            $unitType = $this->resolveUnitType($request);
+            if ($unitType) {
+                $inventory_item->unit_type_id = $unitType->id;
+                $inventory_item->unit_type = $unitType->code;
+            }
             $inventory_item->save();
 
             DB::commit();

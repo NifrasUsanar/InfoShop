@@ -1,9 +1,8 @@
-import React, { useContext, useState } from "react";
-import { Typography, Toolbar, Box, AppBar, Tab, Tabs } from "@mui/material";
-
+import React from "react";
+import { Tabs, Box, AppBar, Tab } from "@mui/material";
 import axios from "axios";
 
-export default function POSBottomBar({ setProducts, drawerWidth, categories, setTemplates, onViewModeChange, tabValue, onTabChange }) {
+export default function POSBottomBar({ setProducts, drawerWidth, categories, setTemplates, onViewModeChange, tabValue, onTabChange, embedded = false }) {
 
     const handleTabChange = async (event, newValue) => {
         onTabChange(newValue);
@@ -26,22 +25,42 @@ export default function POSBottomBar({ setProducts, drawerWidth, categories, set
         }
     };
 
+    const tabs = (
+        <Tabs
+            value={tabValue}
+            onChange={handleTabChange}
+            variant="scrollable"
+            scrollButtons
+            textColor="inherit"
+            slotProps={{ indicator: { style: { backgroundColor: 'white' } } }}
+        >
+            <Tab label="Featured" value={0} />
+            <Tab label="Group Items" value={'template'} />
+            {categories.map((category) => (
+                <Tab key={category.id} label={category.name} value={category.id} />
+            ))}
+        </Tabs>
+    );
+
+    if (embedded) {
+        return (
+            <Box
+                sx={{
+                    bgcolor: "primary.main",
+                    color: "primary.contrastText",
+                    borderRadius: 1,
+                    px: 1,
+                    mb: 1.5,
+                }}
+            >
+                {tabs}
+            </Box>
+        );
+    }
+
     return (
         <AppBar position="fixed" color="primary" sx={{ top: 'auto', bottom: 0, left: 0, width: { sm: `calc(100% - ${drawerWidth}px)` }, padding: 1 }}>
-            <Tabs
-                value={tabValue}
-                onChange={handleTabChange}
-                variant="scrollable"
-                scrollButtons
-                textColor="inherit"
-                slotProps={{ indicator: { style: { backgroundColor: 'white' } } }}
-            >
-                <Tab label="Featured" value={0} />
-                <Tab label="Group Items" value={'template'} />
-                {categories.map((category) => (
-                    <Tab key={category.id} label={category.name} value={category.id} />
-                ))}
-            </Tabs>
+            {tabs}
         </AppBar>
     );
 }

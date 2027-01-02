@@ -5,6 +5,9 @@ import "dayjs/locale/en-gb";
 import dayjs from "dayjs";
 
 export default function MUITimePicker({ name, label, value, onChange, size = "medium" }) {
+    const parsedValue = value ? dayjs(`2000-01-01T${value}`) : null;
+    const pickerValue = parsedValue && parsedValue.isValid() ? parsedValue : null;
+
     return (
         <LocalizationProvider dateAdapter={AdapterDayjs} adapterLocale="en-gb">
             <MobileTimePicker
@@ -20,7 +23,7 @@ export default function MUITimePicker({ name, label, value, onChange, size = "me
                         fullWidth: true
                     }
                 }}
-                value={value ? dayjs(`2000-01-01 ${value}`, 'YYYY-MM-DD HH:mm') : null}
+                value={pickerValue}
                 onChange={(newValue) =>
                     onChange(newValue ? newValue.format('HH:mm') : '')
                 }

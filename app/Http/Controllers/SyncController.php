@@ -10,6 +10,10 @@ use App\Models\Setting;
 use App\Models\Store;
 use App\Models\Charge;
 use App\Models\Collection;
+use App\Support\Charges\ChargePresenter;
+use App\Support\Charges\SaleAdjustmentPresenter;
+use App\Models\CustomField;
+use App\Models\PaymentMethod;
 use App\Models\Register;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -52,6 +56,7 @@ class SyncController extends Controller
      * Only includes tables actively used by RN Expo app
      */
     private const ALLOWED_TABLES = [
+        'unit_types', // Product/inventory units of measure
         'products',   // Product master data
         'batches',    // Batch pricing/cost
         'stocks',     // Store quantities
@@ -59,6 +64,8 @@ class SyncController extends Controller
         'settings',   // Application settings
         'stores',     // Store information
         'charges',    // Taxes/fees/discounts
+        'payment_methods', // Configurable payment methods
+        'custom_fields', // Configurable custom fields
         'sales',      // Sales/invoices (read-only for display)
         'collections', // Collections (categories, brands, tags)
         'collection_product', // Collection-Product pivot table
@@ -144,6 +151,7 @@ class SyncController extends Controller
         }
 
         return match($table) {
+            'unit_types' => $this->getUnitTypes(),
             'products' => $this->getProductsOnly($request),
             'batches' => $this->getBatches($request),
             'stocks' => $this->getStocksOnly($request),
@@ -151,6 +159,8 @@ class SyncController extends Controller
             'settings' => $this->getSettings($request),
             'stores' => $this->getStores($request),
             'charges' => $this->getCharges($request),
+            'payment_methods' => $this->getPaymentMethods($request),
+            'custom_fields' => $this->getCustomFields($request),
             'sales' => $this->getSales($request),
             'collections' => $this->getCollections($request),
             'collection_product' => $this->getCollectionProduct($request),
@@ -176,6 +186,31 @@ class SyncController extends Controller
      * @param Request $request
      * @return \Illuminate\Http\JsonResponse
      */
+    private function getUnitTypes()
+    {
+        $rows = \App\Models\UnitType::query()
+            ->orderBy('sort_order')
+            ->orderBy('name')
+            ->get()
+            ->map(fn ($unit) => [
+                'id' => $unit->id,
+                'name' => $unit->name,
+                'code' => $unit->code,
+                'allow_decimal' => (bool) $unit->allow_decimal,
+                'is_active' => (bool) $unit->is_active,
+                'sort_order' => (int) $unit->sort_order,
+                'created_at' => $unit->created_at?->toIso8601String(),
+                'updated_at' => $unit->updated_at?->toIso8601String(),
+            ]);
+
+        return response()->json([
+            'status' => 'success',
+            'data' => $rows,
+            'count' => $rows->count(),
+            'timestamp' => now()->toIso8601String(),
+        ]);
+    }
+
     private function getProductsOnly(Request $request)
     {
         $lastSync = $this->parseTimestamp($request->query('last_sync'));
@@ -183,7 +218,7 @@ class SyncController extends Controller
         $query = Product::query()
             ->select([
                 'id', 'name', 'description', 'sku', 'barcode', 'image_url',
-                'unit', 'brand_id', 'category_id', 'product_type', 'quantity',
+                'unit', 'unit_type_id', 'brand_id', 'category_id', 'product_type', 'quantity',
                 'alert_quantity', 'is_stock_managed', 'is_active', 'is_featured',
                 'discount', 'meta_data', 'attachment_id', 'updated_at',
             ])
@@ -204,6 +239,7 @@ class SyncController extends Controller
             // of the data: the url above points at this master.
             'image_path'      => $product->image_url,
             'unit'            => $product->unit,
+            'unit_type_id'    => $product->unit_type_id,
             'brand_id'        => $product->brand_id,
             'category_id'     => $product->category_id,
             'product_type'    => $product->product_type,
@@ -350,6 +386,7 @@ class SyncController extends Controller
                 'balance' => (float) ($contact->balance ?? 0),
                 'loyalty_points' => $contact->loyalty_points ?? null,
                 'whatsapp' => $contact->whatsapp ?? null,
+                'meta_data' => $contact->meta_data,
                 // A counter that created this contact itself carries its sync id
                 // along, so the counter can recognise its own copy.
                 'sync_id' => $contact->sync_id ?? null,
@@ -488,22 +525,84 @@ class SyncController extends Controller
             $query->where('updated_at', '>=', $lastSync);
         }
 
-        $charges = $query->get()->map(fn ($charge) => [
-            'id'          => $charge->id,
-            'name'        => $charge->name,
-            'charge_type' => $charge->charge_type,
-            'rate_value'  => (float) $charge->rate_value,
-            'rate_type'   => $charge->rate_type,
-            'description' => $charge->description,
-            'is_active'   => (bool) $charge->is_active,
-            'is_default'  => (bool) $charge->is_default,
-            'updated_at'  => $charge->updated_at->toIso8601String(),
-        ]);
+        $charges = $query->get()->map(fn (Charge $charge) => ChargePresenter::sync($charge));
 
         return response()->json([
             'status'    => 'success',
             'data'      => $charges,
             'count'     => count($charges),
+            'timestamp' => now()->toIso8601String(),
+        ]);
+    }
+
+    /**
+     * Get payment methods.
+     *
+     * All methods, including inactive ones, are sent so a counter can still
+     * display historical transaction labels and know what is active.
+     */
+    private function getPaymentMethods(Request $request)
+    {
+        $lastSync = $this->parseTimestamp($request->query('last_sync'));
+
+        $query = PaymentMethod::query()->ordered();
+
+        if ($lastSync) {
+            $query->where('updated_at', '>=', $lastSync);
+        }
+
+        $methods = $query->get()->map(fn (PaymentMethod $method) => [
+            'id' => $method->id,
+            'key' => $method->key,
+            'name' => $method->name,
+            'behavior' => $method->behavior,
+            'requires_reference' => (bool) $method->requires_reference,
+            'reference_label' => $method->reference_label,
+            'icon' => $method->icon,
+            'color' => $method->color,
+            'is_active' => (bool) $method->is_active,
+            'show_in_pos' => (bool) $method->show_in_pos,
+            'sort_order' => (int) $method->sort_order,
+            'is_system' => (bool) $method->is_system,
+            'updated_at' => $method->updated_at?->toIso8601String(),
+        ]);
+
+        return response()->json([
+            'status' => 'success',
+            'data' => $methods,
+            'count' => $methods->count(),
+            'timestamp' => now()->toIso8601String(),
+        ]);
+    }
+
+    /**
+     * Get the custom field definitions.
+     *
+     * The master owns the builder. Every definition goes to the counter so
+     * its forms ask for the same fields and its receipts/pages can label them.
+     */
+    private function getCustomFields(Request $request)
+    {
+        $fields = CustomField::query()->ordered()->get()->map(fn (CustomField $field) => [
+            'id' => $field->id,
+            'entity' => $field->entity,
+            'key' => $field->key,
+            'label' => $field->label,
+            'type' => $field->type,
+            'options' => is_array($field->options) ? array_values($field->options) : [],
+            'placeholder' => $field->placeholder,
+            'help_text' => $field->help_text,
+            'default_value' => $field->default_value,
+            'is_required' => (bool) $field->is_required,
+            'is_active' => (bool) $field->is_active,
+            'sort_order' => (int) $field->sort_order,
+            'updated_at' => $field->updated_at?->toIso8601String(),
+        ]);
+
+        return response()->json([
+            'status' => 'success',
+            'data' => $fields,
+            'count' => $fields->count(),
             'timestamp' => now()->toIso8601String(),
         ]);
     }
@@ -827,6 +926,8 @@ class SyncController extends Controller
                 'label' => $cart->label,
                 'note' => $cart->note,
                 'items' => $cart->items,
+                'charges' => $cart->charges ?? [],
+                'discount' => (float) ($cart->discount ?? 0),
                 'item_count' => (int) $cart->item_count,
                 'total' => (float) $cart->total,
                 'deposit' => (float) $cart->deposit,
@@ -1042,6 +1143,8 @@ class SyncController extends Controller
                     'label' => $data['label'] ?? null,
                     'note' => $data['note'] ?? null,
                     'items' => $data['items'] ?? [],
+                    'charges' => $data['charges'] ?? [],
+                    'discount' => $data['discount'] ?? 0,
                     'item_count' => $data['item_count'] ?? 0,
                     'total' => $data['total'] ?? 0,
                     'deposit' => $data['deposit'] ?? 0,
@@ -1093,9 +1196,9 @@ class SyncController extends Controller
                 'id', 'reference_id', 'invoice_number', 'sync_id', 'store_id',
                 'contact_id', 'register_id', 'created_at', 'updated_at', 'total_amount',
                 'total_charge_amount', 'discount', 'amount_received',
-                'profit_amount', 'status', 'payment_status', 'note',
+                'profit_amount', 'status', 'payment_status', 'note', 'meta_data',
             ])
-            ->with(['items.product', 'transactions'])
+            ->with(['items.product', 'transactions', 'adjustments'])
             ->orderBy('created_at', 'desc');
 
         // A counter sees its own book: the sales it is invoiced under. It has
@@ -1150,6 +1253,7 @@ class SyncController extends Controller
             'status'              => $sale->status,
             'payment_status'      => $sale->payment_status,
             'note'                => $sale->note,
+            'meta_data'           => $sale->meta_data,
             'updated_at'          => $sale->updated_at->toIso8601String(),
             'items'               => $sale->items->map(fn ($item) => [
                 'sale_item_id'  => $item->id,
@@ -1171,6 +1275,9 @@ class SyncController extends Controller
                 'rate_type'     => $item->rate_type,
                 'base_amount'   => $item->base_amount ? (float) $item->base_amount : null,
             ]),
+            'adjustments'         => $sale->adjustments
+                ->map(fn ($adjustment) => SaleAdjustmentPresenter::forSale($adjustment))
+                ->values(),
             'transactions'        => $sale->transactions->map(fn ($txn) => [
                 'transaction_id'   => $txn->id,
                 'sales_id'         => $txn->sales_id,
@@ -1181,6 +1288,7 @@ class SyncController extends Controller
                 'payment_method'   => $txn->payment_method,
                 'transaction_type' => $txn->transaction_type,
                 'note'             => $txn->note,
+                'reference'        => $txn->reference ?? null,
             ]),
         ]);
 
@@ -1412,6 +1520,19 @@ class SyncController extends Controller
                         ? $contactData['type']
                         : 'customer',
                 ];
+
+                // A counter that carries custom field values sends them along.
+                // An older counter sends none and must not wipe the master's.
+                if (array_key_exists('meta_data', $contactData)) {
+                    $metaData = $contactData['meta_data'];
+
+                    if (is_string($metaData)) {
+                        $decoded = json_decode($metaData, true);
+                        $metaData = is_array($decoded) ? $decoded : null;
+                    }
+
+                    $values['meta_data'] = is_array($metaData) ? $metaData : null;
+                }
 
                 if ($contact) {
                     // The balance belongs to the counter that sells on account:

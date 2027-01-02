@@ -3,9 +3,11 @@
 namespace App\Services;
 
 use App\Models\Sale;
+use App\Models\SaleAdjustment;
 use App\Models\SaleItem;
 use App\Models\Setting;
 use App\Models\User;
+use App\Support\Charges\SaleAdjustmentPresenter;
 use Illuminate\Support\Facades\DB;
 
 class ReceiptDataService
@@ -66,19 +68,16 @@ class ReceiptDataService
             ->where('sales.id', $saleId)
             ->first();
 
-        // Fetch sale items with joins
+        // Fetch merchandise sale items with joins. Applied charges/taxes live
+        // in sale_adjustments and are returned separately.
         $salesItems = SaleItem::select(
             'sale_items.quantity',
             'sale_items.unit_price',
             'sale_items.discount',
             'sale_items.flat_discount',
             'sale_items.free_quantity',
-            'sale_items.charge_id',
             'sale_items.item_type',
             'sale_items.description',
-            'sale_items.charge_type',
-            'sale_items.rate_value',
-            'sale_items.rate_type',
             'products.name',
             DB::raw("CASE
                 WHEN products.product_type = 'reload'
@@ -92,7 +91,20 @@ class ReceiptDataService
                     ->where('products.product_type', '=', 'reload');
             })
             ->where('sale_items.sale_id', $saleId)
+            ->where(function ($query) {
+                $query->whereNull('sale_items.item_type')
+                    ->orWhere('sale_items.item_type', '!=', 'charge');
+            })
+            ->whereNull('sale_items.charge_id')
             ->get();
+
+        $adjustments = SaleAdjustment::where('sale_id', $saleId)
+            ->orderBy('sort_order')
+            ->orderBy('id')
+            ->get()
+            ->map(fn (SaleAdjustment $adjustment) => SaleAdjustmentPresenter::forSale($adjustment))
+            ->values()
+            ->all();
 
         // Fetch user name
         $user = User::find($sale->created_by);
@@ -100,6 +112,7 @@ class ReceiptDataService
         return [
             'sale' => $sale,
             'salesItems' => $salesItems,
+            'adjustments' => $adjustments,
             'settings' => $settingArray,
             'user_name' => $user->name ?? 'Unknown',
         ];

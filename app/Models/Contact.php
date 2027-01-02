@@ -43,6 +43,11 @@ class Contact extends Model
         'public_token',
         'sync_id',
         'master_id',
+        'meta_data',
+    ];
+
+    protected $casts = [
+        'meta_data' => 'array',
     ];
 
     protected static function boot()
@@ -113,7 +118,7 @@ class Contact extends Model
      *
      * @var array<int, string>
      */
-    public const REPLICATED_FIELDS = ['name', 'email', 'phone', 'whatsapp', 'address', 'type'];
+    public const REPLICATED_FIELDS = ['name', 'email', 'phone', 'whatsapp', 'address', 'type', 'meta_data'];
 
 
     // $customers = Contact::customers()->get();

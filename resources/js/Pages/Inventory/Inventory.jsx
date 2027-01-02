@@ -59,7 +59,7 @@ const columns = (handleRowClick) => [
     },
 ];
 
-const Inventory = ({ inventory_items, stores }) => {
+const Inventory = ({ inventory_items, stores, unitTypes = [] }) => {
     const [dataInventoryItems, setDataInventoryItems] = useState(inventory_items);
     const [inventoryItemModalOpen, setInventoryItemModalOpen] = useState(false);
     const [inventoryTransactionModalOpen, setInventoryTransactionModalOpen] = useState(false);
@@ -198,6 +198,7 @@ const Inventory = ({ inventory_items, stores }) => {
                 setOpen={setInventoryItemModalOpen}
                 inventory_item={selectedInventoryItem}
                 stores={stores}
+                unitTypes={unitTypes}
                 refreshInventoryItems={refreshInventoryItems}
             />
             <InventoryTransactionDialog

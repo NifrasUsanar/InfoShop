@@ -103,6 +103,7 @@ class DatabaseSeeder extends Seeder
         $this->call([
             ContactSeeder::class,   // Guest contact (ID=1)
             SettingSeeder::class,   // App settings
+            UnitTypeSeeder::class,  // Default product/inventory units
         ]);
 
         // ── Demo data ─────────────────────────────────────────────────────────

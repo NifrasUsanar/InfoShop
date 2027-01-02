@@ -719,7 +719,11 @@ export default function ViewDetailsDialog({
                                         payments.map((payment, index) => {
                                             const amount = Number(payment.amount);
                                             const isCredit =
+                                                payment.payment_method_behavior === "credit" ||
                                                 payment.payment_method === "Credit";
+                                            const methodLabel =
+                                                payment.payment_method_label ||
+                                                payment.payment_method;
                                             const refund = amount < 0;
                                             const canDelete =
                                                 !payment.parent_id && !isCredit;
@@ -741,8 +745,13 @@ export default function ViewDetailsDialog({
                                                         }}
                                                     >
                                                         {refund
-                                                            ? `${payment.payment_method} Refund`
-                                                            : payment.payment_method}
+                                                            ? `${methodLabel} Refund`
+                                                            : methodLabel}
+                                                        {payment.reference ? (
+                                                            <span className="ml-1 text-xs font-normal text-gray-500">
+                                                                ({payment.reference})
+                                                            </span>
+                                                        ) : null}
                                                     </TableCell>
                                                     <TableCell
                                                         align="right"

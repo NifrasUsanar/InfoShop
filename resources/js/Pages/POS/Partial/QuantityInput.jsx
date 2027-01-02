@@ -57,7 +57,7 @@ const QuantityInput = ({ cartItem }) => {
       <input
         type="number"
         className="input-box"
-        step='0.01'
+        step={Number(cartItem.unit_allow_decimal) === 1 ? '0.01' : '1'}
         value={inputValue}
         min={min}
         max={max}

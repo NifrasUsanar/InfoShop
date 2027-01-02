@@ -7,6 +7,7 @@ use Inertia\Inertia;
 use App\Models\Employee;
 use App\Models\User;
 use App\Models\Store;
+use App\Services\CustomFieldService;
 use App\Support\Sql;
 use Illuminate\Support\Facades\DB;
 
@@ -45,6 +46,8 @@ class EmployeeController extends Controller
 
     public function store(Request $request)
     {
+        $customFieldValues = CustomFieldService::validateRequest($request, 'employee');
+
         $employee = new Employee();
         $employee->name = $request->name;
         $employee->contact_number = $request->contact_number;
@@ -57,6 +60,9 @@ class EmployeeController extends Controller
         $employee->gender = $request->gender;
         $employee->store_id = $request->store_id;
         $employee->balance = 0;
+        $employee->meta_data = $customFieldValues !== null
+            ? CustomFieldService::mergeMetaData(null, $customFieldValues)
+            : null;
         $employee->save();
 
         return response()->json([
@@ -80,6 +86,8 @@ class EmployeeController extends Controller
             'store_id' => 'required|integer|exists:stores,id',
         ]);
 
+        $customFieldValues = CustomFieldService::validateRequest($request, 'employee');
+
         // Find the employee by ID
         $employee = Employee::findOrFail($id);
 
@@ -94,6 +102,13 @@ class EmployeeController extends Controller
         $employee->status = $request->status;
         $employee->gender = $request->gender;
         $employee->store_id = $request->store_id;
+
+        if ($customFieldValues !== null) {
+            $employee->meta_data = CustomFieldService::mergeMetaData(
+                $employee->meta_data,
+                $customFieldValues
+            );
+        }
 
         // Save the updated employee record
         $employee->save();

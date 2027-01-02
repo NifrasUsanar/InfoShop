@@ -20,6 +20,8 @@ use App\Http\Controllers\PurchaseController;
 use App\Http\Controllers\QuantityController;
 use App\Http\Controllers\TransactionController;
 use App\Http\Controllers\SettingController;
+use App\Http\Controllers\UnitTypeController;
+use App\Http\Controllers\StockTransferController;
 use App\Http\Controllers\ExpenseController;
 use App\Http\Controllers\UserController;
 use App\Http\Controllers\ReportController;
@@ -36,6 +38,8 @@ use App\Http\Controllers\SaleTemplateController;
 use App\Http\Controllers\BackupController;
 use App\Http\Controllers\DevDatabaseController;
 use App\Http\Controllers\ChargeController;
+use App\Http\Controllers\CustomFieldController;
+use App\Http\Controllers\PaymentMethodController;
 use App\Http\Controllers\ActivityLogController;
 use App\Http\Controllers\ShiftController;
 use App\Http\Controllers\HeldCartController;
@@ -193,6 +197,9 @@ Route::middleware(['auth'])->group(function () {
     // The charges the POS page can add to a sale.
     Route::get('/api/charges/active', [ChargeController::class, 'active'])->name('charges.active');
 
+    Route::get('/payment-methods', [PaymentMethodController::class, 'index'])->name('payment-methods.index');
+    Route::get('/custom-fields', [CustomFieldController::class, 'index'])->name('custom-fields.index');
+
     Route::get('/expenses', [ExpenseController::class, 'index'])->name('expenses.index');
 
     Route::get('/employees', [EmployeeController::class, 'index'])->name('employees.index');
@@ -231,6 +238,8 @@ Route::middleware(['auth'])->group(function () {
     // Maintenance Routes
     Route::get('/maintenance', [UpgradeController::class, 'showMaintenance'])->name('maintenance.index');
     Route::post('/upload-v2', [UpgradeController::class, 'handleUploadV2'])->name('maintenance.upload');
+    Route::get('/api/maintenance/update/check', [UpgradeController::class, 'checkUpdate'])->name('maintenance.update.check');
+    Route::post('/api/maintenance/update/install', [UpgradeController::class, 'installUpdate'])->name('maintenance.update.install');
 Route::get('/update', [UpgradeController::class, 'showUploadForm'])->name('upload.form');
     Route::post('/upload', [UpgradeController::class, 'handleUpload'])->name('upload.handle');
     
@@ -334,8 +343,23 @@ Route::get('/update', [UpgradeController::class, 'showUploadForm'])->name('uploa
         Route::post('/purchase/store', [PurchaseController::class, 'store'])->name('purchases.store');
         Route::delete('/purchases/{id}', [PurchaseController::class, 'destroy'])->name('purchases.destroy');
 
+        // Inter-store stock transfers
+        Route::get('/transfers/stock-search', [StockTransferController::class, 'stockSearch'])->name('transfers.stock-search');
+        Route::get('/transfers', [StockTransferController::class, 'index'])->name('transfers.index');
+        Route::get('/transfers/create', [StockTransferController::class, 'create'])->name('transfers.create');
+        Route::post('/transfers', [StockTransferController::class, 'store'])->name('transfers.store');
+        Route::get('/transfers/{stockTransfer}/edit', [StockTransferController::class, 'edit'])->name('transfers.edit');
+        Route::post('/transfers/{stockTransfer}', [StockTransferController::class, 'update'])->name('transfers.update');
+        Route::post('/transfers/{stockTransfer}/dispatch', [StockTransferController::class, 'dispatch'])->name('transfers.dispatch');
+        Route::post('/transfers/{stockTransfer}/receive', [StockTransferController::class, 'receive'])->name('transfers.receive');
+        Route::post('/transfers/{stockTransfer}/cancel', [StockTransferController::class, 'cancel'])->name('transfers.cancel');
+        Route::get('/transfers/{stockTransfer}', [StockTransferController::class, 'show'])->name('transfers.show');
+
         // Settings
         Route::post('/settings-update', [SettingController::class, 'update'])->name('settings.update');
+        Route::post('/settings/unit-types', [UnitTypeController::class, 'store'])->name('settings.unit-types.store');
+        Route::post('/settings/unit-types/{unitType}', [UnitTypeController::class, 'update'])->name('settings.unit-types.update');
+        Route::delete('/settings/unit-types/{unitType}', [UnitTypeController::class, 'destroy'])->name('settings.unit-types.destroy');
 Route::post('/settings/receipt-template', [SettingController::class, 'saveReceiptTemplate'])->name('settings.receipt-template');
         Route::post('/api/barcode-template/designer', [SettingController::class, 'saveBarcodeDesignerTemplate'])->name('barcode.template.designer.save');
         Route::post('/api/email-template/sale-receipt', [SettingController::class, 'saveSaleReceiptEmailTemplate'])->name('email.template.sale-receipt.save');
@@ -349,6 +373,16 @@ Route::post('/settings/receipt-template', [SettingController::class, 'saveReceip
         Route::post('/charges', [ChargeController::class, 'store'])->name('charges.store');
         Route::put('/charges/{charge}', [ChargeController::class, 'update'])->name('charges.update');
         Route::delete('/charges/{charge}', [ChargeController::class, 'destroy'])->name('charges.destroy');
+
+        // Payment methods
+        Route::post('/payment-methods', [PaymentMethodController::class, 'store'])->name('payment-methods.store');
+        Route::put('/payment-methods/{paymentMethod}', [PaymentMethodController::class, 'update'])->name('payment-methods.update');
+        Route::delete('/payment-methods/{paymentMethod}', [PaymentMethodController::class, 'destroy'])->name('payment-methods.destroy');
+
+        // Custom fields
+        Route::post('/custom-fields', [CustomFieldController::class, 'store'])->name('custom-fields.store');
+        Route::put('/custom-fields/{customField}', [CustomFieldController::class, 'update'])->name('custom-fields.update');
+        Route::delete('/custom-fields/{customField}', [CustomFieldController::class, 'destroy'])->name('custom-fields.destroy');
 
         // Expenses
         Route::post('/expense', [ExpenseController::class, 'store'])->name('expenses.store');

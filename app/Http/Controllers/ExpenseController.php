@@ -6,6 +6,7 @@ use Illuminate\Http\Request;
 use Inertia\Inertia;
 use App\Models\Expense;
 use App\Models\Store;
+use App\Services\CustomFieldService;
 use App\Support\Sql;
 use Illuminate\Support\Facades\DB;
 
@@ -41,12 +42,17 @@ class ExpenseController extends Controller
     }
 
     public function store(Request $request){
+        $customFieldValues = CustomFieldService::validateRequest($request, 'expense');
+
         $expense = new Expense();
         $expense->description = $request->description;
         $expense->amount = $request->amount;
         $expense->expense_date = $request->expense_date;
         $expense->store_id = $request->store_id;
         $expense->source = $request->source;
+        $expense->meta_data = $customFieldValues !== null
+            ? CustomFieldService::mergeMetaData(null, $customFieldValues)
+            : null;
         $expense->save();
 
         return response()->json([

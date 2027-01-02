@@ -18,7 +18,11 @@ class Expense extends Model
     use Userstamps;
     use LogsActivity;
 
-    protected $fillable = ['description', 'amount', 'expense_date', 'store_id', 'source'];
+    protected $fillable = ['description', 'amount', 'expense_date', 'store_id', 'source', 'meta_data'];
+
+    protected $casts = [
+        'meta_data' => 'array',
+    ];
 
     protected static function booted()
     {

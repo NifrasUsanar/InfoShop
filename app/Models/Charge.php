@@ -21,12 +21,18 @@ class Charge extends Model
 
     protected $casts = [
         'is_active' => 'boolean',
+        'is_default' => 'boolean',
         'rate_value' => 'decimal:2',
     ];
 
     public function saleItems()
     {
         return $this->hasMany(SaleItem::class, 'charge_id');
+    }
+
+    public function saleAdjustments()
+    {
+        return $this->hasMany(SaleAdjustment::class, 'charge_id');
     }
 
     public function scopeActive($query)

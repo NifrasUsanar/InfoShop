@@ -23,8 +23,9 @@ import DataGridContainer from "@/Components/DataGridContainer";
 import ViewDetailsDialog from "@/Components/ViewDetailsDialog";
 import DateRangeFilter from "@/Components/ui/DateRangeFilter";
 import FilterDialog from "@/Components/FilterDialog";
+import { paymentMethodBehavior, paymentMethodLabel } from "@/lib/paymentMethods";
 
-const columns = (handleRowClick, formatCurrency) => [
+const columns = (handleRowClick, formatCurrency, paymentMethods = []) => [
     {
         field: "id", headerName: "ID", width: 80,
         renderCell: (params) => {
@@ -67,7 +68,18 @@ const columns = (handleRowClick, formatCurrency) => [
             );
         },
     },
-    { field: "payment_method", headerName: "Payment Method", width: 150 },
+    {
+        field: "payment_method",
+        headerName: "Payment Method",
+        width: 180,
+        renderCell: (params) => {
+            const label =
+                params.row.payment_method_label ||
+                paymentMethodLabel(params.value, paymentMethods);
+            const reference = params.row.reference ? ` · ${params.row.reference}` : "";
+            return `${label}${reference}`;
+        },
+    },
     { field: "note", headerName: "Note", width: 100 },
     {
         field: "amount", headerName: "Total Amount", width: 120, align: 'right', headerAlign: 'right',
@@ -83,7 +95,18 @@ const columns = (handleRowClick, formatCurrency) => [
             // Format the date to 'YYYY-MM-DD'
             return (
                 <>
-                    <IconButton disabled={params.row.payment_method === 'Credit' || params.row.parent_id !== null} color="error" onClick={() => handleRowClick('delete', params.row.id)}>
+                    <IconButton
+                        disabled={
+                            (params.row.payment_method_behavior ||
+                                paymentMethodBehavior(
+                                    params.row.payment_method,
+                                    paymentMethods
+                                )) === 'credit' ||
+                            params.row.parent_id !== null
+                        }
+                        color="error"
+                        onClick={() => handleRowClick('delete', params.row.id)}
+                    >
                         <IconTrash size={19} stroke={1.8} />
                     </IconButton>
                 </>
@@ -92,7 +115,7 @@ const columns = (handleRowClick, formatCurrency) => [
     },
 ];
 
-export default function Payment({ payments, transactionType, contacts, selected_contact }) {
+export default function Payment({ payments, transactionType, contacts, selected_contact, payment_methods = [] }) {
     const formatCurrency = useCurrencyFormatter();
     const [dataPayments, setDataPayments] = useState(payments);
     const [paymentSelect, setPaymentSelect] = useState(transactionType);
@@ -259,7 +282,7 @@ export default function Payment({ payments, transactionType, contacts, selected_
                         {searchTerms.payment_method !== "All" && (
                             <Chip
                                 size="small"
-                                label={`Method: ${searchTerms.payment_method}`}
+                                label={`Method: ${paymentMethodLabel(searchTerms.payment_method, payment_methods)}`}
                                 onDelete={() =>
                                     setSearchTerms((prev) => ({
                                         ...prev,
@@ -336,12 +359,18 @@ export default function Payment({ payments, transactionType, contacts, selected_
                                 fullWidth
                             >
                                 <MenuItem value={"All"}>All</MenuItem>
-                                <MenuItem value={"Cash"}>Cash</MenuItem>
-                                <MenuItem value={"Card"}>Card</MenuItem>
-                                <MenuItem value={"Credit"}>Credit</MenuItem>
-                                <MenuItem value={"Cheque"}>Cheque</MenuItem>
-                                <MenuItem value={"Account Balance"}>Account Balance</MenuItem>
-                                <MenuItem value={"Account"}>Account</MenuItem>
+                                {payment_methods.map((method) => (
+                                    <MenuItem key={method.key} value={method.key}>
+                                        {method.name}
+                                    </MenuItem>
+                                ))}
+                                {payment_methods.length === 0 && (
+                                    <>
+                                        <MenuItem value={"Cash"}>Cash</MenuItem>
+                                        <MenuItem value={"Card"}>Card</MenuItem>
+                                        <MenuItem value={"Cheque"}>Cheque</MenuItem>
+                                    </>
+                                )}
                             </TextField>
                         </Grid>
 
@@ -366,7 +395,7 @@ export default function Payment({ payments, transactionType, contacts, selected_
             <DataGridContainer reserveBottom={80}>
                 <DataGrid
                     rows={dataPayments?.data}
-                    columns={columns(handleRowClick, formatCurrency)}
+                    columns={columns(handleRowClick, formatCurrency, payment_methods)}
                     hideFooter
                 />
             </DataGridContainer>

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use App\Models\Setting;
+use App\Models\UnitType;
 use App\Services\InvoiceNumberService;
 use Illuminate\Support\Facades\File;
 
@@ -22,6 +23,7 @@ class SettingController extends Controller
         // Render the 'Settings' component with data
         return Inertia::render('Settings/Settings', [
             'settings' => $settingArray,
+            'unitTypes' => UnitType::ordered()->get(),
             'pageLabel' => 'Settings',
         ]);
     }
@@ -637,7 +639,7 @@ class SettingController extends Controller
         }
 
         return [
-            'version' => 1,
+            'version' => max(1, min(99, (int) ($template['version'] ?? 1))),
             'page' => $cleanPage,
             'elements' => $cleanElements,
         ];

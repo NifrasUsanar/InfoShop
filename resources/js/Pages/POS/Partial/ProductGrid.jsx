@@ -42,9 +42,10 @@ export default function ProductGrid({
     onViewModeChange,
     showBottomBar = true,
     drawerWidth,
+    embedded = false,
 }) {
     return (
-        <Grid container spacing={1} sx={{ mb: 8 }}>
+        <Grid container spacing={1} sx={{ mb: embedded ? 0 : 8 }}>
             <SaleTemplateItem templates={templates} setTemplates={setTemplates} />
 
             {/* Breadcrumb Navigation */}
@@ -122,15 +123,22 @@ export default function ProductGrid({
                     )}
 
                     {/* Display products */}
-                    {dataProducts?.map((product) => (
-                        <Grid
-                            key={product.id + product.batch_number}
-                            size={{ xs: 6, sm: 6, md: 2 }}
-                            sx={{ cursor: "pointer", }}
+                    <Grid size={12}>
+                        <Box
+                            sx={{
+                                display: 'grid',
+                                gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))',
+                                gap: 1,
+                            }}
                         >
-                            <ProductItem product={product}></ProductItem>
-                        </Grid>
-                    ))}
+                            {dataProducts?.map((product) => (
+                                <ProductItem
+                                    key={`${product.id}-${product.batch_id ?? product.batch_number}`}
+                                    product={product}
+                                />
+                            ))}
+                        </Box>
+                    </Grid>
                 </>
             )}
 

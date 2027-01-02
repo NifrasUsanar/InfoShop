@@ -41,10 +41,12 @@ class Employee extends Model
         'gender',
         'balance',
         'created_by',
-        'store_id'
+        'store_id',
+        'meta_data'
     ];
 
     protected $casts = [
         'joined_at' => 'date',
+        'meta_data' => 'array',
     ];
 }

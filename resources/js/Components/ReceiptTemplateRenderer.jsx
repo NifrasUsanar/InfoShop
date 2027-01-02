@@ -1,6 +1,7 @@
 import React from "react";
 import { Box } from "@mui/material";
 import { useCurrencyFormatter } from "@/lib/currencyFormatter";
+import { chargeRateSuffix } from "@/lib/charges";
 import { resolveReceiptBinding } from "@/lib/receiptTemplate";
 import {
     FIELD_LABELS,
@@ -415,11 +416,19 @@ function SummaryRows({ element, data, formatCurrency, prefix = "" }) {
     );
 }
 
-function TextValue({ element, data, page }) {
-    const value =
+function TextValue({ element, data, page, formatCurrency }) {
+    let value =
         element.binding && element.binding !== "custom"
             ? resolveReceiptBinding(element.binding, data)
             : element.text ?? "";
+
+    if (element.binding === "total_discount_message") {
+        const totalDiscount = Number(data?.total_discount ?? 0);
+        value =
+            totalDiscount > 0
+                ? `You saved ${formatCurrency(totalDiscount)} on this bill!`
+                : "";
+    }
 
     if (
         ["receipt_note", "receipt_note2"].includes(element.binding) &&
@@ -489,6 +498,7 @@ function BlockContent({ element, data, formatCurrency, page }) {
                     }}
                     data={data}
                     page={page}
+                    formatCurrency={formatCurrency}
                 />
             );
 
@@ -629,10 +639,8 @@ function BlockContent({ element, data, formatCurrency, page }) {
                             }}
                         >
                             <span>
-                                {charge.description}{" "}
-                                {charge.rate_type === "percentage"
-                                    ? `(${charge.rate_value}%)`
-                                    : ""}
+                                {charge.description}
+                                {chargeRateSuffix(charge, { fixed: null })}
                             </span>
                             <span>
                                 {formatCurrency(charge.amount ?? 0, false)}
@@ -669,10 +677,24 @@ function BlockContent({ element, data, formatCurrency, page }) {
             return <Box sx={{ height: `${style.height ?? 10}px` }} />;
 
         case "text":
-            return <TextValue element={element} data={data} page={page} />;
+            return (
+                <TextValue
+                    element={element}
+                    data={data}
+                    page={page}
+                    formatCurrency={formatCurrency}
+                />
+            );
 
         case "box":
-            return <TextValue element={element} data={data} page={page} />;
+            return (
+                <TextValue
+                    element={element}
+                    data={data}
+                    page={page}
+                    formatCurrency={formatCurrency}
+                />
+            );
 
         default:
             return null;

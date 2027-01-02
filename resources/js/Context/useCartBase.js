@@ -17,9 +17,10 @@ const cartReducer = (state, action) => {
             );
 
       if (existingProductIndex !== -1) {
-        // Item found, so just increase its quantity
+        // Item found, so add the quantity being added (scan, tile tap or snapshot).
         cart[existingProductIndex].quantity =
-          parseFloat(cart[existingProductIndex].quantity) + 1;
+          parseFloat(cart[existingProductIndex].quantity) +
+          parseFloat(action.payload.quantity ?? 1);
       } else {
         const productToAdd = { ...action.payload, quantity: action.payload.quantity };
         cart.push(productToAdd);
@@ -93,6 +94,32 @@ const cartReducer = (state, action) => {
   }
 };
 
+// Works out what the cart line will look like right after adding a product.
+// Repeatable products merge into the existing line; reload and custom lines
+// always get a new row.
+export const previewCartAddition = (cart = [], product = {}, quantity = 1) => {
+  const addedQuantity = Number(quantity ?? 1);
+  const repeatable = !['reload', 'custom'].includes(product.product_type);
+  const existingIndex = repeatable
+    ? cart.findIndex(
+        (item) =>
+          item.id === product.id &&
+          item.batch_number === product.batch_number
+      )
+    : -1;
+  const existingItem = existingIndex !== -1 ? cart[existingIndex] : null;
+
+  return {
+    existingItem,
+    existingIndex,
+    addedQuantity,
+    newQuantity: existingItem
+      ? Number(existingItem.quantity) + addedQuantity
+      : addedQuantity,
+    cartIndex: existingItem ? existingIndex : cart.length,
+  };
+};
+
 // Custom hook for cart logic, common for both sales and purchase contexts
 // State key can be both purchase_cart or sales_cart
 const useCartBase = (initialStateKey) => {
@@ -130,6 +157,8 @@ const useCartBase = (initialStateKey) => {
       note: meta.note ?? null,
       label: meta.label ?? null,
       deposit: meta.deposit ?? 0,
+      discount: meta.discount ?? 0,
+      charges: meta.charges ?? [],
       expires_in_hours: meta.expires_in_hours ?? null,
       items: cartState,
     });

@@ -21,22 +21,15 @@ const initialInventoryItemFormState = {
     name: '',
     alert_quantity: 1,
     store_id: 1,
-    cost:0,
-    unit_type:'PC',
+    cost: 0,
+    unit_type_id: '',
 };
-
-const unit_types = [
-    { value: 'PC', label: 'Piece' },
-    { value: 'kg', label: 'Kilogram' },
-    { value: 'Box', label: 'Box' },
-    { value: 'l', label: 'Liter' },
-    { value: 'ml', label: 'Milliliter' },
-]
 
 export default function InventoryItemDialog({
     open,
     setOpen,
     stores,
+    unitTypes = [],
     refreshInventoryItems,
     inventory_item,
 }) {
@@ -57,11 +50,26 @@ export default function InventoryItemDialog({
 
     useEffect(() => {
         if (inventory_item) {
-            setInventoryItemsForm(inventory_item);
+            const matchedUnit =
+                unitTypes.find((unit) => unit.id === inventory_item.unit_type_id) ||
+                unitTypes.find(
+                    (unit) =>
+                        String(unit.code || '').toLowerCase() ===
+                        String(inventory_item.unit_type || '').toLowerCase()
+                );
+            setInventoryItemsForm({
+                ...inventory_item,
+                unit_type_id: matchedUnit?.id ?? inventory_item.unit_type_id ?? '',
+            });
         } else {
-            setInventoryItemsForm(initialInventoryItemFormState);
+            const defaultUnit =
+                unitTypes.find((unit) => unit.code === 'PC') || unitTypes[0];
+            setInventoryItemsForm({
+                ...initialInventoryItemFormState,
+                unit_type_id: defaultUnit?.id ?? '',
+            });
         }
-    }, [inventory_item])
+    }, [inventory_item, unitTypes])
     
 
     const handleSubmit = (event) => {
@@ -166,8 +174,8 @@ export default function InventoryItemDialog({
                                 variant="outlined"
                                 select
                                 label={"Unit Type"}
-                                name="unit_type"
-                                value={inventoryItemsForm.unit_type}
+                                name="unit_type_id"
+                                value={inventoryItemsForm.unit_type_id ?? ''}
                                 onChange={handleFieldChange}
                                 required
                                 slotProps={{
@@ -176,11 +184,17 @@ export default function InventoryItemDialog({
                                     },
                                 }}
                             >
-                                {unit_types.map((option) => (
-                                    <MenuItem key={option.value} value={option.value}>
-                                        {option.label}
-                                    </MenuItem>
-                                ))}
+                                {unitTypes
+                                    .filter(
+                                        (unit) =>
+                                            unit.is_active ||
+                                            String(unit.id) === String(inventoryItemsForm.unit_type_id)
+                                    )
+                                    .map((unit) => (
+                                        <MenuItem key={unit.id} value={unit.id}>
+                                            {unit.name} ({unit.code})
+                                        </MenuItem>
+                                    ))}
                             </TextField>
                         </Grid>
                         <Grid size={{ xs: 12, sm: !inventory_item ? 3 : 4 }}>

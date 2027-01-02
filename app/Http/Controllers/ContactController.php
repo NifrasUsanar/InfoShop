@@ -7,6 +7,7 @@ use App\Models\Contact;
 use App\Models\Setting;
 use App\Models\Store;
 use Illuminate\Database\Eloquent\Builder;
+use App\Services\CustomFieldService;
 use App\Services\Pos\ContactPush;
 use App\Support\Sql;
 
@@ -18,7 +19,7 @@ class ContactController extends Controller
     public function getContacts($type, $filters){
         $perPage = $filters['per_page'] ?? 100;
         $results = $this->contactsQuery($type, $filters)
-            ->select('id', 'name','phone','email','address', 'balance','loyalty_points','created_at','type', 'whatsapp')
+            ->select('id', 'name','phone','email','address', 'balance','loyalty_points','created_at','type', 'whatsapp', 'meta_data')
             ->paginate($perPage);
         $results->appends($filters);
         return $results;
@@ -96,6 +97,12 @@ class ContactController extends Controller
             ['balance' => 0] // Append 'balance' manually with a default value of 0
         );
 
+        $customFieldValues = CustomFieldService::validateRequest($request, $data['type']);
+
+        if ($customFieldValues !== null) {
+            $data['meta_data'] = CustomFieldService::mergeMetaData(null, $customFieldValues);
+        }
+
         // A counter creates its own customers while the master cannot be reached.
         // Such a contact keeps an id of its own - the ids of the master stay
         // the master's - and a sync id, so the master can recognise it. The
@@ -122,14 +129,25 @@ class ContactController extends Controller
         $contact = Contact::findOrFail($id);
 
         // Validate and update the contact in one step
-        $contact->update($request->validate([
+        $validated = $request->validate([
             'name' => 'required|string|max:255',
             'email' => 'nullable|email|max:255',
             'phone' => 'nullable|string|max:15',
             'whatsapp' => 'nullable|string|max:15',
             'address' => 'nullable|string|max:255',
             'type' => 'required|string|in:customer,vendor',
-        ]));
+        ]);
+
+        $customFieldValues = CustomFieldService::validateRequest($request, $validated['type']);
+
+        if ($customFieldValues !== null) {
+            $validated['meta_data'] = CustomFieldService::mergeMetaData(
+                $contact->meta_data,
+                $customFieldValues
+            );
+        }
+
+        $contact->update($validated);
 
         // The change goes to the master at once: the shop should not have to
         // wait for the next round to see a customer it has just changed.

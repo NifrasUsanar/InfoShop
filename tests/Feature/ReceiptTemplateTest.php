@@ -106,6 +106,43 @@ class ReceiptTemplateTest extends TestCase
         $this->assertSame(4, (int) $decoded['elements'][0]['style']['border_radius']);
     }
 
+    public function test_receipt_template_keeps_its_version_and_savings_binding(): void
+    {
+        $store = Store::create([
+            'name' => 'Main Store',
+            'address' => 'Somewhere',
+            'contact_number' => '0000',
+            'sale_prefix' => 'MS',
+            'current_sale_number' => 0,
+        ]);
+
+        $admin = User::factory()->create([
+            'user_name' => 'admin'.uniqid(),
+            'user_role' => 'admin',
+            'store_id' => $store->id,
+        ]);
+
+        $this->actingAs($admin)
+            ->postJson('/settings/receipt-template', [
+                'template' => [
+                    'version' => 2,
+                    'page' => ['width_mm' => 80],
+                    'elements' => [
+                        [
+                            'id' => 'savings-message',
+                            'type' => 'text',
+                            'binding' => 'total_discount_message',
+                            'text' => 'You saved Rs. 200.00 on this bill!',
+                            'style' => ['align' => 'center'],
+                        ],
+                    ],
+                ],
+            ])
+            ->assertOk()
+            ->assertJsonPath('template.version', 2)
+            ->assertJsonPath('template.elements.0.binding', 'total_discount_message');
+    }
+
     public function test_a_malformed_receipt_template_is_refused(): void
     {
         $store = Store::create([

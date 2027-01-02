@@ -44,7 +44,11 @@ export default function HeldItemsModal({ modalOpen, setModalOpen }) {
     const handleLoadHeldCart = async (cart) => {
         try {
             const response = await axios.post(`/pos/held-carts/${cart.id}/resume`);
-            setHeldCartToCart(response.data?.items ?? []);
+            setHeldCartToCart({
+                items: response.data?.items ?? [],
+                charges: response.data?.charges ?? [],
+                discount: response.data?.discount ?? 0,
+            });
             await retrieveHeldCarts();
             handleClose();
         } catch (err) {

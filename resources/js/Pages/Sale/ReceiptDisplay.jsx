@@ -27,11 +27,13 @@ import Barcode from "./Barcode";
 import { snapdom } from '@zumer/snapdom';
 import { Download } from "lucide-react";
 import { useCurrencyFormatter } from "../../lib/currencyFormatter";
+import { chargeRateSuffix } from "../../lib/charges";
 import { copyToClipboard } from "../../lib/clipboard";
 
 export function ReceiptDisplay({ 
     sale, 
     salesItems, 
+    adjustments = [],
     settings, 
     user_name, 
     credit_sale = false,
@@ -192,9 +194,19 @@ export function ReceiptDisplay({
         );
     }
 
-    const productItems = salesItems.filter(item => !item.charge_id);
-    const chargeItems = salesItems.filter(item => item.charge_id);
-    const itemDiscount = productItems.reduce((acc, item) => acc + item.discount * item.quantity, 0);
+    const productItems = (salesItems || []).filter(item => !item.charge_id && item.item_type !== 'charge');
+    const chargeItems = Array.isArray(adjustments) ? adjustments : [];
+    const itemDiscount = productItems.reduce(
+        (acc, item) =>
+            acc +
+            Number(item.discount ?? 0) * Number(item.quantity ?? 0) +
+            Number(item.flat_discount ?? 0),
+        0
+    );
+    const totalDiscount =
+        itemDiscount +
+        parseFloat(sale.discount || 0) +
+        parseFloat(sale.loyalty_discount || 0);
     const productLineTotal = productItems.reduce((acc, item) => {
         const lineTotal = (Number(item.quantity) * (item.unit_price - item.discount)) - Number(item.flat_discount);
         return acc + lineTotal;
@@ -648,7 +660,7 @@ export function ReceiptDisplay({
                                                             sx={styles.itemsCellsTyp}
                                                             color="black"
                                                         >
-                                                            {charge.description} {charge.rate_type === 'percentage' ? `(${charge.rate_value}%)` : '(Fixed)'}
+                                                            {charge.name || charge.description || 'Charge'}{chargeRateSuffix(charge)}
                                                         </Typography>
                                                     </TableCell>
                                                     <TableCell
@@ -660,7 +672,7 @@ export function ReceiptDisplay({
                                                             sx={styles.itemsCellsTyp}
                                                             color="black"
                                                         >
-                                                            {formatCurrency(charge.unit_price)}
+                                                            {formatCurrency(charge.amount ?? 0)}
                                                         </Typography>
                                                     </TableCell>
                                                 </TableRow>
@@ -853,6 +865,28 @@ export function ReceiptDisplay({
                                 </TableBody>
                             </Table>
                         </TableContainer>
+
+                        {totalDiscount > 0 && (
+                            <Box
+                                sx={{
+                                    border: "3px solid black",
+                                    px: 2.5,
+                                    py: 1.5,
+                                    mt: 1.5,
+                                    mb: 0.5,
+                                    textAlign: "center",
+                                    color: "black",
+                                }}
+                            >
+                                <Typography
+                                    align="center"
+                                    sx={styles.receiptSummaryTyp}
+                                    color="black"
+                                >
+                                    You saved {formatCurrency(totalDiscount)} on this bill!
+                                </Typography>
+                            </Box>
+                        )}
 
                         <Divider
                             sx={{

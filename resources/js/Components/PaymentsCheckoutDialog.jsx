@@ -34,6 +34,15 @@ import React, { useState, useEffect, useContext, useMemo } from 'react';
 import { useCurrencyFormatter, toNumeric } from "@/lib/currencyFormatter";
 import { useCurrencyStore } from "@/stores/currencyStore";
 import LoyaltyRedeemField from "@/Components/LoyaltyRedeemField";
+import CustomFields, {
+    customFieldValues,
+    useCustomFields,
+} from "@/Components/CustomFields";
+import {
+    findPaymentMethod,
+    paymentMethodIcon,
+    paymentMethodLabel,
+} from "@/lib/paymentMethods";
 
 export default function PaymentsCheckoutDialog({
     useCart,
@@ -50,6 +59,26 @@ export default function PaymentsCheckoutDialog({
     const return_sale_id = usePage().props.sale_id;
     const edit_sale = usePage().props.edit_sale;
     const edit_sale_id = usePage().props.sale_id;
+    const sale_data = usePage().props.sale_data;
+    const allPaymentMethods = usePage().props.paymentMethods ?? [];
+    const customFieldEntity = is_sale ? "sale" : "purchase";
+    const entityCustomFields = useCustomFields(customFieldEntity);
+    const walkInCustomer = Number(selectedContact?.id) === 1;
+
+    const posMethods = useMemo(
+        () =>
+            allPaymentMethods.filter((method) => {
+                if (!method.is_active || !method.show_in_pos) return false;
+                if (
+                    walkInCustomer &&
+                    ["credit", "account"].includes(method.behavior)
+                ) {
+                    return false;
+                }
+                return true;
+            }),
+        [allPaymentMethods, walkInCustomer]
+    );
 
     const [loading, setLoading] = useState(false);
 
@@ -61,14 +90,20 @@ export default function PaymentsCheckoutDialog({
     const loyaltySettings = usePage().props.loyalty ?? { enabled: false };
     const [amount, setAmount] = useState((finalTotal - discount))
     const [payments, setPayments] = useState([])
+    const [reference, setReference] = useState("")
+    const [referenceError, setReferenceError] = useState("")
     const [amountReceived, setAmountReceived] = useState(0)
     const [recalculatedCharges, setRecalculatedCharges] = useState(totalChargeAmount)
     const [loyaltyPointsRedeemed, setLoyaltyPointsRedeemed] = useState(0)
     const [loyaltyDiscount, setLoyaltyDiscount] = useState(0)
 
-    // Calculate reactive final total with bill discount, charges and loyalty redemption
+    const isRefund = return_sale || cartTotal < 0;
+
+    // Calculate reactive final total with bill discount, charges and loyalty redemption.
+    // A return keeps its negative total so the refund amount and action stay usable.
     const payableBeforeLoyalty = (cartTotal - discount) + recalculatedCharges;
-    const reactiveFinalTotal = Math.max(0, payableBeforeLoyalty - loyaltyDiscount);
+    const rawFinalTotal = payableBeforeLoyalty - loyaltyDiscount;
+    const reactiveFinalTotal = isRefund ? rawFinalTotal : Math.max(0, rawFinalTotal);
     const loyaltyEligible = is_sale && !return_sale && !edit_sale && cartTotal > 0;
     const loyaltyMin = Number(loyaltySettings?.min_points_for_redeem || 0);
     const loyaltyValid = loyaltyPointsRedeemed === 0 || loyaltyPointsRedeemed >= loyaltyMin;
@@ -82,7 +117,8 @@ export default function PaymentsCheckoutDialog({
     useEffect(() => {
         const initialCharges = calculateChargesWithDiscount(discount);
         setRecalculatedCharges(initialCharges);
-        setAmount(Math.max(0, (cartTotal - discount) + initialCharges - loyaltyDiscount));
+        const nextTotal = (cartTotal - discount) + initialCharges - loyaltyDiscount;
+        setAmount(isRefund ? nextTotal : Math.max(0, nextTotal));
     }, [charges, cartTotal, discount, loyaltyDiscount]);
 
     const [anchorEl, setAnchorEl] = React.useState(null);
@@ -107,6 +143,8 @@ export default function PaymentsCheckoutDialog({
     const handleClose = () => {
         setPayments([])
         setAmountReceived(0)
+        setReference("")
+        setReferenceError("")
         setContextDiscount(0)
         setLoyaltyPointsRedeemed(0)
         setLoyaltyDiscount(0)
@@ -122,7 +160,8 @@ export default function PaymentsCheckoutDialog({
     }, [open])
 
     useEffect(() => {
-        const initialAmount = Math.max(0, (cartTotal - discount) + recalculatedCharges - loyaltyDiscount);
+        const nextTotal = (cartTotal - discount) + recalculatedCharges - loyaltyDiscount;
+        const initialAmount = isRefund ? nextTotal : Math.max(0, nextTotal);
         setAmount(initialAmount);
         setAmountReceived(payments.reduce((sum, payment) => sum + payment.amount, 0));
     }, [])
@@ -207,10 +246,14 @@ export default function PaymentsCheckoutDialog({
                 setOpen(false)
             })
             .catch((error) => {
-                const errorMessages = JSON.stringify(error.response, Object.getOwnPropertyNames(error));
+                const message =
+                    error?.response?.data?.error ||
+                    error?.response?.data?.message ||
+                    JSON.stringify(error?.response?.data || {}) ||
+                    "Checkout failed.";
                 Swal.fire({
                     title: "Failed!",
-                    text: errorMessages,
+                    text: message,
                     icon: "error",
                     showConfirmButton: true,
                 });
@@ -221,17 +264,35 @@ export default function PaymentsCheckoutDialog({
     };
 
     // Function to handle the addition of a payment
-    const addPayment = (paymentMethod) => {
+    const addPayment = (method) => {
+        if (!method) return;
+
+        const trimmedReference = reference.trim();
+
+        if (method.requires_reference && trimmedReference === "") {
+            setReferenceError(
+                `${method.reference_label || "Reference"} is required for ${method.name}.`
+            );
+            return;
+        }
+
         const netTotal = reactiveFinalTotal;
         const balance = amountReceived + parseFloat(amount)
         if (netTotal < balance) {
             alert('Payment cannot be exceeded the total amount')
         }
         else if (amount) {
-            const newPayment = { payment_method: paymentMethod, amount: parseFloat(amount) };
+            const newPayment = {
+                payment_method: method.key,
+                payment_method_name: method.name,
+                amount: parseFloat(amount),
+                reference: trimmedReference || undefined,
+            };
             setPayments([...payments, newPayment]);
             const newBalance = netTotal - balance;
             setAmount(newBalance > 0 ? newBalance : 0);
+            setReference("");
+            setReferenceError("");
         }
         handlePaymentClose()
     };
@@ -412,6 +473,22 @@ export default function PaymentsCheckoutDialog({
                             }}
                         />
 
+                        <TextField
+                            fullWidth
+                            size="small"
+                            name="payment_reference"
+                            label="Reference (optional)"
+                            placeholder="Cheque no., card ref, transaction ID…"
+                            value={reference}
+                            onChange={(event) => {
+                                setReference(event.target.value);
+                                if (referenceError) setReferenceError("");
+                            }}
+                            error={Boolean(referenceError)}
+                            helperText={referenceError}
+                            sx={{ mt: 1.5 }}
+                        />
+
                         <Box
                             sx={{
                                 display: "grid",
@@ -423,42 +500,42 @@ export default function PaymentsCheckoutDialog({
                                 mt: 1.5,
                             }}
                         >
-                            <Button
-                                fullWidth
-                                variant="contained"
-                                startIcon={<IconCash size={18} stroke={1.8} />}
-                                onClick={() => addPayment("Cash")}
-                                color="success"
-                            >
-                                CASH
-                            </Button>
-                            {selectedContact?.id !== 1 && (
-                                <Button
-                                    fullWidth
-                                    variant="contained"
-                                    startIcon={<IconCirclePause size={18} stroke={1.8} />}
-                                    onClick={() => addPayment("Credit")}
-                                    color="error"
+                            {posMethods.map((method) => {
+                                const Icon = paymentMethodIcon(method, posMethods);
+                                const color =
+                                    method.color ||
+                                    (method.behavior === "cash"
+                                        ? "#2e7d32"
+                                        : method.behavior === "credit"
+                                          ? "#c62828"
+                                          : "#1565c0");
+
+                                return (
+                                    <Button
+                                        key={method.key}
+                                        fullWidth
+                                        variant="contained"
+                                        startIcon={<Icon size={18} stroke={1.8} />}
+                                        onClick={() => addPayment(method)}
+                                        sx={{
+                                            bgcolor: color,
+                                            color: "#fff",
+                                            "&:hover": { bgcolor: color, filter: "brightness(0.92)" },
+                                        }}
+                                    >
+                                        {method.name.toUpperCase()}
+                                    </Button>
+                                );
+                            })}
+                            {posMethods.length === 0 && (
+                                <Typography
+                                    variant="body2"
+                                    color="text.secondary"
+                                    sx={{ gridColumn: "1 / -1" }}
                                 >
-                                    CREDIT
-                                </Button>
+                                    No payment methods are enabled for the POS.
+                                </Typography>
                             )}
-                            <Button
-                                fullWidth
-                                variant="contained"
-                                startIcon={<IconCreditCard size={18} stroke={1.8} />}
-                                onClick={() => addPayment("Cheque")}
-                            >
-                                CHEQUE
-                            </Button>
-                            <Button
-                                fullWidth
-                                variant="contained"
-                                startIcon={<IconCreditCard size={18} stroke={1.8} />}
-                                onClick={() => addPayment("Card")}
-                            >
-                                CARD
-                            </Button>
                         </Box>
                     </Box>
 
@@ -466,29 +543,52 @@ export default function PaymentsCheckoutDialog({
 
                     <Table sx={{ width: '100%', bgcolor: 'background.paper' }}>
                         <TableBody>
-                            {payments.map((payment, index) => (
-                                <TableRow key={index}>
-                                    {/* Display Payment Method Icon */}
-                                    <TableCell sx={{ padding: '5px 16px' }}>
-                                        {payment.payment_method === 'Cash' && <IconCash size={18} stroke={1.8} />}
-                                        {payment.payment_method === 'Cheque' && <IconCreditCard size={18} stroke={1.8} />}
-                                        {payment.payment_method === 'Credit' && <IconCirclePause size={18} stroke={1.8} />}
-                                        <span className="ml-2"><strong>{payment.payment_method}</strong></span>
-                                    </TableCell>
+                            {payments.map((payment, index) => {
+                                const method = findPaymentMethod(
+                                    payment.payment_method,
+                                    allPaymentMethods
+                                );
+                                const Icon = paymentMethodIcon(
+                                    method || payment.payment_method,
+                                    allPaymentMethods
+                                );
+                                const label =
+                                    payment.payment_method_name ||
+                                    method?.name ||
+                                    paymentMethodLabel(
+                                        payment.payment_method,
+                                        allPaymentMethods
+                                    );
 
-                                    {/* Display Payment Amount */}
-                                    <TableCell align="right">
-                                        <strong>{formatCurrency(payment.amount)}</strong>
-                                    </TableCell>
+                                return (
+                                    <TableRow key={index}>
+                                        {/* Display Payment Method Icon */}
+                                        <TableCell sx={{ padding: '5px 16px' }}>
+                                            <Icon size={18} stroke={1.8} />
+                                            <span className="ml-2">
+                                                <strong>{label}</strong>
+                                                {payment.reference ? (
+                                                    <span className="ml-2 text-xs text-gray-500">
+                                                        ({payment.reference})
+                                                    </span>
+                                                ) : null}
+                                            </span>
+                                        </TableCell>
 
-                                    {/* Action Button to delete payment */}
-                                    <TableCell align="center">
-                                        <IconButton edge="end" color="error" onClick={() => deletePayment(index)}>
-                                            <IconTrash size={18} stroke={1.8} />
-                                        </IconButton>
-                                    </TableCell>
-                                </TableRow>
-                            ))}
+                                        {/* Display Payment Amount */}
+                                        <TableCell align="right">
+                                            <strong>{formatCurrency(payment.amount)}</strong>
+                                        </TableCell>
+
+                                        {/* Action Button to delete payment */}
+                                        <TableCell align="center">
+                                            <IconButton edge="end" color="error" onClick={() => deletePayment(index)}>
+                                                <IconTrash size={18} stroke={1.8} />
+                                            </IconButton>
+                                        </TableCell>
+                                    </TableRow>
+                                );
+                            })}
                         </TableBody>
                     </Table>
 
@@ -514,6 +614,25 @@ export default function PaymentsCheckoutDialog({
                         sx={{ mt: "1rem" }}
                         size="large"
                     />
+
+                    {entityCustomFields.length > 0 && (
+                        <Box sx={{ mt: 2 }}>
+                            <Divider sx={{ mb: 2 }} />
+                            <Typography variant="subtitle2" sx={{ mb: 1.5 }}>
+                                Additional Information
+                            </Typography>
+                            <CustomFields
+                                key={`${customFieldEntity}-${sale_data?.id ?? "new"}`}
+                                entity={customFieldEntity}
+                                values={
+                                    is_sale
+                                        ? customFieldValues(sale_data?.meta_data)
+                                        : {}
+                                }
+                                columns={1}
+                            />
+                        </Box>
+                    )}
                 </DialogContent>
                 <DialogActions>
                     <Button

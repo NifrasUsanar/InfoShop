@@ -29,6 +29,7 @@ import CashCheckoutDialog from "./CashCheckoutDialog";
 import SaleTemplateDialog from "../SaleTemplate/SaleTemplateDialog";
 
 import Swal from "sweetalert2";
+import { hasOpenDialog, isPosShortcut, POS_SHORTCUTS } from "../posShortcuts";
 
 const StyledMenu = styled((props) => (
     <Menu
@@ -99,6 +100,26 @@ export default function CartFooter() {
         moreMenu.openOnHover(event.currentTarget);
     };
     const handleClose = moreMenu.close;
+
+    useEffect(() => {
+        const handleShortcut = (event) => {
+            if (!isPosShortcut(event, POS_SHORTCUTS.payments)) return;
+            event.preventDefault();
+            if (
+                cartState.length === 0 ||
+                selectedCustomer === null ||
+                !saleDate ||
+                paymentsModalOpen ||
+                hasOpenDialog()
+            ) {
+                return;
+            }
+            setPaymentsModalOpen(true);
+        };
+
+        window.addEventListener('keydown', handleShortcut);
+        return () => window.removeEventListener('keydown', handleShortcut);
+    }, [cartState.length, selectedCustomer, saleDate, paymentsModalOpen]);
 
     const onCartHold = () => {
         handleClose();
@@ -229,7 +250,7 @@ export default function CartFooter() {
                                     }}
                                 >
                                     <IconCreditCard size={18} stroke={1.8} />
-                                    PAYMENT
+                                    {`PAYMENT (${POS_SHORTCUTS.payments})`}
                                 </MenuItem>
                             </div>
                         ) : null}
@@ -274,10 +295,11 @@ export default function CartFooter() {
                                 cartState.length === 0 || selectedCustomer === null || !saleDate
                             }
                             onClick={() => setPaymentsModalOpen(true)}
+                            aria-keyshortcuts={POS_SHORTCUTS.payments}
                             size="large"
                             fullWidth
                         >
-                            PAYMENTS
+                            {`PAYMENTS (${POS_SHORTCUTS.payments})`}
                         </Button>
                     </Grid>
                 )}

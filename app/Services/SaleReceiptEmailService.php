@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Setting;
+use App\Support\Charges\SaleAdjustmentPresenter;
 use Carbon\Carbon;
 
 /**
@@ -92,7 +93,7 @@ class SaleReceiptEmailService
         }
 
         $items = collect($salesItems)
-            ->filter(fn ($item) => empty($item->charge_id))
+            ->filter(fn ($item) => empty($item->charge_id) && ($item->item_type ?? null) !== 'charge')
             ->map(function ($item) {
                 $quantity = (float) ($item->quantity ?? 0);
                 $price = (float) ($item->unit_price ?? 0);
@@ -114,14 +115,8 @@ class SaleReceiptEmailService
             ->values()
             ->all();
 
-        $charges = collect($salesItems)
-            ->filter(fn ($item) => ! empty($item->charge_id))
-            ->map(fn ($item) => [
-                'description' => $item->description ?: 'Charge',
-                'rate_type' => $item->rate_type ?: 'fixed',
-                'rate_value' => (float) ($item->rate_value ?? 0),
-                'amount' => (float) ($item->unit_price ?? 0),
-            ])
+        $charges = collect($receipt['adjustments'] ?? [])
+            ->map(fn ($adjustment) => SaleAdjustmentPresenter::forEmail($adjustment))
             ->values()
             ->all();
 

@@ -2,8 +2,12 @@
 
 namespace App\Http\Controllers;
 
-use Illuminate\Http\Request;
+use App\Enums\ChargeKind;
+use App\Enums\RateType;
 use App\Models\Charge;
+use App\Support\Charges\ChargePresenter;
+use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 
 class ChargeController extends Controller
@@ -17,15 +21,8 @@ class ChargeController extends Controller
                 'data' => $charges->items(),
                 'links' => $charges->links(),
             ],
-            'chargeTypes' => [
-                'tax',
-                'service_charge',
-                'delivery_fee',
-                'discount',
-                'gratuity',
-                'custom',
-            ],
-            'rateTypes' => ['percentage', 'fixed'],
+            'chargeTypes' => ChargeKind::options(),
+            'rateTypes' => RateType::options(),
             'pageLabel' => 'Charges & Taxes',
         ]);
     }
@@ -43,16 +40,8 @@ class ChargeController extends Controller
             ->orderBy('charge_type')
             ->orderBy('name')
             ->get()
-            ->map(fn (Charge $charge) => [
-                'id' => $charge->id,
-                'name' => $charge->name,
-                'charge_type' => $charge->charge_type,
-                'rate_value' => $charge->rate_value,
-                'rate_type' => $charge->rate_type,
-                'description' => $charge->description,
-                'is_active' => (bool) $charge->is_active,
-                'is_default' => (bool) $charge->is_default,
-            ]);
+            ->map(fn (Charge $charge) => ChargePresenter::configured($charge))
+            ->values();
 
         return response()->json($charges);
     }
@@ -61,9 +50,9 @@ class ChargeController extends Controller
     {
         $validated = $request->validate([
             'name' => 'required|string|unique:charges,name',
-            'charge_type' => 'required|string',
+            'charge_type' => ['required', Rule::enum(ChargeKind::class)],
             'rate_value' => 'required|numeric|min:0',
-            'rate_type' => 'required|in:percentage,fixed',
+            'rate_type' => ['required', Rule::enum(RateType::class)],
             'description' => 'nullable|string',
             'is_active' => 'boolean|nullable',
             'is_default' => 'boolean|nullable',
@@ -79,9 +68,9 @@ class ChargeController extends Controller
     {
         $validated = $request->validate([
             'name' => 'required|string|unique:charges,name,' . $charge->id,
-            'charge_type' => 'required|string',
+            'charge_type' => ['required', Rule::enum(ChargeKind::class)],
             'rate_value' => 'required|numeric|min:0',
-            'rate_type' => 'required|in:percentage,fixed',
+            'rate_type' => ['required', Rule::enum(RateType::class)],
             'description' => 'nullable|string',
             'is_active' => 'boolean|nullable',
             'is_default' => 'boolean|nullable',
@@ -98,12 +87,12 @@ class ChargeController extends Controller
             return $denied;
         }
 
-        // Check if charge is in use in any sale items (including soft-deleted sales)
-        $saleItemsCount = $charge->saleItems()->withTrashed()->count();
+        // Check if the charge is in use on any sale (including soft-deleted sales).
+        $saleCount = $charge->saleAdjustments()->withTrashed()->count();
 
-        if ($saleItemsCount > 0) {
+        if ($saleCount > 0) {
             return response()->json(
-                ['message' => "Cannot delete this charge. It is being used in {$saleItemsCount} sale(s)."],
+                ['message' => "Cannot delete this charge. It is being used in {$saleCount} sale(s)."],
                 409
             );
         }

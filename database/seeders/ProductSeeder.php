@@ -8,6 +8,7 @@ use App\Models\ProductBatch;
 use App\Models\Product;
 use App\Models\ProductStock;
 use App\Models\Contact;
+use App\Models\UnitType;
 use Illuminate\Support\Facades\DB;
 
 class ProductSeeder extends Seeder
@@ -34,11 +35,17 @@ class ProductSeeder extends Seeder
 
                     // Step 1: Insert into the `products` table
                     // Insert the product and get the product_id
+                    $unitType = UnitType::firstOrCreate(
+                        ['code' => 'PC'],
+                        ['name' => 'Piece', 'allow_decimal' => false, 'is_active' => true, 'sort_order' => 10]
+                    );
+
                     $product = Product::create([
                         'barcode' => $data['barcode'],        // barcode
                         'name' => $data['name'],              // name
                         'alert_quantity' => (int) $data['alert_quantity'], // alert_quantity
-                        'unit' => 'PC',
+                        'unit' => $unitType->code,
+                        'unit_type_id' => $unitType->id,
                     ]);
 
                     $contact = Contact::where('name', $data['supplier'])->first();

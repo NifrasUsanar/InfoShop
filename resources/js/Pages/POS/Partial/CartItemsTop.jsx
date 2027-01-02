@@ -1,20 +1,36 @@
 import React, { useState, useEffect, useContext } from 'react';
-import { Autocomplete, TextField, Grid, Tooltip, Box, Divider, IconButton } from '@mui/material';
-import { IconCheck, IconPencil, IconPlus, IconRefresh } from '@tabler/icons-react';
+import { Autocomplete, TextField, Box, Divider, IconButton, Tooltip, Typography } from '@mui/material';
+import {
+    IconCalendar,
+    IconCheck,
+    IconClock,
+    IconPencil,
+    IconPlus,
+    IconRefresh,
+} from '@tabler/icons-react';
 import FormDialog from '@/Pages/Contact/Partial/FormDialog';
-import { usePage } from "@inertiajs/react";
 import dayjs from 'dayjs';
 import MUIDatePicker from '@/Components/ui/MUIDatePicker';
 import MUITimePicker from '@/Components/ui/MUITimePicker';
+import { useCurrencyFormatter } from '@/lib/currencyFormatter';
 
 import { SharedContext } from '@/Context/SharedContext';
 
 export default function CartItemsTop({ customers }) {
-  const return_sale = usePage().props.return_sale;
   const [open, setOpen] = useState(false);
-  const [customerList, setCustomerList] = useState(customers)
-  const [isTimeEditMode, setIsTimeEditMode] = useState(false);
-  const { selectedCustomer, setSelectedCustomer, saleDate, setSaleDate, saleTime, setSaleTime, isSaleTimeManual, setIsSaleTimeManual } = useContext(SharedContext);
+  const [customerList, setCustomerList] = useState(customers);
+  const [isDateTimeEditMode, setIsDateTimeEditMode] = useState(false);
+  const formatCurrency = useCurrencyFormatter();
+  const {
+    selectedCustomer,
+    setSelectedCustomer,
+    saleDate,
+    setSaleDate,
+    saleTime,
+    setSaleTime,
+    isSaleTimeManual,
+    setIsSaleTimeManual,
+  } = useContext(SharedContext);
 
   // Special option for creating a new customer
   const CREATE_NEW_OPTION = {
@@ -30,20 +46,16 @@ export default function CartItemsTop({ customers }) {
     setOpen(false);
   };
 
-  //   Reload the table after form success
+  // Reload the table after form success
   const handleFormSuccess = (contact) => {
-
     setCustomerList((prevCustomers) => {
-      // Create the new customer object
       const newCustomer = { id: contact.id, name: contact.name, balance: contact.balance };
 
-      // Update the customer list
       const updatedCustomerList = [...prevCustomers, newCustomer];
 
-      // Select the newly added customer directly
-      setSelectedCustomer(newCustomer); // Set selected customer to the new customer
+      setSelectedCustomer(newCustomer);
 
-      return updatedCustomerList; // Return the updated list
+      return updatedCustomerList;
     });
   };
 
@@ -54,179 +66,202 @@ export default function CartItemsTop({ customers }) {
     }
   }, [customers]);
 
+  const handleTimeChange = (value) => {
+    setIsSaleTimeManual(true);
+    setSaleTime(value);
+  };
 
   const handleTimeEditClick = () => {
-    setIsSaleTimeManual(true); // Stop auto-updates immediately
-    setIsTimeEditMode(true);
+    setIsDateTimeEditMode(true);
   };
 
   const handleTimeSave = () => {
-    setIsTimeEditMode(false);
+    setIsDateTimeEditMode(false);
   };
 
   const handleTimeReset = () => {
-    setIsSaleTimeManual(false); // Resume auto-updates
-    setSaleTime(dayjs().format('HH:mm')); // Set to current time immediately
+    setIsSaleTimeManual(false);
+    setSaleTime(dayjs().format('HH:mm'));
   };
 
+  const formatPoints = (value) => {
+    const points = Number(value || 0);
+    return `${Number.isInteger(points) ? points : points.toFixed(2)} pts`;
+  };
+
+  const getCustomerLabel = (option) => {
+    if (!option) return '';
+    if (typeof option === 'string') return option;
+    if (option.isCreateNew) return '+ Add new customer';
+    return `${option.name} | ${formatCurrency(option.balance ?? 0)} | ${formatPoints(option.loyalty_points)}`;
+  };
+
+  const dateLabel = saleDate && dayjs(saleDate).isValid()
+    ? dayjs(saleDate).format('DD MMM YYYY')
+    : 'Date required';
+  const parsedSaleTime = saleTime ? dayjs(`2000-01-01T${saleTime}`) : null;
+  const timeLabel = parsedSaleTime && parsedSaleTime.isValid()
+    ? parsedSaleTime.format('hh:mm A')
+    : 'Time required';
+
   return (
-    <Box sx={{ width: '100%' }}>
-      <Grid container spacing={2} sx={{ width: '100%', marginY: { xs: '1rem', sm: '1.2rem' }, alignItems: 'center', justifyContent: 'space-between', flexDirection: { xs: 'column-reverse', sm: 'row' } }}>
-      <Tooltip
-        title={!saleDate ? "Sale date is required" : ""}
-        arrow
-        placement="top"
-        open={!saleDate}
-        disableHoverListener
-        slotProps={{
-          popper: { disablePortal: true },
-        }}
-      >
-        <Grid size={{ xs: 12, sm: 6 }} sx={{ width: '100%' }}>
-          <MUIDatePicker
-            name="sale_date"
-            label="Date"
-            value={saleDate}
-            onChange={setSaleDate}
-            size="small"
-          />
-        </Grid>
-      </Tooltip>
-
-      <Tooltip
-        title={!saleTime ? "Sale time is required" : ""}
-        arrow
-        placement="top"
-        open={!saleTime}
-        disableHoverListener
-        slotProps={{
-          popper: { disablePortal: true },
-        }}
-      >
-        <Grid size={{ xs: 12, sm: 6 }} sx={{ width: '100%' }}>
-          {isTimeEditMode ? (
-            <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
-              <MUITimePicker
-                name="sale_time"
-                label="Time"
-                value={saleTime}
-                onChange={setSaleTime}
-                size="small"
-                sx={{ flex: 1 }}
-              />
-              <IconButton
-                size="small"
-                onClick={handleTimeSave}
-                color="primary"
-                title="Save time"
-                aria-label="Save time"
-              >
-                <IconCheck size={18} stroke={1.8} />
-              </IconButton>
-            </Box>
-          ) : (
-            <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
-              <TextField
-                name="sale_time"
-                label="Time"
-                value={dayjs(saleTime, 'HH:mm').format('hh:mm A')}
-                size="small"
-                fullWidth
-                disabled
-                slotProps={{
-                  input: {
-                    readOnly: true,
-                  }
-                }}
-              />
-              <IconButton
-                size="small"
-                onClick={handleTimeEditClick}
-                color="primary"
-                title="Edit time"
-                aria-label="Edit time"
-              >
-                <IconPencil size={18} stroke={1.8} />
-              </IconButton>
-              {isSaleTimeManual && (
-                <IconButton
-                  size="small"
-                  onClick={handleTimeReset}
-                  color="secondary"
-                  title="Reset to current time"
-                  aria-label="Reset to current time"
-                >
-                  <IconRefresh size={18} stroke={1.8} />
-                </IconButton>
-              )}
-            </Box>
-          )}
-        </Grid>
-      </Tooltip>
-
-      <Grid size={{ xs: 12, sm: 12 }} width={'100%'}>
-        {Array.isArray(customerList) && (
-          <Autocomplete
-            disablePortal
-            options={optionsWithCreateNew}
-            fullWidth
-            value={selectedCustomer || null}
-            getOptionKey={(option) => option.id}
-            getOptionLabel={(option) => {
-              if (option.isCreateNew) {
-                return '+ Add new customer';
-              }
-              return typeof option === 'string' ? option : option.name + ' | ' + parseFloat(option.balance).toFixed(2) + ' | ' + parseFloat(option.loyalty_points || 0) + ' pts';
-            }}
-            renderOption={(props, option) => {
-              if (option.isCreateNew) {
-                return (
-                  <Box>
-                    <Box
-                      component="li"
-                      {...props}
-                      sx={{
-                        color: 'primary.main',
-                        fontWeight: 600,
-                        py: 1.5,
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 1,
-                        '&:hover': {
-                          backgroundColor: 'primary.100',
-                          color: 'primary.900'
-                        }
-                      }}
-                    >
-                      <IconPlus size={18} stroke={1.8} />
-                      Add new customer
-                    </Box>
-                    <Divider sx={{ mt: 1 }} />
-                  </Box>
-                );
-              }
+    <Box
+      sx={{
+        width: '100%',
+        my: { xs: 1, sm: 1.25 },
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 1,
+      }}
+    >
+      {Array.isArray(customerList) && (
+        <Autocomplete
+          disablePortal
+          options={optionsWithCreateNew}
+          fullWidth
+          value={selectedCustomer || null}
+          getOptionKey={(option) => option.id}
+          getOptionLabel={getCustomerLabel}
+          renderOption={(props, option) => {
+            const { key, ...optionProps } = props;
+            if (option.isCreateNew) {
               return (
-                <Box component="li" {...props}>
-                  {option.name} | {parseFloat(option.balance).toFixed(2)} | {parseFloat(option.loyalty_points || 0)} pts
+                <Box key={key}>
+                  <Box
+                    component="li"
+                    {...optionProps}
+                    sx={{
+                      color: 'primary.main',
+                      fontWeight: 600,
+                      py: 1.5,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 1,
+                      '&:hover': {
+                        backgroundColor: 'primary.100',
+                        color: 'primary.900'
+                      }
+                    }}
+                  >
+                    <IconPlus size={18} stroke={1.8} />
+                    Add new customer
+                  </Box>
+                  <Divider sx={{ mt: 1 }} />
                 </Box>
               );
-            }}
-            onChange={(event, newValue) => {
-              // Check if "Add new customer" option was selected
-              if (newValue?.isCreateNew) {
-                setOpen(true); // Open the form dialog
-                return; // Don't set this as the selected customer
-              }
-              setSelectedCustomer(newValue);
-            }}
-            size='small'
-            renderInput={(params) => <TextField {...params} label="Customer" />}
-          />
-        )}
-      </Grid>
+            }
+            return (
+              <Box
+                key={key}
+                component="li"
+                {...optionProps}
+                sx={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 2,
+                  width: '100%',
+                }}
+              >
+                <span>{option.name}</span>
+                <Typography
+                  component="span"
+                  variant="body2"
+                  color="text.secondary"
+                  sx={{ whiteSpace: 'nowrap' }}
+                >
+                  {formatCurrency(option.balance ?? 0)} · {formatPoints(option.loyalty_points)}
+                </Typography>
+              </Box>
+            );
+          }}
+          onChange={(event, newValue) => {
+            if (newValue?.isCreateNew) {
+              setOpen(true);
+              return;
+            }
+            setSelectedCustomer(newValue);
+          }}
+          size="small"
+          renderInput={(params) => <TextField {...params} label="Customer" />}
+        />
+      )}
+
+      {isDateTimeEditMode ? (
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            <MUIDatePicker
+              name="sale_date"
+              label="Date"
+              value={saleDate}
+              onChange={setSaleDate}
+              size="small"
+            />
+          </Box>
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            <MUITimePicker
+              name="sale_time"
+              label="Time"
+              value={saleTime}
+              onChange={handleTimeChange}
+              size="small"
+            />
+          </Box>
+          <Tooltip title="Save date and time">
+            <IconButton
+              size="small"
+              onClick={handleTimeSave}
+              color="primary"
+              aria-label="Save date and time"
+            >
+              <IconCheck size={18} stroke={1.8} />
+            </IconButton>
+          </Tooltip>
+          {isSaleTimeManual && (
+            <Tooltip title="Reset to current time">
+              <IconButton
+                size="small"
+                onClick={handleTimeReset}
+                color="secondary"
+                aria-label="Reset to current time"
+              >
+                <IconRefresh size={18} stroke={1.8} />
+              </IconButton>
+            </Tooltip>
+          )}
+        </Box>
+      ) : (
+        <Box
+          sx={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 1.5,
+            px: 0.5,
+          }}
+        >
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, color: 'text.secondary' }}>
+            <IconCalendar size={15} stroke={1.8} />
+            <Typography variant="body2">{dateLabel}</Typography>
+          </Box>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, color: 'text.secondary' }}>
+            <IconClock size={15} stroke={1.8} />
+            <Typography variant="body2">{timeLabel}</Typography>
+          </Box>
+          <Box sx={{ flex: 1 }} />
+          <Tooltip title="Edit date and time">
+            <IconButton
+              size="small"
+              onClick={handleTimeEditClick}
+              color="primary"
+              aria-label="Edit date and time"
+            >
+              <IconPencil size={16} stroke={1.8} />
+            </IconButton>
+          </Tooltip>
+        </Box>
+      )}
 
       <FormDialog open={open} handleClose={handleClose} onSuccess={handleFormSuccess} contactType={'customer'} />
-      </Grid>
     </Box>
   );
 }

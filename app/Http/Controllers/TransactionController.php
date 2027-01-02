@@ -10,6 +10,7 @@ use App\Models\Purchase;
 use App\Models\Contact;
 use App\Models\Sale;
 use App\Models\CashLog;
+use App\Services\PaymentMethodService;
 
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -20,12 +21,32 @@ class TransactionController extends Controller
     public function storeCustomerTransaction(Request $request)
     {
         $amount = $request->input('amount');
-        $paymentMethod = $request->input('payment_method');
+        $paymentMethodInput = $request->input('payment_method');
         $transactionDate = $request->input('transaction_date');
         $note = $request->input('note');
+        $reference = trim((string) $request->input('reference', ''));
         $contactId = $request->input('contact_id');
         $saleID = $request->input('transaction_id');
         $storeId = $request->input('store_id');
+
+        $method = PaymentMethodService::find($paymentMethodInput);
+
+        if ($method === null || ! $method['is_active']) {
+            $message = $method
+                ? 'Payment method is inactive: '.$method['name']
+                : 'Unknown payment method: '.($paymentMethodInput ?? '');
+
+            return response()->json(['error' => $message], 422);
+        }
+
+        if ($method['requires_reference'] && $reference === '') {
+            return response()->json([
+                'error' => ($method['reference_label'] ?: 'Reference').' is required for '.$method['name'].'.',
+            ], 422);
+        }
+
+        $paymentMethod = $method['key'];
+        $isAccountMethod = $method['behavior'] === 'account';
 
         $transactionData = [
             'sales_id' => $saleID,
@@ -35,6 +56,7 @@ class TransactionController extends Controller
             'amount' => $amount,
             'payment_method' => $paymentMethod,
             'note' => $note,
+            'reference' => $reference !== '' ? $reference : null,
         ];
 
         DB::beginTransaction();
@@ -43,9 +65,9 @@ class TransactionController extends Controller
             $user = Auth::user();
 
             $transactionData['transaction_type'] = 'account';
-            if ($paymentMethod == 'Account' && $request->has('transaction_id')) {
+            if ($isAccountMethod && $request->has('transaction_id')) {
                 $transactionData['transaction_type'] = 'sale';
-            } elseif ($paymentMethod != 'Account' && $request->has('transaction_id')) {
+            } elseif (! $isAccountMethod && $request->has('transaction_id')) {
                 $transactionData['transaction_type'] = 'sale';
                 $contact->incrementBalance($amount, $user);
             } else {
@@ -116,8 +138,9 @@ class TransactionController extends Controller
                         'contact_id' => $contactId,
                         'transaction_date' => $transactionDate,
                         'amount' => $allocationAmount,
-                        'payment_method' => 'Account',
+                        'payment_method' => PaymentMethodService::keyFor('Account'),
                         'note' => $note,
+                        'reference' => $reference !== '' ? $reference : null,
                         'transaction_type' => 'sale',
                         'parent_id' => $parentTransaction->id,
                     ]);
@@ -151,12 +174,32 @@ class TransactionController extends Controller
     public function storeVendorTransaction(Request $request)
     {
         $amount = $request->input('amount');
-        $paymentMethod = $request->input('payment_method');
+        $paymentMethodInput = $request->input('payment_method');
         $transactionDate = $request->input('transaction_date');
         $note = $request->input('note');
+        $reference = trim((string) $request->input('reference', ''));
         $contactId = $request->input('contact_id');
         $purchaseID = $request->input('transaction_id');
         $storeId = $request->input('store_id');
+
+        $method = PaymentMethodService::find($paymentMethodInput);
+
+        if ($method === null || ! $method['is_active']) {
+            $message = $method
+                ? 'Payment method is inactive: '.$method['name']
+                : 'Unknown payment method: '.($paymentMethodInput ?? '');
+
+            return response()->json(['error' => $message], 422);
+        }
+
+        if ($method['requires_reference'] && $reference === '') {
+            return response()->json([
+                'error' => ($method['reference_label'] ?: 'Reference').' is required for '.$method['name'].'.',
+            ], 422);
+        }
+
+        $paymentMethod = $method['key'];
+        $isAccountMethod = $method['behavior'] === 'account';
 
         $transactionData = [
             'purchase_id' => $purchaseID,
@@ -166,6 +209,7 @@ class TransactionController extends Controller
             'amount' => $amount,
             'payment_method' => $paymentMethod,
             'note' => $note,
+            'reference' => $reference !== '' ? $reference : null,
         ];
 
         DB::beginTransaction();
@@ -174,9 +218,9 @@ class TransactionController extends Controller
             $user = Auth::user();
 
             $transactionData['transaction_type'] = 'account';
-            if ($paymentMethod == 'Account' && $request->has('transaction_id')) {
+            if ($isAccountMethod && $request->has('transaction_id')) {
                 $transactionData['transaction_type'] = 'purchase';
-            } elseif ($paymentMethod != 'Account' && $request->has('transaction_id')) {
+            } elseif (! $isAccountMethod && $request->has('transaction_id')) {
                 $transactionData['transaction_type'] = 'purchase';
                 $contact->incrementBalance($amount, $user);
             } else {
@@ -243,8 +287,9 @@ class TransactionController extends Controller
                         'contact_id' => $contactId,
                         'transaction_date' => $transactionDate,
                         'amount' => $allocationAmount,
-                        'payment_method' => 'Account',
+                        'payment_method' => PaymentMethodService::keyFor('Account'),
                         'note' => $note,
+                        'reference' => $reference !== '' ? $reference : null,
                         'transaction_type' => 'purchase',
                         'parent_id' => $parentTransaction->id,
                     ]);
@@ -297,6 +342,7 @@ class TransactionController extends Controller
             "$table.transaction_type",
             "$table.parent_id",
             "$table.note",
+            "$table.reference",
         )
             ->join('contacts', 'contacts.id', '=', "$table.contact_id")
             ->leftJoin($parentTable, "$parentTable.id", '=', "$table.$foreignKey")
@@ -307,7 +353,10 @@ class TransactionController extends Controller
         }
 
         if (isset($filters['payment_method']) && $filters['payment_method'] !== 'All') {
-            $query->where("$table.payment_method", $filters['payment_method']);
+            $query->whereIn(
+                "$table.payment_method",
+                PaymentMethodService::storedValues($filters['payment_method'])
+            );
         }
 
         if (isset($filters['start_date']) && isset($filters['end_date'])) {
@@ -316,6 +365,11 @@ class TransactionController extends Controller
         $perPage = $filters['per_page'] ?? 100;
         $results = $query->paginate($perPage);
         $results->appends($filters);
+        $results->getCollection()->transform(function ($row) {
+            $row->payment_method_label = PaymentMethodService::labelFor($row->payment_method);
+            $row->payment_method_behavior = PaymentMethodService::behaviorOf($row->payment_method);
+            return $row;
+        });
         return $results;
     }
 
@@ -337,6 +391,7 @@ class TransactionController extends Controller
             'pageLabel' => 'Payments',
             'contacts' => $contacts,
             'selected_contact' => $contact_id,
+            'payment_methods' => PaymentMethodService::payload(PaymentMethodService::active()),
         ]);
     }
 
@@ -347,7 +402,10 @@ class TransactionController extends Controller
         $query = $query->select('amount', 'payment_method', 'transaction_date');
         $query = ($type === 'sale') ? $query->where('sales_id', $transaction_id) : $query->where('purchase_id', $transaction_id);
 
-        $results = $query->get();
+        $results = $query->get()->map(function ($row) {
+            $row->payment_method_label = PaymentMethodService::labelFor($row->payment_method);
+            return $row;
+        });
         return response()->json(['payments' => $results,]);
     }
 
@@ -388,7 +446,7 @@ class TransactionController extends Controller
                 }
             }
 
-            if ($transaction->payment_method === 'Cash') {
+            if (PaymentMethodService::isCash($transaction->payment_method)) {
                 CashLog::where('source', $type)
                     ->where('reference_id', $transaction->id)
                     ->delete();
@@ -411,7 +469,7 @@ class TransactionController extends Controller
                 : PurchaseTransaction::where('parent_id', $transaction->id)->get();
 
             foreach ($childTransactions as $child) {
-                if ($child->payment_method === 'Cash') {
+                if (PaymentMethodService::isCash($child->payment_method)) {
                     CashLog::where('source', $type)
                         ->where('reference_id', $child->id)
                         ->delete();
@@ -483,7 +541,7 @@ class TransactionController extends Controller
         if ($isOriginal) {
             if (
                 $transaction->transaction_type === 'account'
-                || $transaction->payment_method === 'Credit'
+                || PaymentMethodService::isBalanceMethod($transaction->payment_method)
             ) {
                 return -$amount;
             }
@@ -491,7 +549,7 @@ class TransactionController extends Controller
             return 0.0;
         }
 
-        if ($transaction->payment_method === 'Account') {
+        if (PaymentMethodService::isAccount($transaction->payment_method)) {
             return 0.0;
         }
 

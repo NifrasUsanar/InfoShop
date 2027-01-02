@@ -27,6 +27,7 @@ Last reviewed: 2027-01-01
 - Receipt, barcode label and sale-receipt email template designers
 - Custom CSS setting, configurable charges, currency settings, module toggles
 - Registers with per-register invoice series
+- Configurable payment methods and custom fields builder (master-managed, synced to counters)
 
 ---
 
@@ -145,22 +146,28 @@ These are verified gaps or partial areas found by auditing routes, controllers, 
 
 Goal: let developers and advanced shops extend InfoShop through settings, events and APIs instead of editing core source files.
 
-### 1. Custom fields builder
-- Define extra fields for Products, Customers, Sales, Purchases, Expenses and Employees
-- Field types: text, number, date, select, checkbox, textarea, file
-- Store in existing `meta_data` patterns where possible
-- Expose fields in forms, filters, reports, exports and template variables
-- Avoid adding migrations for every shop-specific field
+### 1. Custom fields builder (implemented)
+- Managed master-side under **System → Custom Fields** (`CustomFieldController`, `CustomFieldService`).
+- Define extra fields for Products, Customers, Suppliers, Sales, Purchases, Expenses and Employees.
+- Implemented field types: text, long text, number, date, dropdown, checkbox, email.
+- Field options: label, immutable key, placeholder, help text, default value, required/active toggles, sort order.
+- Values are stored inside the existing `meta_data` JSON column under `custom_fields` (no new column per field).
+- Implemented in forms: product create/edit, customer/supplier dialog, POS sale checkout (cash and split payments), purchase checkout, expense dialog and employee dialog.
+- Server-side validation and type sanitising on every save; required fields are enforced on the server.
+- Synced to counters: definitions are pulled from the master, and custom field values travel with pushed customers and sales.
+- Still open: exposing custom fields as filters, report columns, exports and receipt/email template variables.
 
-### 2. Configurable payment methods
-- Payment methods are currently handled around Cash/Card/Cheque/Credit/Account in checkout and reporting logic.
-- Add a Payment Methods manager:
-  - Label, icon, colour, sort order
-  - Behaviour type: cash drawer, card, wallet, credit, account balance
-  - Requires reference number
-  - Affects cash log or customer balance
-  - Active per store
-- New methods should work in POS, receipts, reports, daily cash and shift closes without code changes.
+### 2. Configurable payment methods (implemented)
+- Payment methods are managed master-side under **Finance → Payment Methods** and synced to counters.
+- Implemented:
+  - Name, immutable key, behaviour (`cash`, `standard`, `credit`, `account`)
+  - Icon, colour, sort order, active toggle, show-in-POS toggle
+  - Optional reference requirement with custom reference label
+  - POS split-payment buttons generated from active methods
+  - Cash-drawer methods create cash logs; credit/account methods update customer/vendor balances
+  - Legacy labels (`Cash`, `Card`, `Cheque`, `Credit`, `Account`, `Account Balance`, `Bank`) remain supported for old data and offline counters
+  - Reports, shift reports, payment list, receipts and sync understand configured methods
+- Still optional later: per-store availability and method fees/rounding.
 
 ### 3. Configurable product types
 - Product types are currently hardcoded as `simple`, `reload`, `commission`.
@@ -292,8 +299,8 @@ Discussed earlier but intentionally deferred until the POS feature work is prior
 10. Stock alerts and reorder suggestions
 
 ### Developer extensibility
-1. Custom fields builder + template variable registry
-2. Payment methods manager
+1. ~~Custom fields builder~~ — implemented; template variable registry still open
+2. ~~Payment methods manager~~ — implemented
 3. Webhooks and business events
 4. ~~Configurable invoice numbering~~ — implemented for sale invoices
 5. Import/export centre

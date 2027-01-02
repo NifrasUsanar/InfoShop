@@ -15,9 +15,11 @@ use App\Models\PurchaseItem;
 use App\Models\QuantityAdjustment;
 use App\Models\Store;
 use App\Models\Setting;
+use App\Models\UnitType;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
 use App\Models\Attachment;
+use App\Services\CustomFieldService;
 use App\Services\Replica\CollectionProducts;
 use App\Support\Sql;
 
@@ -47,6 +49,8 @@ class ProductController extends Controller
             'product_stocks.store_id',
             'products.alert_quantity',
             'products.is_stock_managed',
+            'products.unit',
+            'products.unit_type_id',
             'product_batches.contact_id',
             'contacts.name as contact_name',
             'product_batches.discount',
@@ -181,6 +185,7 @@ class ProductController extends Controller
             'contacts' => $contacts,
             'product_alert'=> $miscSettings['product_alert'] ?? 3,
             'misc_setting'=> $miscSettings,
+            'unitTypes' => UnitType::ordered()->get(),
         ]);
     }
 
@@ -221,7 +226,23 @@ class ProductController extends Controller
             'pageLabel' => 'Product Details',
             'contacts' => $contacts,
             'misc_setting'=> $miscSettings,
+            'unitTypes' => UnitType::ordered()->get(),
         ]);
+    }
+
+    private function resolveUnitType(Request $request): ?UnitType
+    {
+        if ($request->filled('unit_type_id')) {
+            return UnitType::find($request->input('unit_type_id'));
+        }
+
+        $legacy = trim((string) $request->input('unit', ''));
+        if ($legacy === '') {
+            return null;
+        }
+
+        return UnitType::whereRaw('LOWER(code) = ?', [mb_strtolower($legacy)])->first()
+            ?? UnitType::whereRaw('LOWER(name) = ?', [mb_strtolower($legacy)])->first();
     }
 
     public function store(Request $request)
@@ -233,6 +254,7 @@ class ProductController extends Controller
             'barcode' => 'nullable|string|unique:products',
             'featured_image' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:10000',
             'unit' => 'nullable|string|max:100',
+            'unit_type_id' => 'nullable|exists:unit_types,id',
             'quantity' => 'required|numeric|min:0',
             'alert_quantity' => 'nullable|numeric|min:0',
             'cost' => 'required|numeric|min:0',
@@ -246,6 +268,8 @@ class ProductController extends Controller
             'collection_ids' => 'nullable|array',
             'collection_ids.*' => 'exists:collections,id',
         ]);
+
+        $customFieldValues = CustomFieldService::validateRequest($request, 'product');
 
         $imageUrl = null;
         $attachment = null;
@@ -266,12 +290,25 @@ class ProductController extends Controller
         }
 
         // Prepare meta_data (convert to JSON)
-        $metaData = $request->meta_data ?? []; // If no meta_data is provided, default to an empty array
+        $rawMetaData = $request->meta_data;
+
+        if (is_string($rawMetaData)) {
+            $decodedMetaData = json_decode($rawMetaData, true);
+            $rawMetaData = is_array($decodedMetaData) ? $decodedMetaData : [];
+        }
+
+        $metaData = is_array($rawMetaData) ? $rawMetaData : [];
 
         // Check if the product type is 'reload' and add specific fields (e.g., fixed_commission) to meta_data
         if (in_array($request->product_type, ['reload', 'commission'])) {
             $metaData['fixed_commission'] = $request->fixed_commission ?? 0; // Optional fixed_commission field
         }
+
+        if ($customFieldValues !== null) {
+            $metaData = CustomFieldService::mergeMetaData($metaData, $customFieldValues);
+        }
+
+        $unitType = $this->resolveUnitType($request);
 
         $product = Product::create([
             'name' => $request->name,
@@ -280,11 +317,13 @@ class ProductController extends Controller
             'barcode' => $request->barcode,
             'image_url' => $imageUrl, // Save the image path
             'attachment_id' => $attachment ? $attachment->id : null,
-            'unit' => $request->unit,
+            'unit' => $unitType?->code ?? ($request->unit ?: 'PC'),
+            'unit_type_id' => $unitType?->id,
             'quantity' => $request->quantity,
             'alert_quantity' => $request->alert_quantity ?? 5,
             'is_stock_managed' => $request->is_stock_managed,
             'is_active' => 1,
+            'is_featured' => $request->is_featured ?? 0,
             'brand_id' => $request->brand_id,
             'category_id' => $request->category_id,
             'product_type' => $request->product_type,
@@ -298,8 +337,9 @@ class ProductController extends Controller
             'cost' => $request->cost,
             'price' => $request->price,
             'contact_id' => $request->contact_id,
-            'discount' => $request->discount,
-            'discount_percentage' => $request->discount_percentage,
+            'is_featured' => $request->is_featured ?? 0,
+            'discount' => $request->discount ?? 0,
+            'discount_percentage' => $request->discount_percentage ?? 0,
         ]);
 
         ProductStock::create([
@@ -327,14 +367,18 @@ class ProductController extends Controller
             'barcode' => 'nullable|string|unique:products,barcode,' . $id,
             'featured_image' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:10000', // Image validation
             'unit' => 'nullable|string|max:100',
+            'unit_type_id' => 'nullable|exists:unit_types,id',
             'alert_quantity' => 'nullable|numeric|min:0',
             'is_stock_managed' => 'boolean',
             'is_active' => 'boolean',
+            'is_featured' => 'nullable|boolean',
             'brand_id' => 'nullable|exists:collections,id',
             'category_id' => 'nullable|exists:collections,id',
             'collection_ids' => 'nullable|array',
             'collection_ids.*' => 'exists:collections,id',
         ]);
+
+        $customFieldValues = CustomFieldService::validateRequest($request, 'product');
 
         DB::beginTransaction();
 
@@ -393,6 +437,12 @@ class ProductController extends Controller
                 $metaData['fixed_commission'] = $request->fixed_commission;
             }
 
+            if ($customFieldValues !== null) {
+                $metaData = CustomFieldService::mergeMetaData($metaData, $customFieldValues);
+            }
+
+            $unitType = $this->resolveUnitType($request);
+
             // Update the product with new values
             $product->update([
                 'name' => $request->name,
@@ -401,10 +451,14 @@ class ProductController extends Controller
                 'barcode' => $request->barcode,
                 'image_url' => $imageUrl, // Update the image URL if a new image was uploaded
                 'attachment_id' => $attachment ? $attachment->id : ($request->delete_image == 1 ? null : $product->attachment_id),
-                'unit' => $request->unit,
+                'unit' => $unitType?->code ?? ($request->unit ?: $product->unit ?: 'PC'),
+                'unit_type_id' => $unitType?->id ?? $product->unit_type_id,
                 'alert_quantity' => $request->alert_quantity ?? 5, // Use default alert_quantity if null
                 'is_stock_managed' => $request->is_stock_managed,
                 'is_active' => $request->is_active ?? 1, // Default to active if not provided
+                'is_featured' => $request->has('is_featured')
+                    ? (bool) $request->is_featured
+                    : (bool) $product->is_featured,
                 'brand_id' => $request->brand_id,
                 'category_id' => $request->category_id,
                 'product_type' => $request->product_type,
@@ -441,6 +495,9 @@ class ProductController extends Controller
             'products.barcode',
             // DB::raw("COALESCE(products.sku, 'N/A') AS sku"), //if we comment it, it will not generate on front end
             'products.is_stock_managed',
+            'products.unit',
+            'products.unit_type_id',
+            DB::raw("COALESCE(ut.allow_decimal, 0) AS unit_allow_decimal"),
             DB::raw("COALESCE(product_batches.batch_number, 'N/A') AS batch_number"),
             'product_batches.cost',
             'product_batches.price',
@@ -456,6 +513,7 @@ class ProductController extends Controller
             ->leftJoin('product_batches', 'products.id', '=', 'product_batches.product_id') // Join with product_batches using product_id
             ->leftJoin('product_stocks', 'product_batches.id', '=', 'product_stocks.batch_id') // Join with product_stocks using batch_id
             ->leftJoin('collections', 'products.category_id', '=', 'collections.id')
+            ->leftJoin('unit_types AS ut', 'products.unit_type_id', '=', 'ut.id')
             ->where('product_batches.is_active', 1)
             ->where(function ($query) use ($search_query) {
                 Sql::whereLike($query, 'products.barcode', $search_query, 'and', prefix: true);
@@ -478,6 +536,9 @@ class ProductController extends Controller
                 'products.name',
                 'products.discount',
                 'products.is_stock_managed',
+                'products.unit',
+                'products.unit_type_id',
+                'ut.allow_decimal',
                 'product_batches.cost',
                 'product_batches.price',
                 'products.barcode',
@@ -495,6 +556,7 @@ class ProductController extends Controller
             if (!empty($item->image_url)) {
                 $item->image_url = Storage::url($item->image_url);
             }
+            $item->unit_allow_decimal = (bool) $item->unit_allow_decimal;
             return $item;
         });
 
@@ -542,6 +604,8 @@ class ProductController extends Controller
             'discount' => $validatedData['discount'],
             'discount_percentage' => $validatedData['discount_percentage'],
         ]);
+
+        $this->syncProductFeatured((int) $batch->product_id);
 
         return response()->json([
             'message' => 'Batch created successfully',
@@ -621,6 +685,7 @@ class ProductController extends Controller
         ];
 
         $batch->update($updateData);
+        $this->syncProductFeatured((int) $batch->product_id);
 
         return response()->json([
             'message' => 'Batch updated successfully!',
@@ -636,6 +701,8 @@ class ProductController extends Controller
             'is_featured' => !$batch->is_featured,
         ]);
 
+        $this->syncProductFeatured((int) $batch->product_id);
+
         return response()->json([
             'success' => true,
             'is_featured' => (bool) $batch->is_featured,
@@ -650,6 +717,8 @@ class ProductController extends Controller
         $batch->update([
             'is_active' => !$batch->is_active,
         ]);
+
+        $this->syncProductFeatured((int) $batch->product_id);
 
         return response()->json([
             'success' => true,
@@ -689,11 +758,39 @@ class ProductController extends Controller
             ], 422);
         }
 
+        $productId = (int) $batch->product_id;
         $batch->delete();
+        $this->syncProductFeatured($productId);
 
         return response()->json([
             'message' => 'Batch deleted successfully',
         ], 200);
+    }
+
+    /**
+     * Keep the product-level featured flag aligned with its active batches.
+     *
+     * The Products page and POS use the batch flag, while mobile clients read
+     * the product flag as well. The product row is saved through the model so
+     * the change is written to the replication journal for counters.
+     */
+    private function syncProductFeatured(int $productId): void
+    {
+        $product = Product::find($productId);
+
+        if (! $product) {
+            return;
+        }
+
+        $isFeatured = ProductBatch::where('product_id', $productId)
+            ->where('is_active', 1)
+            ->where('is_featured', 1)
+            ->exists();
+
+        if ((bool) $product->is_featured !== $isFeatured) {
+            $product->is_featured = $isFeatured;
+            $product->save();
+        }
     }
 
     public function getProductsResponse($store_id)

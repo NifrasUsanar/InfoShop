@@ -3,6 +3,7 @@
 namespace Tests\Feature\Pos;
 
 use App\Models\Contact;
+use App\Models\PaymentMethod;
 use App\Models\Product;
 use App\Models\ProductBatch;
 use App\Models\ProductStock;
@@ -406,6 +407,157 @@ class ReplicationTest extends TestCase
 
         $this->assertFalse($answer['ok']);
         $this->assertStringContainsString('cannot be reached', $answer['error']);
+    }
+
+    public function test_payment_methods_are_pulled_from_the_master(): void
+    {
+        $this->asClient();
+        $this->cashier();
+
+        $this->fakeMaster([
+            'payment_methods' => [[
+                'id' => 9,
+                'key' => 'bkash',
+                'name' => 'bKash',
+                'behavior' => 'standard',
+                'requires_reference' => true,
+                'reference_label' => 'Txn ID',
+                'icon' => 'mobile',
+                'color' => '#e2136e',
+                'is_active' => true,
+                'show_in_pos' => true,
+                'sort_order' => 3,
+                'is_system' => false,
+                'updated_at' => '2027-01-02T10:00:00+00:00',
+            ]],
+        ]);
+
+        $answer = app(\App\Services\Pos\ClientSyncService::class)->pull();
+
+        $this->assertTrue($answer['ok'], json_encode($answer));
+        $method = PaymentMethod::where('key', 'bkash')->first();
+        $this->assertNotNull($method);
+        $this->assertSame('bKash', $method->name);
+        $this->assertSame('standard', $method->behavior);
+        $this->assertTrue((bool) $method->requires_reference);
+    }
+
+    public function test_pushed_sale_includes_custom_payment_method_and_reference(): void
+    {
+        $this->asClient();
+        $this->cashier();
+
+        PaymentMethod::create([
+            'key' => 'bkash',
+            'name' => 'bKash',
+            'behavior' => 'standard',
+            'requires_reference' => true,
+            'reference_label' => 'Txn ID',
+            'is_active' => true,
+            'show_in_pos' => true,
+            'sort_order' => 3,
+            'is_system' => false,
+        ]);
+
+        $store = Store::create([
+            'name' => 'Test Store',
+            'address' => 'Somewhere',
+            'contact_number' => '0000',
+            'sale_prefix' => 'TS',
+            'current_sale_number' => 0,
+        ]);
+        $contact = Contact::create(['name' => 'Walk-in', 'type' => 'customer']);
+        $product = Product::create([
+            'name' => 'Cola',
+            'sku' => 'COLA-'.uniqid(),
+            'unit' => 'pcs',
+            'is_stock_managed' => 1,
+        ]);
+        $batch = ProductBatch::create([
+            'product_id' => $product->id,
+            'batch_number' => 'B-'.uniqid(),
+            'cost' => 5,
+            'price' => 10,
+        ]);
+        ProductStock::create([
+            'store_id' => $store->id,
+            'batch_id' => $batch->id,
+            'product_id' => $product->id,
+            'quantity' => 10,
+        ]);
+
+        $sale = Sale::create([
+            'invoice_number' => '2026/07/0002',
+            'sync_id' => 'sale-sync-pm-1',
+            'store_id' => $store->id,
+            'contact_id' => $contact->id,
+            'sale_date' => '2026-12-26',
+            'sale_time' => '10:00:00',
+            'total_amount' => 10,
+            'discount' => 0,
+            'amount_received' => 10,
+            'profit_amount' => 5,
+            'status' => 'completed',
+            'payment_status' => 'completed',
+        ]);
+        SaleItem::create([
+            'sale_id' => $sale->id,
+            'product_id' => $product->id,
+            'batch_id' => $batch->id,
+            'quantity' => 1,
+            'unit_price' => 10,
+            'unit_cost' => 5,
+            'discount' => 0,
+            'flat_discount' => 0,
+            'sale_date' => '2026-12-26',
+            'item_type' => 'product',
+        ]);
+        Transaction::create([
+            'sales_id' => $sale->id,
+            'store_id' => $store->id,
+            'contact_id' => $contact->id,
+            'transaction_date' => '2026-12-26',
+            'amount' => 10,
+            'payment_method' => 'bkash',
+            'reference' => 'TXN-99',
+            'transaction_type' => 'sale',
+        ]);
+
+        Http::fake(function ($request) use ($contact) {
+            if (str_contains($request->url(), '/api/sync/contacts')) {
+                return Http::response([
+                    'status' => 'success',
+                    'synced' => [['sync_id' => $contact->sync_id, 'contact_id' => 77]],
+                    'errors' => [],
+                ]);
+            }
+
+            return Http::response([
+                'status' => 'success',
+                'synced' => [[
+                    'sync_id' => 'sale-sync-pm-1',
+                    'sale_id' => 43,
+                    'invoice_number' => '2026/07/0002',
+                ]],
+                'errors' => [],
+            ]);
+        });
+
+        $push = app(\App\Services\Pos\ClientSyncService::class)->push();
+        $this->assertSame(1, $push['sales']['pushed'], json_encode($push));
+
+        Http::assertSent(function ($request) {
+            if (! str_contains($request->url(), '/api/sync/sales')) {
+                return false;
+            }
+
+            $sales = $request->data()['sales'];
+            $payment = $sales[0]['payments'][0] ?? [];
+
+            return $sales[0]['sync_id'] === 'sale-sync-pm-1'
+                && ($payment['payment_method'] ?? null) === 'bkash'
+                && ($payment['reference'] ?? null) === 'TXN-99';
+        });
     }
 
     public function test_the_counter_pushes_the_sales_it_made(): void

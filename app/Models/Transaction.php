@@ -9,6 +9,7 @@ use Spatie\Activitylog\LogOptions;
 use Spatie\Activitylog\Traits\LogsActivity;
 use App\Traits\Userstamps;
 use App\Models\CashLog;
+use App\Services\PaymentMethodService;
 
 class Transaction extends Model
 {
@@ -23,7 +24,7 @@ class Transaction extends Model
             ->useLogName('transaction')
             ->logOnly([
                 'sales_id', 'store_id', 'contact_id', 'transaction_date', 'amount',
-                'payment_method', 'transaction_type', 'note',
+                'payment_method', 'transaction_type', 'note', 'reference',
             ])
             ->logOnlyDirty()
             ->dontSubmitEmptyLogs()
@@ -39,6 +40,7 @@ class Transaction extends Model
         'payment_method',   // Payment method
         'transaction_type',
         'note',
+        'reference',
         'parent_id',
     ];
 
@@ -52,8 +54,9 @@ class Transaction extends Model
 
     public function createCashLog()
     {
-        // Check if payment_method is 'cash'
-        if ($this->payment_method == 'Cash') {
+        // Cash-drawer methods create a cash movement; the behavior is
+        // configurable in Payment Methods.
+        if (PaymentMethodService::isCash($this->payment_method)) {
             $description = '';
             
             // Determine the transaction type and amount based on whether it's a refund

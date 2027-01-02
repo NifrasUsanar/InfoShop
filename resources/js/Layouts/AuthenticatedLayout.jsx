@@ -32,10 +32,12 @@ import {
     IconChevronDown,
     IconChevronUp,
     IconClock,
+    IconCoin,
     IconCreditCard,
     IconDeviceDesktop,
     IconDeviceMobile,
     IconFileInvoice,
+    IconForms,
     IconHistory,
     IconIdBadge2,
     IconLayoutDashboard,
@@ -202,15 +204,16 @@ const navIconTileSx = {
 const navGroupPaths = {
     overview: ["/dashboard"],
     selling: ["/pos", "/sales", "/quotations", "/sold-items", "/reloads"],
-    stock: ["/products", "/collections", "/inventory", "/purchases"],
+    stock: ["/products", "/collections", "/inventory", "/purchases", "/transfers"],
     people: ["/customers", "/vendors", "/employees", "/payroll"],
-    finance: ["/reports/dailycash", "/shifts", "/payments", "/expenses", "/cheques", "/charges"],
+    finance: ["/reports/dailycash", "/shifts", "/payments", "/expenses", "/cheques", "/charges", "/payment-methods"],
     system: [
         "/stores",
         "/clients",
         "/sync",
         "/media",
         "/settings",
+        "/custom-fields",
         "/users",
         "/user/role",
         "/activity-log",
@@ -444,12 +447,14 @@ function AuthenticatedLayout({ children }) {
     const showProducts = canSee("products");
     const showInventory = canAccess("inventory") && modules.includes("Inventory");
     const showPurchases = canSee("purchases");
+    const showTransfers = canAccess("transfers");
     const showSuppliers = canSee("vendors");
     const showPayments = canAccess("payments");
     const showCollections = canSee("collections");
     const showExpenses = canSee("expenses");
     const showCheques = canAccess("cheques") && modules.includes("Cheques");
     const showCharges = canSee("charges");
+    const showPaymentMethods = canSee("payment_methods");
     const showCustomers = canSee("customers");
     const showEmployees = canAccess("employees");
     const showPayroll = canAccess("payroll");
@@ -458,6 +463,7 @@ function AuthenticatedLayout({ children }) {
     const showSync = isClient;
     const showMedia = canAccess("media");
     const showSettings = canSee("settings");
+    const showCustomFields = canSee("custom_fields");
     const showUsers =
         (user.user_role === "admin" || user.user_role === "super-admin") &&
         !isMasterOnly("users");
@@ -547,7 +553,7 @@ function AuthenticatedLayout({ children }) {
                     </NavGroup>
                 )}
 
-                {(showProducts || showCollections || showInventory || showPurchases) && (
+                {(showProducts || showCollections || showInventory || showPurchases || showTransfers) && (
                     <NavGroup
                         label="Stock"
                         collapsed={Boolean(collapsedGroups.stock)}
@@ -587,6 +593,15 @@ function AuthenticatedLayout({ children }) {
                                 label="Purchases"
                                 open={open}
                                 selected={isSelected("/purchases")}
+                            />
+                        )}
+                        {showTransfers && (
+                            <NavItem
+                                href="/transfers"
+                                icon={IconTruckDelivery}
+                                label="Transfers"
+                                open={open}
+                                selected={isSelected("/transfers")}
                             />
                         )}
                     </NavGroup>
@@ -692,9 +707,18 @@ function AuthenticatedLayout({ children }) {
                         selected={isSelected("/charges")}
                     />
                 )}
+                {showPaymentMethods && (
+                    <NavItem
+                        href="/payment-methods"
+                        icon={IconCoin}
+                        label="Payment Methods"
+                        open={open}
+                        selected={isSelected("/payment-methods")}
+                    />
+                )}
                 </NavGroup>
 
-                {(showStores || showCounters || showSync || showMedia || showSettings || showUsers || showActivityLog) && (
+                {(showStores || showCounters || showSync || showMedia || showSettings || showCustomFields || showUsers || showActivityLog) && (
                     <NavGroup
                         label="System"
                         collapsed={Boolean(collapsedGroups.system)}
@@ -743,6 +767,15 @@ function AuthenticatedLayout({ children }) {
                         label="Settings"
                         open={open}
                         selected={isSelected("/settings")}
+                    />
+                )}
+                {showCustomFields && (
+                    <NavItem
+                        href="/custom-fields"
+                        icon={IconForms}
+                        label="Custom Fields"
+                        open={open}
+                        selected={isSelected("/custom-fields")}
                     />
                 )}
                 {showUsers && (

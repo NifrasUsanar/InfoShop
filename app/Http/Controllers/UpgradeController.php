@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\AppUpdaterService;
 use App\Support\DatabaseBackup;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\File;
@@ -35,6 +36,7 @@ class UpgradeController extends Controller
     {
         return Inertia::render('Maintenance/Maintenance', [
             'pageLabel' => 'Maintenance',
+            'currentVersion' => config('version.version'),
         ]);
     }
 
@@ -392,384 +394,92 @@ class UpgradeController extends Controller
         return response()->json(['version' => config('version.version')]);
     }
 
-    // ==================== V2 UPDATE METHODS ====================
+    // ==================== GITHUB / V2 UPDATE METHODS ====================
 
     /**
-     * Handle V2 upload with migration-based updates
+     * Checks GitHub Releases for a newer app version.
      */
-    public function handleUploadV2(Request $request)
+    public function checkUpdate(Request $request, AppUpdaterService $updater)
     {
         $this->ensureSuperAdmin($request);
 
-        // Validate the uploaded file
-        $request->validate([
-            'zip_file' => 'required|file|mimes:zip|max:51200', // 50MB max
-        ]);
+        try {
+            return response()->json($updater->check($request->boolean('force')));
+        } catch (\Throwable $e) {
+            Log::warning('Update check failed: ' . $e->getMessage());
 
-        $zipFile = $request->file('zip_file');
-        $temporaryPath = storage_path('app/tmp_upgrade_v2');
-        $extractPath = $temporaryPath . '/extracted';
-        $backupPath = storage_path('app/backups/' . date('Y-m-d_His'));
+            return response()->json(['error' => $e->getMessage()], 502);
+        }
+    }
+
+    /**
+     * Downloads and installs the latest GitHub release app-core package.
+     */
+    public function installUpdate(Request $request, AppUpdaterService $updater)
+    {
+        $this->ensureSuperAdmin($request);
 
         try {
-            // Pre-flight checks
-            $preflightCheck = $this->performPreflightChecks();
-            if (!$preflightCheck['success']) {
-                return response()->json(['error' => $preflightCheck['message']], 500);
-            }
-
-            // Enable maintenance mode
-            $this->enableMaintenanceMode();
-
-            // Create temporary and backup directories
-            if (!File::exists($temporaryPath)) {
-                File::makeDirectory($temporaryPath, 0755, true);
-            }
-            if (!File::exists($backupPath)) {
-                File::makeDirectory($backupPath, 0755, true);
-            }
-
-            // Move uploaded ZIP to temporary location
-            $zipFilePath = $temporaryPath . '/uploaded.zip';
-            $zipFile->move($temporaryPath, 'uploaded.zip');
-
-            // Extract ZIP
-            $zip = new ZipArchive;
-            if ($zip->open($zipFilePath) !== true) {
-                throw new \Exception('Failed to open ZIP file.');
-            }
-
-            $zip->extractTo($extractPath);
-            $zip->close();
-
-            // Validate folder structure
-            $folderValidation = $this->validateFolderStructure($extractPath);
-            if (!$folderValidation['success']) {
-                throw new \Exception($folderValidation['message']);
-            }
-
-            // Backup current installation
-            $this->backupCurrentInstallation($backupPath);
-
-            // Copy required folders to production
-            $this->copyFoldersToProduction($extractPath);
-
-            // Handle build folder separately (remove existing and replace with new)
-            $this->handleBuildFolder($extractPath);
-
-            // Run migrations (database folder already copied by copyFoldersToProduction)
-            try {
-                Artisan::call('migrate', ['--force' => true]);
-                Log::info('Migrations executed successfully: ' . Artisan::output());
-            } catch (\Exception $e) {
-                Log::error('Migration failed: ' . $e->getMessage());
-                throw new \Exception('Migration execution failed: ' . $e->getMessage());
-            }
-
-            // Clear caches
-            $this->clearApplicationCaches();
-
-            // Clean up temporary files
-            File::deleteDirectory($temporaryPath);
-
-            // Disable maintenance mode
-            $this->disableMaintenanceMode();
-
-            Log::info('V2 upgrade completed successfully');
-            return response()->json([
-                'success' => 'Application upgraded successfully using V2 process.',
-                'migrations_output' => Artisan::output()
-            ], 200);
-
-        } catch (\Exception $e) {
-            Log::error('V2 Upgrade failed: ' . $e->getMessage());
-
-            // Attempt rollback
-            if (File::exists($backupPath)) {
-                $this->rollbackFromBackup($backupPath);
-            }
-
-            // Clean up
-            if (File::exists($temporaryPath)) {
-                File::deleteDirectory($temporaryPath);
-            }
-
-            $this->disableMaintenanceMode();
+            $result = $updater->installLatest(true);
+            $message = 'Application updated successfully to version ' . $result['version'] . '.';
 
             return response()->json([
-                'error' => 'Upgrade failed: ' . $e->getMessage(),
-                'details' => $e->getTraceAsString()
+                'success' => $message,
+                'version' => $result['version'],
+                'migrations_output' => $result['migrations_output'] ?? '',
+                'backup' => $result['backup'] ?? null,
+            ]);
+        } catch (\Throwable $e) {
+            Log::error('GitHub update install failed: ' . $e->getMessage());
+
+            return response()->json([
+                'error' => $e->getMessage(),
+                'backup' => $updater->lastBackupPath(),
             ], 500);
         }
     }
 
     /**
-     * Perform pre-flight checks before upgrade
+     * Handles a manually uploaded update ZIP through the same shared updater.
      */
-    private function performPreflightChecks()
+    public function handleUploadV2(Request $request, AppUpdaterService $updater)
     {
-        // Check disk space (require at least 100MB free)
-        $freeSpace = disk_free_space(base_path());
-        if ($freeSpace < 100 * 1024 * 1024) {
-            return [
-                'success' => false,
-                'message' => 'Insufficient disk space. At least 100MB required.'
-            ];
+        $this->ensureSuperAdmin($request);
+
+        $request->validate([
+            'zip_file' => 'required|file|mimes:zip|max:51200', // 50MB max
+        ]);
+
+        $temporaryPath = storage_path('app/tmp_upgrade_v2');
+        if (! File::exists($temporaryPath)) {
+            File::makeDirectory($temporaryPath, 0755, true);
         }
 
-        // Check write permissions on critical folders
-        $criticalFolders = ['app', 'bootstrap', 'config', 'database', 'public', 'resources', 'routes', 'storage'];
-        foreach ($criticalFolders as $folder) {
-            $path = base_path($folder);
-            if (!is_writable($path)) {
-                return [
-                    'success' => false,
-                    'message' => "Write permission denied on folder: {$folder}"
-                ];
-            }
-        }
+        $zipFilePath = $temporaryPath . '/uploaded-' . bin2hex(random_bytes(4)) . '.zip';
+        $request->file('zip_file')->move($temporaryPath, basename($zipFilePath));
 
-        // Check database connection
         try {
-            DB::connection()->getPdo();
-        } catch (\Exception $e) {
-            return [
-                'success' => false,
-                'message' => 'Database connection failed: ' . $e->getMessage()
-            ];
-        }
-
-        return ['success' => true];
-    }
-
-    /**
-     * Validate folder structure in extracted update package
-     */
-    private function validateFolderStructure($extractPath)
-    {
-        // Required folders that MUST exist
-        $requiredFolders = ['app', 'bootstrap', 'routes', 'resources', 'config', 'database'];
-
-        // Optional folders that CAN be missing
-        $optionalFolders = ['vendor', 'public'];
-
-        $missingFolders = [];
-
-        // Check required folders
-        foreach ($requiredFolders as $folder) {
-            if (!File::exists($extractPath . '/' . $folder)) {
-                $missingFolders[] = $folder;
-            }
-        }
-
-        // If any required folder is missing, fail the update
-        if (!empty($missingFolders)) {
-            return [
-                'success' => false,
-                'message' => 'Update package is incomplete. Missing required folders: ' . implode(', ', $missingFolders)
-            ];
-        }
-
-        return ['success' => true];
-    }
-
-    /**
-     * Copy folders from extracted update to production
-     */
-    private function copyFoldersToProduction($extractPath)
-    {
-        // Required folders - these MUST be copied
-        $requiredFolders = ['app', 'bootstrap', 'routes', 'resources', 'config', 'database'];
-
-        // Optional folders - copy only if they exist
-        $optionalFolders = ['vendor', 'public'];
-
-        // Copy all required folders
-        foreach ($requiredFolders as $folder) {
-            $source = $extractPath . '/' . $folder;
-            $destination = base_path($folder);
-
-            if (File::exists($source)) {
-                File::copyDirectory($source, $destination);
-                Log::info("Copied required folder: {$folder}");
-            }
-        }
-
-        // Copy optional folders if they exist in the update package
-        foreach ($optionalFolders as $folder) {
-            $source = $extractPath . '/' . $folder;
-            $destination = base_path($folder);
-
-            if (File::exists($source)) {
-                // For public folder, handle carefully (don't delete, just merge)
-                if ($folder === 'public') {
-                    // Copy contents of public folder
-                    $publicFiles = File::files($source);
-                    foreach ($publicFiles as $file) {
-                        File::copy($file->getPathname(), $destination . '/' . $file->getFilename());
-                    }
-                    Log::info("Copied public folder contents");
-                } else {
-                    // For other optional folders (like vendor), copy entire directory
-                    File::copyDirectory($source, $destination);
-                    Log::info("Copied optional folder: {$folder}");
-                }
-            }
-        }
-    }
-
-    /**
-     * Handle build folder - remove existing and replace with new
-     */
-    private function handleBuildFolder($extractPath)
-    {
-        $existingBuildPath = public_path('build');
-        $newBuildPath = $extractPath . '/public/build';
-
-        // If new build folder exists in update package
-        if (File::exists($newBuildPath)) {
-            // Remove old build folder if it exists
-            if (File::exists($existingBuildPath)) {
-                File::deleteDirectory($existingBuildPath);
-                Log::info('Removed old build folder');
-            }
-
-            // Copy new build folder
-            File::copyDirectory($newBuildPath, $existingBuildPath);
-            Log::info('Copied new build folder');
-        } else {
-            Log::warning('No build folder found in update package');
-        }
-    }
-
-    /**
-     * Backup current installation
-     */
-    private function backupCurrentInstallation($backupPath)
-    {
-        // Backup all required and optional folders that might be updated
-        $foldersToBackup = [
-            'app',
-            'bootstrap',
-            'routes',
-            'resources',
-            'config',
-            'database',
-            'public'
-        ];
-
-        foreach ($foldersToBackup as $folder) {
-            $source = base_path($folder);
-            $destination = $backupPath . '/' . $folder;
-
-            if (File::exists($source)) {
-                File::copyDirectory($source, $destination);
-                Log::info("Backed up: {$folder}");
-            }
-        }
-
-        // Also backup build folder if it exists
-        $buildSource = public_path('build');
-        if (File::exists($buildSource)) {
-            File::copyDirectory($buildSource, $backupPath . '/build');
-            Log::info("Backed up: public/build");
-        }
-    }
-
-    /**
-     * Rollback from backup
-     */
-    private function rollbackFromBackup($backupPath)
-    {
-        try {
-            // Restore all folders that were backed up
-            $foldersToRestore = [
-                'app',
-                'bootstrap',
-                'routes',
-                'resources',
-                'config',
-                'database',
-                'public'
-            ];
-
-            foreach ($foldersToRestore as $folder) {
-                $source = $backupPath . '/' . $folder;
-                $destination = base_path($folder);
-
-                if (File::exists($source)) {
-                    // Remove current corrupted version
-                    if (File::exists($destination)) {
-                        File::deleteDirectory($destination);
-                    }
-
-                    // Restore from backup
-                    File::copyDirectory($source, $destination);
-                    Log::info("Restored from backup: {$folder}");
-                }
-            }
-
-            // Restore build folder if backed up
-            $buildBackup = $backupPath . '/build';
-            $buildDest = public_path('build');
-            if (File::exists($buildBackup)) {
-                if (File::exists($buildDest)) {
-                    File::deleteDirectory($buildDest);
-                }
-                File::copyDirectory($buildBackup, $buildDest);
-                Log::info("Restored from backup: public/build");
-            }
-
-            Log::info('Rollback completed successfully');
-        } catch (\Exception $e) {
-            Log::error('Rollback failed: ' . $e->getMessage());
-        }
-    }
-
-    /**
-     * Clear application caches
-     */
-    private function clearApplicationCaches()
-    {
-        try {
-            Artisan::call('cache:clear');
-            Artisan::call('config:clear');
-            Artisan::call('route:clear');
-            Artisan::call('view:clear');
-            Artisan::call('event:clear');
-            Artisan::call('optimize:clear');
-            Log::info('Application caches cleared');
-        } catch (\Exception $e) {
-            Log::warning('Failed to clear some caches: ' . $e->getMessage());
-        }
-    }
-
-    /**
-     * Enable maintenance mode
-     */
-    private function enableMaintenanceMode()
-    {
-        try {
-            Artisan::call('down', [
-                '--render' => 'errors::503',
-                '--retry' => 60
+            $result = $updater->installPackage($zipFilePath, [
+                'source' => 'manual',
             ]);
-            Log::info('Maintenance mode enabled');
-        } catch (\Exception $e) {
-            Log::warning('Failed to enable maintenance mode: ' . $e->getMessage());
-        }
-    }
 
-    /**
-     * Disable maintenance mode
-     */
-    private function disableMaintenanceMode()
-    {
-        try {
-            Artisan::call('up');
-            Log::info('Maintenance mode disabled');
-        } catch (\Exception $e) {
-            Log::warning('Failed to disable maintenance mode: ' . $e->getMessage());
+            return response()->json([
+                'success' => 'Application upgraded successfully.',
+                'version' => $result['version'],
+                'migrations_output' => $result['migrations_output'] ?? '',
+                'backup' => $result['backup'] ?? null,
+            ], 200);
+        } catch (\Throwable $e) {
+            Log::error('Manual update failed: ' . $e->getMessage());
+
+            return response()->json([
+                'error' => $e->getMessage(),
+                'backup' => $updater->lastBackupPath(),
+            ], 500);
+        } finally {
+            if (File::exists($zipFilePath)) {
+                File::delete($zipFilePath);
+            }
         }
     }
 }

@@ -8,6 +8,7 @@ use App\Models\Collection;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use App\Models\Sale;
+use App\Models\SaleAdjustment;
 use App\Models\SaleItem;
 use App\Models\Transaction;
 use App\Models\Contact;
@@ -32,7 +33,12 @@ use Illuminate\Support\Facades\Mail;
 use App\Models\Charge;
 use App\Models\Shift;
 use App\Models\LoyaltyPointTransaction;
+use App\Services\CustomFieldService;
 use App\Services\LoyaltyService;
+use App\Services\PaymentMethodService;
+use App\Services\SaleAdjustmentCalculator;
+use App\Support\Charges\ChargePresenter;
+use App\Support\Charges\SaleAdjustmentPresenter;
 
 class POSController extends Controller
 {
@@ -46,6 +52,9 @@ class POSController extends Controller
             'products.image_url',
             'products.name',
             'products.is_stock_managed',
+            'products.unit',
+            'products.unit_type_id',
+            DB::raw("COALESCE(ut.allow_decimal, 0) AS unit_allow_decimal"),
             DB::raw("COALESCE(pb.batch_number, 'N/A') AS batch_number"),
             DB::raw("COALESCE(product_stocks.quantity, 0) AS quantity"),
             DB::raw("COALESCE(product_stocks.quantity, 0) AS stock_quantity"),
@@ -60,6 +69,7 @@ class POSController extends Controller
         )
             ->leftJoin('product_batches AS pb', 'products.id', '=', 'pb.product_id') // Join with product_batches using product_id
             ->leftJoin('product_stocks', 'pb.id', '=', 'product_stocks.batch_id') // Join with product_stocks using batch_id
+            ->leftJoin('unit_types AS ut', 'products.unit_type_id', '=', 'ut.id')
             ->where('product_stocks.store_id', session('store_id', Auth::user()->store_id ?? 1))
             ->where('pb.is_active', 1);
 
@@ -82,6 +92,9 @@ class POSController extends Controller
             'products.name',
             'products.discount',
             'products.is_stock_managed',
+            'products.unit',
+            'products.unit_type_id',
+            'ut.allow_decimal',
             DB::raw("COALESCE(pb.batch_number, 'N/A')"),
             'pb.cost',
             'pb.price',
@@ -105,6 +118,7 @@ class POSController extends Controller
             if (!empty($item->image_url)) {
                 $item->image_url = Storage::url($item->image_url);
             }
+            $item->unit_allow_decimal = (bool) ($item->unit_allow_decimal ?? false);
             return $item;
         });
 
@@ -195,17 +209,9 @@ class POSController extends Controller
         $defaultCharges = Charge::where('is_active', true)
             ->where('is_default', true)
             ->get()
-            ->map(function($charge) {
-                return [
-                    'id' => $charge->id,
-                    'name' => $charge->name,
-                    'charge_type' => $charge->charge_type,
-                    'rate_value' => $charge->rate_value,
-                    'rate_type' => $charge->rate_type,
-                    'is_active' => $charge->is_active,
-                ];
-            })
-            ->toArray();
+            ->map(fn (Charge $charge) => ChargePresenter::configured($charge))
+            ->values()
+            ->all();
 
         return Inertia::render('POS/POS', [
             'products' => $products,
@@ -330,22 +336,8 @@ class POSController extends Controller
         $miscSettings = json_decode($miscSettings->meta_value, true);
         $cart_first_focus = $miscSettings['cart_first_focus'] ?? 'quantity';
 
-        // Get charges from the sale's sale_items
-        $defaultCharges = SaleItem::where('sale_id', $sale_id)
-            ->where('item_type', 'charge')
-            ->get()
-            ->map(function($item) {
-                return [
-                    'id' => $item->charge_id ?? $item->id ?? rand(100000, 999999),
-                    'name' => $item->description ?? 'Charge',
-                    'charge_type' => $item->charge_type ?? 'custom',
-                    'rate_value' => $item->rate_value ?? 0,
-                    'rate_type' => $item->rate_type ?? 'fixed',
-                    'is_active' => true,
-                ];
-            })
-            ->values()
-            ->toArray();
+        // Get the configured charges/taxes the sale carried.
+        $defaultCharges = $this->adjustmentsAsDefaultCharges($sale);
 
         return Inertia::render('POS/POS', [
             'products' => $products,
@@ -353,7 +345,6 @@ class POSController extends Controller
             'customers' => $contacts,
             'currentStore' => $currentStore->name,
             'return_sale' => false,
-            'sale_id' => $sale->id,
             'sale_id' => $sale->id,
             'categories' => $categories,
             'all_collections' => $allCollections,
@@ -400,6 +391,7 @@ class POSController extends Controller
             ->join('sale_items AS si', function ($join) use ($sale_id) {
                 $join->on('products.id', '=', 'si.product_id')
                     ->where('si.sale_id', '=', $sale_id) // Ensure product is associated with the given sale_id
+                    ->whereNull('si.deleted_at')
                     ->where(function($q) {
                         $q->where('si.item_type', '!=', 'charge')
                           ->orWhereNull('si.item_type');
@@ -432,22 +424,9 @@ class POSController extends Controller
             return $item;
         });
 
-        // Get original charges from sale_items
-        $defaultCharges = SaleItem::where('sale_id', $sale_id)
-            ->where('item_type', 'charge')
-            ->get()
-            ->map(function($item) {
-                return [
-                    'id' => $item->charge_id ?? $item->id ?? rand(100000, 999999),
-                    'name' => $item->description ?? 'Charge',
-                    'charge_type' => $item->charge_type ?? 'custom',
-                    'rate_value' => $item->rate_value ?? 0,
-                    'rate_type' => $item->rate_type ?? 'fixed',
-                    'is_active' => true,
-                ];
-            })
-            ->values()
-            ->toArray();
+        // The original sale's configured charges/taxes, reversed on return.
+        $originalQuantity = app(SaleAdjustmentCalculator::class)->originalQuantity($sale);
+        $defaultCharges = $this->adjustmentsAsDefaultCharges($sale, $originalQuantity);
 
         return Inertia::render('POS/POS', [
             'products' => $products,
@@ -465,7 +444,7 @@ class POSController extends Controller
         ]);
     }
 
-    public function prepareSaleData(Request $request)
+    public function prepareSaleData(Request $request, ?array $customFieldValues = null)
     {
         $edit_sale = $request->input('edit_sale');
         $edit_sale_id = $request->input('edit_sale_id');
@@ -504,6 +483,30 @@ class POSController extends Controller
             'cart_snapshot' => json_encode($request->input('cartItems')),
         ];
 
+        if ($request->boolean('from_sync')) {
+            $syncedMetaData = $request->input('meta_data');
+
+            if (is_string($syncedMetaData)) {
+                $decoded = json_decode($syncedMetaData, true);
+                $syncedMetaData = is_array($decoded) ? $decoded : null;
+            }
+
+            if (is_array($syncedMetaData)) {
+                $saleData['meta_data'] = $syncedMetaData;
+            }
+        } elseif ($customFieldValues !== null) {
+            $existingMetaData = null;
+
+            if ($edit_sale && $edit_sale_id) {
+                $existingMetaData = Sale::find($edit_sale_id)?->meta_data;
+            }
+
+            $saleData['meta_data'] = CustomFieldService::mergeMetaData(
+                $existingMetaData,
+                $customFieldValues
+            );
+        }
+
         if ($request->boolean('from_sync') && $request->filled('shift_id')) {
             $saleData['shift_id'] = $request->input('shift_id');
         } else {
@@ -534,11 +537,15 @@ class POSController extends Controller
             $sale = Sale::findOrFail($edit_sale_id);
             $sale->update($saleData);
 
-            // Restore stock
+            // Restore stock for merchandise lines only.
             foreach ($sale->saleItems as $item) {
+                if (empty($item->product_id) || $item->item_type === 'charge') {
+                    continue;
+                }
+
                 $product = Product::find($item->product_id);
 
-                if ($product->is_stock_managed) {
+                if ($product && $product->is_stock_managed) {
                     $stock = ProductStock::where('store_id', $sale->store_id)
                         ->where('batch_id', $item->batch_id)
                         ->lockForUpdate()
@@ -553,18 +560,19 @@ class POSController extends Controller
 
             // Update contact balance
             foreach ($sale->transactions as $transaction) {
-                if (in_array($transaction->payment_method, ['Account', 'Credit'])) {
+                if (PaymentMethodService::isBalanceMethod($transaction->payment_method)) {
                     Contact::where('id', $sale->contact_id)
                         ->increment('balance', $transaction->amount);
                 }
 
-                if ($transaction->payment_method == 'Cash') {
+                if (PaymentMethodService::isCash($transaction->payment_method)) {
                     CashLog::where('reference_id', $transaction->id)->where('source', 'sales')->delete();
                 }
             }
 
-            // Remove transactions and sale items
+            // Remove transactions, sale items and applied adjustments
             SaleItem::where('sale_id', $sale->id)->delete();
+            SaleAdjustment::where('sale_id', $sale->id)->delete();
             Transaction::where('sales_id', $sale->id)->delete();
         } else {
             $sale = Sale::create($saleData);
@@ -724,6 +732,33 @@ class POSController extends Controller
         ], 200);
     }
 
+    /**
+     * The charges/taxes a sale already carries, shaped like configurable
+     * charges so the POS cart can load them for an edit or a return.
+     *
+     * On a return the original amount and quantity ride along so the cart can
+     * show the same proportional reversal the server will book.
+     */
+    private function adjustmentsAsDefaultCharges(Sale $sale, ?float $originalQuantity = null): array
+    {
+        return $sale->adjustments()
+            ->orderBy('sort_order')
+            ->orderBy('id')
+            ->get()
+            ->map(function (SaleAdjustment $adjustment) use ($originalQuantity) {
+                $charge = SaleAdjustmentPresenter::asDefaultCharge($adjustment);
+
+                if ($originalQuantity !== null) {
+                    $charge['original_amount'] = (float) $adjustment->amount;
+                    $charge['original_quantity'] = $originalQuantity;
+                }
+
+                return $charge;
+            })
+            ->values()
+            ->all();
+    }
+
     public function checkout(Request $request)
     {
         $amountReceived = (float) $request->input('amount_received', 0);
@@ -733,13 +768,71 @@ class POSController extends Controller
         $total = $request->input('net_total');
         $cartItems = (array) $request->input('cartItems', []);
         $charges = $request->input('charges', []);
+        $adjustmentsInput = $request->input('adjustments', []);
         $paymentMethod = $request->input('payment_method', 'none');
-        $payments = $request->payments;
+        $paymentsInput = is_array($request->payments) ? $request->payments : [];
         $syncId = $request->input('sync_id');
         $isReturnSale = filter_var($request->input('return_sale'), FILTER_VALIDATE_BOOLEAN);
         $fromSync = $request->boolean('from_sync');
         $loyaltyPointsRequested = round((float) $request->input('loyalty_points_redeemed', 0), 2);
         $loyaltyContact = null;
+
+        // Validate configured sale custom fields before anything is written.
+        // A sale pushed from a counter carries its already-captured meta_data
+        // and must not be refused because a field changed on the master since.
+        $customFieldValues = $fromSync
+            ? null
+            : CustomFieldService::validateRequest($request, 'sale');
+
+        // Resolve payment methods once, before any database writes. Legacy
+        // labels from older counters ("Cash", "Account Balance", ...) resolve
+        // to their configured method. A pushed counter sale is accepted even
+        // if the master has since deactivated that method.
+        $resolvedPayments = [];
+        foreach ($paymentsInput as $payment) {
+            if (! is_array($payment) || empty($payment['payment_method'])) {
+                continue;
+            }
+
+            $method = PaymentMethodService::find($payment['payment_method']);
+
+            if ($method === null) {
+                if (! $fromSync) {
+                    return response()->json([
+                        'error' => 'Unknown payment method: '.$payment['payment_method'],
+                    ], 422);
+                }
+
+                $method = PaymentMethodService::resolve($payment['payment_method']);
+            } elseif (! $method['is_active'] && ! $fromSync) {
+                return response()->json([
+                    'error' => 'Payment method is inactive: '.$method['name'],
+                ], 422);
+            }
+
+            $reference = isset($payment['reference']) ? trim((string) $payment['reference']) : '';
+
+            if ($method['requires_reference'] && $reference === '' && ! $fromSync) {
+                return response()->json([
+                    'error' => ($method['reference_label'] ?: 'Reference').' is required for '.$method['name'].'.',
+                ], 422);
+            }
+
+            $resolvedPayments[] = array_merge($payment, [
+                'payment_method' => $method['key'],
+                'payment_label' => $method['name'],
+                'behavior' => $method['behavior'],
+                'reference' => $reference !== '' ? $reference : null,
+            ]);
+        }
+        $payments = $resolvedPayments;
+
+        $singleMethod = PaymentMethodService::find($paymentMethod);
+        if ($singleMethod !== null && ! $singleMethod['is_active'] && ! $fromSync) {
+            return response()->json([
+                'error' => 'Payment method is inactive: '.$singleMethod['name'],
+            ], 422);
+        }
 
         if ($fromSync) {
             $loyaltyPointsRequested = 0;
@@ -767,7 +860,7 @@ class POSController extends Controller
 
         DB::beginTransaction();
         try {
-            $sale = $this->prepareSaleData($request);
+            $sale = $this->prepareSaleData($request, $customFieldValues);
 
             if ($loyaltyPointsRequested > 0 && $loyaltyContact) {
                 $loyaltyDiscount = LoyaltyService::redeem($loyaltyContact, $loyaltyPointsRequested, $sale, Auth::id());
@@ -818,14 +911,25 @@ class POSController extends Controller
                 }
             }
 
-            if ($paymentMethod == 'Cash') {
+            if ($singleMethod !== null && $singleMethod['behavior'] === 'cash') {
+                $singleReference = trim((string) $request->input('reference', ''));
+
+                if ($singleMethod['requires_reference'] && $singleReference === '' && ! $fromSync) {
+                    DB::rollBack();
+
+                    return response()->json([
+                        'error' => ($singleMethod['reference_label'] ?: 'Reference').' is required for '.$singleMethod['name'].'.',
+                    ], 422);
+                }
+
                 Transaction::create([
                     'sales_id' => $sale->id,
                     'store_id' => $sale->store_id,
                     'contact_id' => $sale->contact_id,
                     'transaction_date' => $sale->sale_date, // Current date and time
                     'amount' => $total,
-                    'payment_method' => $paymentMethod,
+                    'payment_method' => $singleMethod['key'],
+                    'reference' => $singleReference !== '' ? $singleReference : null,
                     'transaction_type' => 'sale'
                 ]);
                 $sale->status = 'completed';
@@ -843,12 +947,15 @@ class POSController extends Controller
                         'transaction_date' => $sale->sale_date,
                         'amount' => $payment['amount'],
                         'payment_method' => $payment['payment_method'],
+                        'reference' => $payment['reference'] ?? null,
                     ];
 
-                    // Check if the payment method is not 'Credit'
-                    if ($payment['payment_method'] != 'Credit') {
-                        // Determine transaction type based on the payment method
-                        if ($payment['payment_method'] == 'Account') {
+                    if ($payment['behavior'] === 'credit') {
+                        $transactionData['transaction_type'] = 'sale';
+                        Transaction::create($transactionData);
+                        Contact::where('id', $sale->contact_id)->decrement('balance', $payment['amount']);
+                    } else {
+                        if ($payment['behavior'] === 'account') {
                             // Set transaction type to 'account' for account payments
                             $transactionData['transaction_type'] = 'account';
                             Contact::where('id', $sale->contact_id)->decrement('balance', $payment['amount']);
@@ -861,10 +968,6 @@ class POSController extends Controller
 
                         // Create the transaction
                         Transaction::create($transactionData);
-                    } else if ($payment['payment_method'] == 'Credit') {
-                        $transactionData['transaction_type'] = 'sale';
-                        Transaction::create($transactionData);
-                        Contact::where('id', $sale->contact_id)->decrement('balance', $payment['amount']);
                     }
                 }
 
@@ -950,112 +1053,44 @@ class POSController extends Controller
                 }
             }
 
-            // Calculate base amount for charges (product subtotal - discount)
+            // Calculate base amount for charges (product subtotal - discount).
             $chargeBaseAmount = $productLineTotal - $sale->discount;
-
-            // Calculate total charge amount
-            $totalChargeAmount = 0;
-
-            // Check if this is a return transaction for Smart Charge Reversal (Option A)
+            $calculator = app(SaleAdjustmentCalculator::class);
             $isReturn = $sale->sale_type === 'return';
-            $returnProportionPercentage = 0;
+            $calculation = ['rows' => [], 'total' => 0.0];
 
             if ($isReturn && $sale->reference_id) {
-                // Get the original sale
                 $originalSale = Sale::find($sale->reference_id);
 
                 if ($originalSale) {
-                    // Get original product items (exclude charges)
-                    $originalProducts = SaleItem::where('sale_id', $originalSale->id)
-                        ->where(function($query) {
-                            $query->where('item_type', '!=', 'charge')
-                                  ->orWhereNull('item_type');
-                        })
-                        ->get();
-
-                    // Calculate original quantity
-                    $originalQuantity = 0;
-                    foreach ($originalProducts as $item) {
-                        $originalQuantity += $item->quantity;
-                    }
-
-                    // Calculate return proportion
-                    if ($originalQuantity > 0) {
-                        $returnProportionPercentage = ($returnedQuantity / $originalQuantity) * 100;
-                    }
-
-                    // Get original charges
-                    $originalCharges = SaleItem::where('sale_id', $originalSale->id)
-                        ->where('item_type', 'charge')
-                        ->get();
-
-                    // Create reversed charges based on original charges and return proportion
-                    if ($originalCharges->isNotEmpty()) {
-                        foreach ($originalCharges as $originalCharge) {
-                            // Calculate proportional reversed charge amount
-                            $reversalAmount = ($originalCharge->unit_price * $returnProportionPercentage) / 100;
-
-                            // Store as negative charge (reversal)
-                            $totalChargeAmount -= $reversalAmount;
-
-                            // Create SaleItem for charge reversal with negative amount
-                            SaleItem::create([
-                                'sale_id' => $sale->id,
-                                'item_type' => 'charge',
-                                'charge_id' => $originalCharge->charge_id,
-                                'charge_type' => $originalCharge->charge_type,
-                                'rate_value' => $originalCharge->rate_value,
-                                'rate_type' => $originalCharge->rate_type,
-                                'base_amount' => $chargeBaseAmount,
-                                'quantity' => 1,
-                                'unit_price' => -$reversalAmount,  // Negative amount for reversal
-                                'unit_cost' => 0,
-                                'sale_date' => $sale->sale_date,
-                                'description' => $originalCharge->description . ' (Reversal)',
-                                'notes' => 'Proportional reversal: ' . round($returnProportionPercentage, 2) . '% of original',
-                            ]);
-                        }
-                    }
+                    $calculation = $calculator->returnRows(
+                        $originalSale,
+                        (float) $returnedQuantity,
+                        $chargeBaseAmount
+                    );
                 }
             } else {
-                // Normal sale: apply charges as configured
-                if (!empty($charges)) {
-                    foreach ($charges as $charge) {
-                        $chargeAmount = 0;
+                $rows = is_array($adjustmentsInput) && $adjustmentsInput !== []
+                    ? $adjustmentsInput
+                    : (is_array($charges) ? $charges : []);
 
-                        // Calculate charge amount based on rate type
-                        if ($charge['rate_type'] === 'percentage') {
-                            $chargeAmount = ($chargeBaseAmount * $charge['rate_value']) / 100;
-                        } else {
-                            $chargeAmount = $charge['rate_value'];
-                        }
-
-                        $totalChargeAmount += $chargeAmount;
-
-                        // Create SaleItem for charge
-                        SaleItem::create([
-                            'sale_id' => $sale->id,
-                            'item_type' => 'charge',
-                            'charge_id' => $charge['id'],
-                            'charge_type' => $charge['charge_type'],
-                            'rate_value' => $charge['rate_value'],
-                            'rate_type' => $charge['rate_type'],
-                            'base_amount' => $chargeBaseAmount,
-                            'quantity' => 1,
-                            'unit_price' => $chargeAmount,
-                            'unit_cost' => 0,
-                            'sale_date' => $sale->sale_date,
-                            'description' => $charge['name'],
-                        ]);
-                    }
-                }
+                $calculation = $calculator->normalSaleRows(
+                    $rows,
+                    $chargeBaseAmount,
+                    $fromSync
+                );
             }
 
-            // Update sale with charge amounts (can be negative for returns)
-            if ($totalChargeAmount != 0) {
-                $sale->total_charge_amount = $totalChargeAmount;
-                $sale->save();
+            foreach ($calculation['rows'] as $row) {
+                SaleAdjustment::create(array_merge($row, [
+                    'sale_id' => $sale->id,
+                    'created_by' => $sale->created_by,
+                ]));
             }
+
+            // Update the sale with the applied charge total (negative on returns).
+            $sale->total_charge_amount = $calculation['total'];
+            $sale->save();
 
             // Award loyalty points for completed, non-edited sales.
             if (! $fromSync && empty($request->input('edit_sale')) && $sale->sale_type === 'sale' && ! $isReturnSale) {

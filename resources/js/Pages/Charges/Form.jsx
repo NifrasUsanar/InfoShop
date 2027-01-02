@@ -20,6 +20,15 @@ import SaveIcon from "@mui/icons-material/Save";
 import ArrowBackIosNewIcon from "@mui/icons-material/ArrowBackIosNew";
 import HomeIcon from "@mui/icons-material/Home";
 import Swal from "sweetalert2";
+import {
+    DEFAULT_CHARGE_KIND,
+    DEFAULT_RATE_TYPE,
+    chargeKindLabel,
+    chargeRateText,
+    enumOptionLabel,
+    enumOptionValue,
+    rateTypeLabel,
+} from "@/lib/charges";
 
 export default function ChargeForm({
     charge,
@@ -32,9 +41,9 @@ export default function ChargeForm({
     const [errors, setErrors] = useState({});
     const [formData, setFormData] = useState({
         name: charge?.name || "",
-        charge_type: charge?.charge_type || "custom",
+        charge_type: charge?.charge_type || DEFAULT_CHARGE_KIND,
         rate_value: charge?.rate_value || "",
-        rate_type: charge?.rate_type || "fixed",
+        rate_type: charge?.rate_type || DEFAULT_RATE_TYPE,
         description: charge?.description || "",
         is_active: charge?.is_active ?? true,
         is_default: charge?.is_default ?? false,
@@ -167,11 +176,14 @@ export default function ChargeForm({
                                         helperText={errors.charge_type}
                                         variant="outlined"
                                     >
-                                        {chargeTypes.map((type) => (
-                                            <MenuItem key={type} value={type}>
-                                                {type.replace(/_/g, " ").toUpperCase()}
-                                            </MenuItem>
-                                        ))}
+                                        {chargeTypes.map((option) => {
+                                            const value = enumOptionValue(option);
+                                            return (
+                                                <MenuItem key={value} value={value}>
+                                                    {enumOptionLabel(option, chargeKindLabel)}
+                                                </MenuItem>
+                                            );
+                                        })}
                                     </TextField>
 
                                     {/* Rate Value */}
@@ -208,13 +220,14 @@ export default function ChargeForm({
                                                 helperText={errors.rate_type}
                                                 variant="outlined"
                                             >
-                                                {rateTypes.map((type) => (
-                                                    <MenuItem key={type} value={type}>
-                                                        {type === "percentage"
-                                                            ? "Percentage (%)"
-                                                            : "Fixed Amount"}
-                                                    </MenuItem>
-                                                ))}
+                                                {rateTypes.map((option) => {
+                                                    const value = enumOptionValue(option);
+                                                    return (
+                                                        <MenuItem key={value} value={value}>
+                                                            {enumOptionLabel(option, rateTypeLabel)}
+                                                        </MenuItem>
+                                                    );
+                                                })}
                                             </TextField>
                                         </Grid>
                                     </Grid>
@@ -275,9 +288,7 @@ export default function ChargeForm({
                                                 Charge Type
                                             </p>
                                             <p className="text-lg font-semibold">
-                                                {formData.charge_type
-                                                    .replace(/_/g, " ")
-                                                    .toUpperCase()}
+                                                {chargeKindLabel(formData.charge_type)}
                                             </p>
                                         </div>
 
@@ -286,10 +297,13 @@ export default function ChargeForm({
                                                 Rate
                                             </p>
                                             <p className="text-lg font-semibold">
-                                                {formData.rate_value}
-                                                {formData.rate_type === "percentage"
-                                                    ? "%"
-                                                    : ""}
+                                                {chargeRateText(
+                                                    {
+                                                        rate_type: formData.rate_type,
+                                                        rate_value: formData.rate_value,
+                                                    },
+                                                    { fixed: String(formData.rate_value ?? "") }
+                                                )}
                                             </p>
                                         </div>
 

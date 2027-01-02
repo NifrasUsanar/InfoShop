@@ -13,8 +13,15 @@ import EmailOutlinedIcon from "@mui/icons-material/EmailOutlined";
 import PhoneOutlinedIcon from "@mui/icons-material/PhoneOutlined";
 import WhatsAppIcon from "@mui/icons-material/WhatsApp";
 import LocationOnOutlinedIcon from "@mui/icons-material/LocationOnOutlined";
+import Box from "@mui/material/Box";
+import Divider from "@mui/material/Divider";
+import Typography from "@mui/material/Typography";
 import Swal from "sweetalert2";
 import axios from "axios";
+import CustomFields, {
+    customFieldValues,
+    useCustomFields,
+} from "@/Components/CustomFields";
 
 function FieldIcon({ icon: Icon }) {
     return (
@@ -31,6 +38,9 @@ export default function FormDialog({
     contactType,
     onSuccess,
 }) {
+    const entity = contactType === "vendor" ? "vendor" : "customer";
+    const contactCustomFields = useCustomFields(entity);
+
     const [formData, setFormData] = useState({
         name: "",
         email: "",
@@ -239,6 +249,21 @@ export default function FormDialog({
                             },
                         }}
                     />
+
+                    {contactCustomFields.length > 0 && (
+                        <Box sx={{ mt: 2 }}>
+                            <Divider sx={{ mb: 2 }} />
+                            <Typography variant="subtitle2" sx={{ mb: 1.5 }}>
+                                Additional Information
+                            </Typography>
+                            <CustomFields
+                                key={contact?.id ?? "new"}
+                                entity={entity}
+                                values={customFieldValues(contact?.meta_data)}
+                                columns={1}
+                            />
+                        </Box>
+                    )}
                 </DialogContent>
                 <DialogActions>
                     <Button onClick={handleClose}>Cancel</Button>

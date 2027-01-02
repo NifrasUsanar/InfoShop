@@ -39,6 +39,7 @@ export default function PrintReceiptModal({
                 <ReceiptDisplay
                     sale={receiptData?.sale}
                     salesItems={receiptData?.salesItems}
+                    adjustments={receiptData?.adjustments ?? []}
                     settings={receiptData?.settings}
                     user_name={receiptData?.user_name}
                     credit_sale={false}

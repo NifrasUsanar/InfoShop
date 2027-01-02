@@ -7,6 +7,7 @@ use App\Models\Product;
 use App\Models\ProductBatch;
 use App\Models\ProductStock;
 use App\Models\Collection;
+use App\Models\UnitType;
 use Illuminate\Support\Facades\DB;
 
 class DemoProductSeeder extends Seeder
@@ -59,11 +60,22 @@ class DemoProductSeeder extends Seeder
         DB::beginTransaction();
         try {
             foreach ($products as $index => [$name, $sku, $unit, $catName, $brandName, $cost, $price, $stock, $alertQty, $featured]) {
+                $unitType = UnitType::firstOrCreate(
+                    ['code' => $unit],
+                    [
+                        'name' => $unit,
+                        'allow_decimal' => false,
+                        'is_active' => true,
+                        'sort_order' => 200,
+                    ]
+                );
+
                 $product = Product::create([
                     'name'            => $name,
                     'sku'             => $sku,
                     'barcode'         => '600' . str_pad($index + 1, 9, '0', STR_PAD_LEFT),
-                    'unit'            => $unit,
+                    'unit'            => $unitType->code,
+                    'unit_type_id'    => $unitType->id,
                     'category_id'     => $cat[$catName] ?? null,
                     'brand_id'        => $brand[$brandName] ?? null,
                     'alert_quantity'  => $alertQty,

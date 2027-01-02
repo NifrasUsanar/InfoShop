@@ -1,13 +1,55 @@
 import React, { createContext, useContext, useMemo, useState, useEffect, useRef } from 'react';
 import useCartBase from './useCartBase';
 import axios from 'axios';
+import {
+  calculateChargeAmount as computeChargeAmount,
+  chargeBaseAfterDiscount,
+  normalizeDefaultCharges,
+} from '@/lib/charges';
 
 const SalesContext = createContext();
 
 const SalesProvider = ({ children, cartType = 'sales_cart', defaultCharges = [] }) => {
-  const { cartState, addToCart, removeFromCart, updateProductQuantity, emptyCart, updateCartItem, holdCart, setHeldCartToCart, removeHeldItem } = useCartBase(cartType);
+  const { cartState, addToCart, removeFromCart, updateProductQuantity, emptyCart, updateCartItem, holdCart: holdCartBase, setHeldCartToCart: setHeldCartToCartBase, removeHeldItem } = useCartBase(cartType);
   const [charges, setCharges] = useState([]);
   const [discount, setDiscount] = useState(0);
+
+  const buildDefaultCharges = () => {
+    const isReturn = cartType === 'sales_return_cart';
+
+    return normalizeDefaultCharges(defaultCharges, isReturn);
+  };
+
+  const holdCart = async (meta = {}) => {
+    const result = await holdCartBase({
+      ...meta,
+      charges,
+      discount,
+    });
+    setCharges(buildDefaultCharges());
+    setDiscount(0);
+    return result;
+  };
+
+  const setHeldCartToCart = (payload) => {
+    if (Array.isArray(payload)) {
+      setHeldCartToCartBase(payload);
+      return;
+    }
+
+    if (payload && typeof payload === 'object' && Array.isArray(payload.items)) {
+      if (payload.items.length > 0) {
+        setHeldCartToCartBase(payload.items);
+      }
+      if (Array.isArray(payload.charges)) {
+        setCharges(payload.charges);
+      }
+      setDiscount(Number(payload.discount ?? 0));
+      return;
+    }
+
+    setHeldCartToCartBase(payload);
+  };
 
   // Track previous defaultCharges to prevent infinite loops
   const prevDefaultChargesRef = useRef();
@@ -26,22 +68,7 @@ const SalesProvider = ({ children, cartType = 'sales_cart', defaultCharges = [] 
     prevDefaultChargesRef.current = defaultCharges;
     prevCartTypeRef.current = cartType;
 
-    const isReturn = cartType === 'sales_return_cart';
-
-    // Normalize defaultCharges to always be an array
-    const chargesData = Array.isArray(defaultCharges) ? defaultCharges : [];
-
-    if (chargesData.length > 0) {
-      const mapped = chargesData.map((charge) => ({
-        ...charge,
-        id: charge.id || `charge_${Math.random()}`,
-        rate_value: isReturn ? -Math.abs(charge.rate_value) : Number(charge.rate_value),
-      }));
-
-      setCharges(mapped);
-    } else {
-      setCharges([]);
-    }
+    setCharges(buildDefaultCharges());
   }, [defaultCharges, cartType]);
 
   const addCharge = (charge) => {
@@ -91,29 +118,45 @@ const SalesProvider = ({ children, cartType = 'sales_cart', defaultCharges = [] 
     );
   }, [cartState]);
 
-  const calculateChargeAmount = (charge) => {
-    if (charge.rate_type === 'percentage') {
-      // Use absolute value of cartTotal for calculation (handles negative returns correctly)
-      const absCartTotal = Math.abs(cartTotal);
-      const amount = (absCartTotal * Number(charge.rate_value)) / 100;
-      return amount;
+  const returnChargeAmount = (charge) => {
+    if (cartType !== 'sales_return_cart') {
+      return null;
     }
-    return Number(charge.rate_value);
+
+    const originalAmount = Number(charge.original_amount);
+    const originalQuantity = Number(charge.original_quantity);
+    if (!Number.isFinite(originalAmount) || !Number.isFinite(originalQuantity) || originalQuantity <= 0) {
+      return null;
+    }
+
+    const proportion = Math.min(1, Math.abs(Number(totalQuantity || 0)) / originalQuantity);
+    return -Math.abs(originalAmount) * proportion;
+  };
+
+  const calculateChargeAmount = (charge) => {
+    const returnedAmount = returnChargeAmount(charge);
+    if (returnedAmount !== null) {
+      return returnedAmount;
+    }
+
+    return computeChargeAmount(charge, Math.abs(cartTotal));
   };
 
   const calculateChargeAmountWithDiscount = (charge, discountAmount = discount) => {
-    // Use absolute value of cartTotal for calculation (handles negative returns correctly)
-    const absCartTotal = Math.abs(cartTotal);
-    const discountedCartTotal = Math.max(absCartTotal - discountAmount, 0);
-    if (charge.rate_type === 'percentage') {
-      const amount = (discountedCartTotal * Number(charge.rate_value)) / 100;
-      return amount;
+    const returnedAmount = returnChargeAmount(charge);
+    if (returnedAmount !== null) {
+      return returnedAmount;
     }
-    return Number(charge.rate_value);
+
+    const discountedCartTotal = chargeBaseAfterDiscount(cartTotal, discountAmount);
+    return computeChargeAmount(charge, discountedCartTotal);
   };
 
   const calculateChargesWithDiscount = (discountAmount) => {
-    return charges.reduce((sum, charge) => sum + calculateChargeAmountWithDiscount(charge, discountAmount), 0);
+    return charges.reduce(
+      (sum, charge) => sum + calculateChargeAmountWithDiscount(charge, discountAmount),
+      0
+    );
   };
 
   const totalChargeAmount = useMemo(() => {
@@ -129,20 +172,7 @@ const SalesProvider = ({ children, cartType = 'sales_cart', defaultCharges = [] 
     emptyCart();
 
     // Reset charges to default charges
-    const isReturn = cartType === 'sales_return_cart';
-    const chargesData = Array.isArray(defaultCharges) ? defaultCharges : [];
-
-    if (chargesData.length > 0) {
-      const mapped = chargesData.map((charge) => ({
-        ...charge,
-        id: charge.id || `charge_${Math.random()}`,
-        rate_value: isReturn ? -Math.abs(charge.rate_value) : Number(charge.rate_value),
-      }));
-      setCharges(mapped);
-    } else {
-      setCharges([]);
-    }
-
+    setCharges(buildDefaultCharges());
     setDiscount(0);
   };
 

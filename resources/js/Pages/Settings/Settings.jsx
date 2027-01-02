@@ -37,6 +37,7 @@ import TelegramSetting from "./Partials/TelegramSetting";
 import LoyaltyPointsSetting from "./Partials/LoyaltyPointsSetting";
 import CurrencySetting from "./Partials/CurrencySetting";
 import InvoiceNumberingSetting from "./Partials/InvoiceNumberingSetting";
+import UnitTypeSettings from "./Partials/UnitTypeSettings";
 import BarcodeTemplateEditor from "./Partials/BarcodeTemplateEditor";
 import BarcodeTemplateDesigner from "./Partials/BarcodeTemplateDesigner";
 import ReceiptSettingsPreview from "./Partials/ReceiptSettingsPreview";
@@ -56,7 +57,7 @@ const VisuallyHiddenInput = styled("input")({
     width: 1,
 });
 
-const SETTINGS_TABS = ["shop", "receipt", "email", "barcode", "currency", "numbering", "misc", "modules", "loyalty", "mail", "telegram"];
+const SETTINGS_TABS = ["shop", "receipt", "email", "barcode", "currency", "numbering", "units", "misc", "modules", "loyalty", "mail", "telegram"];
 
 // The selected tab lives in the address (?tab=currency), so a refresh opens the
 // same tab again. Anything else falls back to the first tab.
@@ -117,7 +118,7 @@ function TabPanel(props) {
     );
 }
 
-export default function Setting({ settings }) {
+export default function Setting({ settings, unitTypes = [] }) {
     const [settingFormData, setSettingFormData] = useState(() => {
         let currencySettings = {
             currency_symbol: 'Rs.',
@@ -360,6 +361,7 @@ export default function Setting({ settings }) {
                         <Tab label="BARCODE" value="barcode" />
                         <Tab label="CURRENCY" value="currency" />
                         <Tab label="NUMBERING" value="numbering" />
+                        <Tab label="UNITS" value="units" />
                         <Tab label="MISC" value="misc" />
                         <Tab label="MODULES" value="modules" />
                         <Tab label="LOYALTY" value="loyalty" />
@@ -818,6 +820,9 @@ export default function Setting({ settings }) {
 
                 <TabPanel value={tabValue} index={'numbering'}>
                     <InvoiceNumberingSetting handleSubmit={handleSubmit} settingFormData={settingFormData} handleChange={handleChange} setSettingFormData={setSettingFormData} />
+                </TabPanel>
+                <TabPanel value={tabValue} index={'units'}>
+                    <UnitTypeSettings unitTypes={unitTypes} />
                 </TabPanel>
                 <TabPanel value={tabValue} index={'misc'}>
                     <MiscSetting handleSubmit={handleSubmit} settingFormData={settingFormData} handleChange={handleChange} setSettingFormData={setSettingFormData} settings={settings} />

@@ -5,7 +5,7 @@ import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
 import { IconCash, IconPercentage, IconX } from "@tabler/icons-react";
-import { Box, Grid, IconButton, TextField, FormControlLabel, Checkbox } from "@mui/material";
+import { Box, Grid, IconButton, TextField, FormControlLabel, Checkbox, Divider, Typography } from "@mui/material";
 
 import PrintReceiptModal from "@/Components/PrintReceiptModal";
 
@@ -21,6 +21,11 @@ import { SharedContext } from "@/Context/SharedContext";
 import { useCurrencyFormatter, toNumeric } from "@/lib/currencyFormatter";
 import { useCurrencyStore } from "@/stores/currencyStore";
 import LoyaltyRedeemField from "@/Components/LoyaltyRedeemField";
+import CustomFields, {
+    customFieldValues,
+    useCustomFields,
+} from "@/Components/CustomFields";
+import { hasOpenDialog, isPosShortcut, POS_SHORTCUTS } from "../posShortcuts";
 
 export default function CashCheckoutDialog({ disabled }) {
     const formatCurrency = useCurrencyFormatter();
@@ -29,6 +34,13 @@ export default function CashCheckoutDialog({ disabled }) {
     const return_sale_id = usePage().props.sale_id;
     const edit_sale = usePage().props.edit_sale;
     const edit_sale_id = usePage().props.sale_id;
+    const sale_data = usePage().props.sale_data;
+    const saleCustomFields = useCustomFields("sale");
+    const paymentMethods = usePage().props.paymentMethods ?? [];
+    const cashMethod =
+        paymentMethods.find((method) => method.behavior === "cash") || null;
+    const cashMethodKey = cashMethod?.key || "Cash";
+    const cashLabel = (cashMethod?.name || "Cash").toUpperCase();
 
     const { cartState, cartTotal, totalProfit, emptyCart, charges, totalChargeAmount, finalTotal, discount, setDiscount: setContextDiscount, calculateChargesWithDiscount } = useCart();
     const { selectedCustomer, saleDate, saleTime } = useContext(SharedContext);
@@ -45,10 +57,13 @@ export default function CashCheckoutDialog({ disabled }) {
     const [loyaltyPointsRedeemed, setLoyaltyPointsRedeemed] = useState(0);
     const [loyaltyDiscount, setLoyaltyDiscount] = useState(0);
     const isMobile = window.innerWidth < 768;
+    const isRefund = return_sale || cartTotal < 0;
 
-    // Calculate reactive final total with bill discount, charges and loyalty redemption
+    // Calculate reactive final total with bill discount, charges and loyalty redemption.
+    // A return keeps its negative total so the refund amount and REFUND action stay usable.
     const payableBeforeLoyalty = (cartTotal - discount) + recalculatedCharges;
-    const reactiveFinalTotal = Math.max(0, payableBeforeLoyalty - loyaltyDiscount);
+    const rawFinalTotal = payableBeforeLoyalty - loyaltyDiscount;
+    const reactiveFinalTotal = isRefund ? rawFinalTotal : Math.max(0, rawFinalTotal);
     const loyaltyEligible = !return_sale && !edit_sale && cartTotal > 0;
     const loyaltyMin = Number(loyaltySettings?.min_points_for_redeem || 0);
     const loyaltyValid = loyaltyPointsRedeemed === 0 || loyaltyPointsRedeemed >= loyaltyMin;
@@ -89,6 +104,18 @@ export default function CashCheckoutDialog({ disabled }) {
         setOpen(false);
     };
 
+    useEffect(() => {
+        const handleShortcut = (event) => {
+            if (!isPosShortcut(event, POS_SHORTCUTS.cash)) return;
+            event.preventDefault();
+            if (disabled || !cashMethod || open || hasOpenDialog()) return;
+            handleClickOpen();
+        };
+
+        window.addEventListener('keydown', handleShortcut);
+        return () => window.removeEventListener('keydown', handleShortcut);
+    }, [disabled, cashMethod, open]);
+
     const handleSubmit = (event) => {
         event.preventDefault();
         if (loading) return;
@@ -118,7 +145,7 @@ export default function CashCheckoutDialog({ disabled }) {
         formJson.profit_amount = totalProfit - discount - loyaltyDiscount; // total profit includes bill discount and loyalty redemption also
         formJson.sale_date = saleDate;
         formJson.sale_time = saleTime;
-        formJson.payment_method = 'Cash'
+        formJson.payment_method = cashMethodKey
         formJson.contact_id = selectedCustomer.id
         formJson.return_sale = return_sale;
         formJson.return_sale_id = return_sale_id;
@@ -159,11 +186,12 @@ export default function CashCheckoutDialog({ disabled }) {
                 // console.error("Submission failed with errors:", error);
                 Swal.fire({
                     title: "Failed!",
-                    text: error.response.data.error,
+                    text:
+                        error?.response?.data?.error ||
+                        error?.response?.data?.message ||
+                        "Checkout failed.",
                     icon: "error",
                     showConfirmButton: true,
-                    // timer: 2000,
-                    // timerProgressBar: true,
                 });
                 console.log(error);
             }).finally(() => {
@@ -192,10 +220,13 @@ export default function CashCheckoutDialog({ disabled }) {
                 size="large"
                 endIcon={<IconCash size={20} stroke={1.8} />}
                 onClick={handleClickOpen}
-                disabled={disabled}
+                disabled={disabled || !cashMethod}
+                aria-keyshortcuts={POS_SHORTCUTS.cash}
                 fullWidth
             >
-                {reactiveFinalTotal < 0 ? `REFUND ${formatCurrency(Math.abs(reactiveFinalTotal))}` : `CASH ${formatCurrency(reactiveFinalTotal)}`}
+                {reactiveFinalTotal < 0
+                    ? `REFUND ${formatCurrency(Math.abs(reactiveFinalTotal))} (${POS_SHORTCUTS.cash})`
+                    : `${cashLabel} ${formatCurrency(reactiveFinalTotal)} (${POS_SHORTCUTS.cash})`}
             </Button>
             <Dialog
                 fullWidth={true}
@@ -227,6 +258,15 @@ export default function CashCheckoutDialog({ disabled }) {
                     <IconX size={20} stroke={1.8} />
                 </IconButton>
                 <DialogContent>
+                    {cashMethod?.requires_reference && (
+                        <TextField
+                            fullWidth
+                            required
+                            name="reference"
+                            label={cashMethod.reference_label || "Reference"}
+                            sx={{ mb: 2 }}
+                        />
+                    )}
                     <TextField
                         id="txtAmount"
                         fullWidth
@@ -346,6 +386,21 @@ export default function CashCheckoutDialog({ disabled }) {
                         multiline
                         sx={{ mt: '2rem', }}
                     />
+
+                    {saleCustomFields.length > 0 && (
+                        <Box sx={{ mt: 2 }}>
+                            <Divider sx={{ mb: 2 }} />
+                            <Typography variant="subtitle2" sx={{ mb: 1.5 }}>
+                                Additional Information
+                            </Typography>
+                            <CustomFields
+                                key={`cash-${sale_data?.id ?? "new"}`}
+                                entity="sale"
+                                values={customFieldValues(sale_data?.meta_data)}
+                                columns={1}
+                            />
+                        </Box>
+                    )}
 
                     <Grid container size={12} sx={{ mt: "2rem", mb: "1rem" }}>
                         <FormControlLabel

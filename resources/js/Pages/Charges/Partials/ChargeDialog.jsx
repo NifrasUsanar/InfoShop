@@ -16,12 +16,20 @@ import {
 import CloseIcon from "@mui/icons-material/Close";
 import { router } from "@inertiajs/react";
 import Swal from "sweetalert2";
+import {
+    DEFAULT_CHARGE_KIND,
+    DEFAULT_RATE_TYPE,
+    chargeKindLabel,
+    enumOptionLabel,
+    enumOptionValue,
+    rateTypeLabel,
+} from "@/lib/charges";
 
 const initialChargeFormState = {
     name: "",
-    charge_type: "custom",
+    charge_type: DEFAULT_CHARGE_KIND,
     rate_value: "",
-    rate_type: "fixed",
+    rate_type: DEFAULT_RATE_TYPE,
     description: "",
     is_active: true,
     is_default: false,
@@ -44,9 +52,9 @@ export default function ChargeDialog({
         if (isEditMode && chargeToEdit) {
             setChargeForm({
                 name: chargeToEdit.name || "",
-                charge_type: chargeToEdit.charge_type || "custom",
+                charge_type: chargeToEdit.charge_type || DEFAULT_CHARGE_KIND,
                 rate_value: chargeToEdit.rate_value || "",
-                rate_type: chargeToEdit.rate_type || "fixed",
+                rate_type: chargeToEdit.rate_type || DEFAULT_RATE_TYPE,
                 description: chargeToEdit.description || "",
                 is_active: chargeToEdit.is_active ?? true,
                 is_default: chargeToEdit.is_default ?? false,
@@ -170,11 +178,14 @@ export default function ChargeDialog({
                         variant="outlined"
                         size="small"
                     >
-                        {chargeTypes.map((type) => (
-                            <MenuItem key={type} value={type}>
-                                {type.replace(/_/g, " ").toUpperCase()}
-                            </MenuItem>
-                        ))}
+                        {chargeTypes.map((option) => {
+                            const value = enumOptionValue(option);
+                            return (
+                                <MenuItem key={value} value={value}>
+                                    {enumOptionLabel(option, chargeKindLabel)}
+                                </MenuItem>
+                            );
+                        })}
                     </TextField>
 
                     {/* Rate Value */}
@@ -209,13 +220,14 @@ export default function ChargeDialog({
                         variant="outlined"
                         size="small"
                     >
-                        {rateTypes.map((type) => (
-                            <MenuItem key={type} value={type}>
-                                {type === "percentage"
-                                    ? "Percentage (%)"
-                                    : "Fixed Amount"}
-                            </MenuItem>
-                        ))}
+                        {rateTypes.map((option) => {
+                            const value = enumOptionValue(option);
+                            return (
+                                <MenuItem key={value} value={value}>
+                                    {enumOptionLabel(option, rateTypeLabel)}
+                                </MenuItem>
+                            );
+                        })}
                     </TextField>
 
                     {/* Description */}

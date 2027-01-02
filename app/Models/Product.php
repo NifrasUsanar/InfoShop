@@ -37,6 +37,7 @@ class Product extends Model
         'barcode',
         'image_url',
         'unit',
+        'unit_type_id',
         'quantity',
         'alert_quantity',
         'is_stock_managed',
@@ -67,5 +68,10 @@ class Product extends Model
     public function collections()
     {
         return $this->belongsToMany(Collection::class, 'collection_product');
+    }
+
+    public function unitType()
+    {
+        return $this->belongsTo(UnitType::class);
     }
 }

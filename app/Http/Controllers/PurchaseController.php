@@ -13,6 +13,8 @@ use App\Models\ProductStock;
 use App\Models\PurchaseTransaction;
 use App\Models\CashLog;
 use App\Models\Product;
+use App\Services\CustomFieldService;
+use App\Services\PaymentMethodService;
 use Carbon\Carbon;
 
 use Illuminate\Support\Facades\DB;
@@ -118,7 +120,7 @@ class PurchaseController extends Controller
 
             // Delete transactions, reversing their balance effects.
             foreach ($purchase->transactions as $transaction) {
-                if ($transaction->payment_method === 'Cash') {
+                if (PaymentMethodService::isCash($transaction->payment_method)) {
                     CashLog::where('reference_id', $transaction->id)
                         ->where('source', 'purchases')
                         ->delete();
@@ -176,7 +178,7 @@ class PurchaseController extends Controller
         if ($isOriginal) {
             if (
                 $transaction->transaction_type === 'account'
-                || $transaction->payment_method === 'Credit'
+                || PaymentMethodService::isBalanceMethod($transaction->payment_method)
             ) {
                 return -$amount;
             }
@@ -184,7 +186,7 @@ class PurchaseController extends Controller
             return 0.0;
         }
 
-        if ($transaction->payment_method === 'Account') {
+        if (PaymentMethodService::isAccount($transaction->payment_method)) {
             return 0.0;
         }
 
@@ -227,12 +229,52 @@ class PurchaseController extends Controller
             'cartItems.*.batch_number' => 'nullable|string',
             'cartItems.*.status' => 'nullable|in:new,existing',
             'payments' => 'nullable|array',
-            'payments.*.payment_method' => 'required_with:payments|string|in:Cash,Credit,Cheque,Card,Account',
+            'payments.*.payment_method' => 'required_with:payments|string',
             'payments.*.amount' => 'required_with:payments|numeric|gt:0',
+            'payments.*.reference' => 'nullable|string|max:120',
         ]);
 
+        $customFieldValues = CustomFieldService::validateRequest($request, 'purchase');
+
         $cartItems = $request->input('cartItems', []);
-        $payments = $request->input('payments', []) ?? [];
+        $paymentsInput = $request->input('payments', []) ?? [];
+        $payments = [];
+
+        foreach ($paymentsInput as $payment) {
+            $method = PaymentMethodService::find($payment['payment_method'] ?? null);
+
+            if ($method === null || ! $method['is_active']) {
+                return response()->json([
+                    'message' => $method
+                        ? 'Payment method is inactive: '.$method['name']
+                        : 'Unknown payment method: '.($payment['payment_method'] ?? ''),
+                    'errors' => [
+                        'payments' => [
+                            $method
+                                ? 'Payment method is inactive: '.$method['name']
+                                : 'Unknown payment method: '.($payment['payment_method'] ?? ''),
+                        ],
+                    ],
+                ], 422);
+            }
+
+            $reference = isset($payment['reference']) ? trim((string) $payment['reference']) : '';
+
+            if ($method['requires_reference'] && $reference === '') {
+                $message = ($method['reference_label'] ?: 'Reference').' is required for '.$method['name'].'.';
+
+                return response()->json([
+                    'message' => $message,
+                    'errors' => ['payments' => [$message]],
+                ], 422);
+            }
+
+            $payments[] = array_merge($payment, [
+                'payment_method' => $method['key'],
+                'behavior' => $method['behavior'],
+                'reference' => $reference !== '' ? $reference : null,
+            ]);
+        }
 
         // The money is worked out here from the items, never taken from the
         // request: a purchase cannot claim a total that its items do not add
@@ -290,6 +332,9 @@ class PurchaseController extends Controller
                 'status' => 'pending',
                 'reference_no' => $validatedData['reference_no'] ?? null, // Optional
                 'note' => $validatedData['note'] ?? null, // Optional
+                'meta_data' => $customFieldValues !== null
+                    ? CustomFieldService::mergeMetaData(null, $customFieldValues)
+                    : null,
             ]);
             foreach ($cartItems as $item) {
                 $description = null;
@@ -408,11 +453,21 @@ class PurchaseController extends Controller
                     'transaction_date' => now(),
                     'amount' => $payment['amount'], // Amount from the payment array
                     'payment_method' => $payment['payment_method'],
+                    'reference' => $payment['reference'] ?? null,
                 ];
 
-                if ($payment['payment_method'] != 'Credit') {
+                if ($payment['behavior'] === 'credit') {
+                    $transactionData['transaction_type'] = 'purchase';
+                    PurchaseTransaction::create($transactionData);
+                    Contact::where('id', $purchase->contact_id)->decrement('balance', $payment['amount']);
+
+                    // Buying on credit settles the purchase: the money the shop
+                    // owes the vendor is carried by the vendor's balance, so the
+                    // purchase itself is not left sitting as unpaid.
+                    $purchaseAmountPaid += (float) $payment['amount'];
+                } else {
                     // Determine transaction type based on the payment method
-                    if ($payment['payment_method'] == 'Account') {
+                    if ($payment['behavior'] === 'account') {
                         // Set transaction type to 'account' for account payments
                         $transactionData['transaction_type'] = 'account';
                         Contact::where('id', $purchase->contact_id)->decrement('balance', $payment['amount']);
@@ -426,15 +481,6 @@ class PurchaseController extends Controller
 
                     // Create the transaction
                     PurchaseTransaction::create($transactionData);
-                } else if ($payment['payment_method'] == 'Credit') {
-                    $transactionData['transaction_type'] = 'purchase';
-                    PurchaseTransaction::create($transactionData);
-                    Contact::where('id', $purchase->contact_id)->decrement('balance', $payment['amount']);
-
-                    // Buying on credit settles the purchase: the money the shop
-                    // owes the vendor is carried by the vendor's balance, so the
-                    // purchase itself is not left sitting as unpaid.
-                    $purchaseAmountPaid += (float) $payment['amount'];
                 }
             }
 

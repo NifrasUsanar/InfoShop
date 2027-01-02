@@ -123,6 +123,7 @@ export default function CartTable() {
                                             <ButtonBase
                                                 component="button"
                                                 type="button"
+                                                tabIndex={0}
                                                 onClick={() => openCartItemModal(item, index)}
                                                 aria-haspopup="dialog"
                                                 sx={{
@@ -130,7 +131,14 @@ export default function CartTable() {
                                                     fontSize: '0.95rem',
                                                     lineHeight: 1.35,
                                                     textAlign: 'left',
+                                                    borderRadius: 0.5,
                                                     '&:hover .item-name': { textDecoration: 'underline' },
+                                                    '&:focus-visible': {
+                                                        outline: '2px solid',
+                                                        outlineColor: 'primary.main',
+                                                        outlineOffset: 2,
+                                                        '& .item-name': { textDecoration: 'underline' },
+                                                    },
                                                 }}
                                             >
                                                 <span className='item-name'>

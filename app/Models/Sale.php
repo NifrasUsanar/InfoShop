@@ -60,12 +60,17 @@ class Sale extends Model
         'cart_snapshot',
         'sale_time',
         'public_token',
+        'meta_data',
         // The replication's own bookkeeping: where the sale is on its way
         // to the master, and what the master said about it.
         'synced_at',
         'sync_state',
         'sync_error',
         'sync_attempts',
+    ];
+
+    protected $casts = [
+        'meta_data' => 'array',
     ];
 
     protected static function boot()
@@ -181,6 +186,12 @@ class Sale extends Model
     public function saleItems()
     {
         return $this->hasMany(SaleItem::class, 'sale_id');
+    }
+
+    // Applied taxes/fees, kept apart from merchandise lines.
+    public function adjustments()
+    {
+        return $this->hasMany(SaleAdjustment::class, 'sale_id');
     }
 
     public function items()

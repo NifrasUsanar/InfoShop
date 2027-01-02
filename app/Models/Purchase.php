@@ -41,6 +41,11 @@ class Purchase extends Model
         'reference_no',
         'note',
         'profit_amount',
+        'meta_data',
+    ];
+
+    protected $casts = [
+        'meta_data' => 'array',
     ];
 
     public function transactions()

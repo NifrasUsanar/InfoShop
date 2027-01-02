@@ -14,6 +14,7 @@ import {
 export default function NewReceipt({
     sale,
     salesItems,
+    adjustments = [],
     settings,
     user_name,
     template,
@@ -30,10 +31,11 @@ export default function NewReceipt({
             buildReceiptTemplateData({
                 sale,
                 salesItems,
+                adjustments,
                 settings: settings || {},
                 userName: user_name,
             }),
-        [sale, salesItems, settings, user_name]
+        [sale, salesItems, adjustments, settings, user_name]
     );
 
     if (!sale) {

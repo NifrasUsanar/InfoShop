@@ -6,6 +6,7 @@ import { useSales as useCart } from '@/Context/SalesContext';
 import { IconPlus, IconTrash } from "@tabler/icons-react";
 import axios from "axios";
 import { useCurrencyFormatter } from '@/lib/currencyFormatter';
+import { chargeOptionDisplay, chargeRateText } from '@/lib/charges';
 import { useCurrencyStore } from '@/stores/currencyStore';
 
 export default function CartSummary() {
@@ -114,9 +115,7 @@ export default function CartSummary() {
                                         {charge.name}
                                     </Typography>
                                     <Typography variant="caption" sx={{ color: "grey.600" }}>
-                                        {charge.rate_type === 'percentage'
-                                            ? `${charge.rate_value}%`
-                                            : `Fixed`}
+                                        {chargeRateText(charge)}
                                     </Typography>
                                 </Box>
                                 <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
@@ -207,7 +206,7 @@ export default function CartSummary() {
                     >
                         {chargesAvailableToAdd.map((charge) => (
                             <MenuItem key={charge.id} value={charge.id}>
-                                {charge.name} ({charge.rate_type === 'percentage' ? `${charge.rate_value}%` : `${currencySettings.currency_symbol}${charge.rate_value}`})
+                                {chargeOptionDisplay(charge, currencySettings.currency_symbol)}
                             </MenuItem>
                         ))}
                     </TextField>

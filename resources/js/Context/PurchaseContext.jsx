@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useMemo,useState } from 'react';
 import useCartBase from './useCartBase';
+import { calculateChargeAmount as computeChargeAmount } from '@/lib/charges';
 
 const PurchaseContext = createContext();
 
@@ -31,10 +32,7 @@ const PurchaseProvider = ({ children }) => {
 
 
     const calculateChargeAmount = (charge) => {
-        if (charge.rate_type === 'percentage') {
-            return (cartTotal * Number(charge.rate_value)) / 100;
-        }
-        return Number(charge.rate_value);
+        return computeChargeAmount(charge, cartTotal);
     };
 
     const totalChargeAmount = useMemo(() => {

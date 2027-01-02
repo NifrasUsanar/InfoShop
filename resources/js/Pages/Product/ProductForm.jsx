@@ -65,6 +65,10 @@ import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import productplaceholder from "@/Pages/Product/product-placeholder.webp";
 import BatchesTable from "./Partials/BatchesTable";
 import CollectionSelector from "./Partials/CollectionSelector";
+import CustomFields, {
+    customFieldValues,
+    useCustomFields,
+} from "@/Components/CustomFields";
 
 
 const VisuallyHiddenInput = styled("input")({
@@ -87,8 +91,11 @@ function FieldIcon({ icon: Icon }) {
     );
 }
 
-export default function Product({ product, collection, product_code, contacts = [], product_alert, misc_setting }) {
+export default function Product({ product, collection, product_code, contacts = [], product_alert, misc_setting, unitTypes = [] }) {
 
+    const defaultUnitType =
+        unitTypes.find((unit) => unit.code === "PC") || unitTypes[0] || null;
+    const productCustomFields = useCustomFields("product");
     const [discountType, setDiscountType] = useState("percentage");
     const [loading, setLoading] = useState(false);
     const [compressedFile, setCompressedFile] = useState(null);
@@ -112,7 +119,8 @@ export default function Product({ product, collection, product_code, contacts = 
         sku: "",
         barcode: product_code || "",
         featured_image: productplaceholder,
-        unit: "PC",
+        unit: defaultUnitType?.code || "PC",
+        unit_type_id: defaultUnitType?.id ?? "",
         quantity: "",
         alert_quantity: product_alert || 0,
         is_stock_managed: 1,
@@ -182,13 +190,23 @@ export default function Product({ product, collection, product_code, contacts = 
 
     useEffect(() => {
         if (product) {
+            const productUnitType =
+                unitTypes.find((unit) => unit.id === product.unit_type_id) ||
+                unitTypes.find(
+                    (unit) =>
+                        String(unit.code || "").toLowerCase() ===
+                        String(product.unit || "").toLowerCase()
+                ) ||
+                defaultUnitType;
+
             setFormData({
                 name: product.name,
                 description: product.description || "",
                 sku: product.sku || "",
                 barcode: product.barcode || "",
                 featured_image: product.image_url ? product.image_url : productplaceholder,
-                unit: product.unit || "PC",
+                unit: productUnitType?.code || product.unit || "PC",
+                unit_type_id: productUnitType?.id ?? "",
                 quantity: product.quantity || "",
                 alert_quantity: product.alert_quantity || 0,
                 is_stock_managed: product.is_stock_managed || false,
@@ -384,11 +402,12 @@ export default function Product({ product, collection, product_code, contacts = 
                                             <Grid size={{ xs: 12, sm: 4 }}>
                                                 <TextField
                                                     size="small"
-                                                    value={productFormData.unit}
+                                                    value={productFormData.unit_type_id ?? ""}
                                                     label="Product Unit"
                                                     onChange={handleChange}
-                                                    name="unit"
+                                                    name="unit_type_id"
                                                     select
+                                                    required
                                                     fullWidth
                                                     slotProps={{
                                                         input: {
@@ -398,9 +417,18 @@ export default function Product({ product, collection, product_code, contacts = 
                                                         },
                                                     }}
                                                 >
-                                                    <MenuItem value={"PC"}>PC</MenuItem>
-                                                    <MenuItem value={"KG"}>KG</MenuItem>
-                                                    <MenuItem value={"Meter"}>Meter</MenuItem>
+                                                    {unitTypes
+                                                        .filter(
+                                                            (unit) =>
+                                                                unit.is_active ||
+                                                                String(unit.id) ===
+                                                                    String(productFormData.unit_type_id)
+                                                        )
+                                                        .map((unit) => (
+                                                            <MenuItem key={unit.id} value={unit.id}>
+                                                                {unit.name} ({unit.code})
+                                                            </MenuItem>
+                                                        ))}
                                                 </TextField>
                                             </Grid>
                                             <Grid size={{ xs: 12, sm: 4 }}>
@@ -643,6 +671,22 @@ export default function Product({ product, collection, product_code, contacts = 
                                         </div>
                                         <div className="p-4">
                                             <BatchesTable product={product} batches={batches} contacts={contacts} onBatchesChange={handleBatchesChange} />
+                                        </div>
+                                    </div>
+                                )}
+
+                                {/* Custom Fields */}
+                                {productCustomFields.length > 0 && (
+                                    <div className="bg-white rounded-xl border border-gray-200 shadow-sm hover:shadow-md transition-all duration-200">
+                                        <div className="px-6 py-4 border-b border-gray-100">
+                                            <h3 className="text-lg font-bold text-gray-900">Custom Fields</h3>
+                                        </div>
+                                        <div className="px-6 py-5">
+                                            <CustomFields
+                                                key={product?.id ?? "new"}
+                                                entity="product"
+                                                values={customFieldValues(product?.meta_data)}
+                                            />
                                         </div>
                                     </div>
                                 )}

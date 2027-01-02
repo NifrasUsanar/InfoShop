@@ -21,6 +21,8 @@ class HeldCart extends Model
         'label',
         'note',
         'items',
+        'charges',
+        'discount',
         'item_count',
         'total',
         'deposit',
@@ -33,6 +35,8 @@ class HeldCart extends Model
 
     protected $casts = [
         'items' => 'array',
+        'charges' => 'array',
+        'discount' => 'float',
         'expires_at' => 'datetime',
         'resumed_at' => 'datetime',
         'synced_at' => 'datetime',
@@ -56,7 +60,7 @@ class HeldCart extends Model
             if (! Pos::isClient()) {
                 return;
             }
-            if ($cart->wasChanged(['status', 'items', 'contact_id', 'label', 'note', 'total', 'deposit', 'expires_at', 'resumed_at'])) {
+            if ($cart->wasChanged(['status', 'items', 'charges', 'discount', 'contact_id', 'label', 'note', 'total', 'deposit', 'expires_at', 'resumed_at'])) {
                 $cart->synced_at = null;
                 $cart->saveQuietly();
             }

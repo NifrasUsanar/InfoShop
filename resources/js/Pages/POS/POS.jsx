@@ -3,6 +3,7 @@ import { Head, Link, router } from "@inertiajs/react";
 import {
     AppBar,
     Box,
+    Button,
     CssBaseline,
     Divider,
     Drawer,
@@ -15,6 +16,7 @@ import {
 } from "@mui/material";
 import { styled } from "@mui/material/styles";
 import {
+    IconApps,
     IconChevronLeft,
     IconClock,
     IconHome,
@@ -38,6 +40,7 @@ import { useEditSaleCartSnapshot } from "@/hooks/useEditSaleCartSnapshot";
 import CartItemsTop from "./Partial/CartItemsTop";
 import OpenShiftDialog from "@/Components/OpenShiftDialog";
 import Swal from "sweetalert2";
+import { hasOpenDialog, isPosShortcut, POS_SHORTCUTS } from "./posShortcuts";
 
 const drawerWidth = 530;
 
@@ -72,6 +75,7 @@ function POS({ products, customers, return_sale, categories, edit_sale, sale_dat
     const shiftRequired = Boolean(shift?.requires_shift && !shift?.active);
     const [mobileOpen, setMobileOpen] = useState(false);
     const [isClosing, setIsClosing] = useState(false);
+    const [browseOpen, setBrowseOpen] = useState(false);
     const [dataProducts, setDataProducts] = useState(products);
     const [templates, setTemplates] = useState([]);
     const [viewMode, setViewMode] = useState('products'); // 'products' or 'collections'
@@ -89,8 +93,23 @@ function POS({ products, customers, return_sale, categories, edit_sale, sale_dat
     const isTableLayout = layout === 'table' && !isSmallScreen;
 
     const handleLayoutToggle = () => {
+        setBrowseOpen(false);
         setStoredLayout(layout === 'table' ? 'grid' : 'table');
     };
+
+    useEffect(() => {
+        if (!isTableLayout) return;
+
+        const handleShortcut = (event) => {
+            if (!isPosShortcut(event, POS_SHORTCUTS.browse)) return;
+            event.preventDefault();
+            if (hasOpenDialog()) return;
+            setBrowseOpen(true);
+        };
+
+        window.addEventListener("keydown", handleShortcut);
+        return () => window.removeEventListener("keydown", handleShortcut);
+    }, [isTableLayout]);
 
     const handleDrawerClose = () => {
         setIsClosing(true);
@@ -262,15 +281,65 @@ function POS({ products, customers, return_sale, categories, edit_sale, sale_dat
                         >
                             <CartIcon></CartIcon>
                         </IconButton>
-                        <Box sx={{ display: { xs: "none", sm: "flex" } }}>
+                        <Box
+                            sx={{
+                                display: isTableLayout
+                                    ? { xs: "none", md: "none", lg: "flex" }
+                                    : { xs: "none", sm: "flex" },
+                            }}
+                        >
                             <Typography variant="h4" noWrap component="h1">
                                 POS
                             </Typography>
                         </Box>
 
-                        {/* Product Search Box - in the table layout the search sits above the cart table instead */}
                         {isTableLayout ? (
-                            <Box sx={{ flexGrow: 1 }} />
+                            <Box
+                                sx={{
+                                    flex: 1,
+                                    minWidth: 0,
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: 1,
+                                    ml: { lg: 1 },
+                                }}
+                            >
+                                <SearchBox
+                                    compact
+                                    sx={{
+                                        ml: 0,
+                                        flex: 1,
+                                        width: "auto",
+                                        minWidth: 0,
+                                        height: "44px",
+                                        boxShadow: "none",
+                                        color: "text.primary",
+                                    }}
+                                />
+                                <Button
+                                    variant="contained"
+                                    startIcon={<IconApps size={18} stroke={1.8} />}
+                                    onClick={() => setBrowseOpen(true)}
+                                    aria-keyshortcuts={POS_SHORTCUTS.browse}
+                                    aria-label={`Browse products (${POS_SHORTCUTS.browse})`}
+                                    sx={{
+                                        height: "44px",
+                                        px: 2,
+                                        flexShrink: 0,
+                                        whiteSpace: "nowrap",
+                                        bgcolor: "common.white",
+                                        color: "primary.dark",
+                                        boxShadow: "none",
+                                        fontWeight: 600,
+                                        "&:hover": {
+                                            bgcolor: "grey.100",
+                                            boxShadow: "none",
+                                        },
+                                    }}
+                                >
+                                    {`Browse (${POS_SHORTCUTS.browse})`}
+                                </Button>
+                            </Box>
                         ) : (
                             <Box
                                 sx={{
@@ -347,6 +416,9 @@ function POS({ products, customers, return_sale, categories, edit_sale, sale_dat
                         drawerWidth={drawerWidth}
                         customers={customers}
                         return_sale={return_sale}
+                        productGridProps={productGridProps}
+                        browseOpen={browseOpen}
+                        setBrowseOpen={setBrowseOpen}
                     />
                 ) : (
                     <>

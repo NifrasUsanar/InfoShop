@@ -6,6 +6,8 @@ use Illuminate\Http\Request;
 use Inertia\Middleware;
 use App\Helpers\Pos;
 use App\Models\Setting;
+use App\Services\CustomFieldService;
+use App\Services\PaymentMethodService;
 use Illuminate\Support\Facades\Auth;
 use Spatie\Permission\Models\Role;
 
@@ -74,6 +76,11 @@ class HandleInertiaRequests extends Middleware
                 'currency_settings'=>$currencySettings,
             ],
             'modules'=> $modules ?? [],
+            'paymentMethods' => PaymentMethodService::sharedPayload(),
+            'paymentMethodLabels' => collect(PaymentMethodService::all())
+                ->mapWithKeys(fn (array $method) => [$method['key'] => $method['name']])
+                ->all(),
+            'customFields' => CustomFieldService::groupedActive(),
             'userPermissions'=>$permissions->pluck('name'),
             // "master" or "client": on a client the master-owned sections are
             // read-only, and the counter may be missing its master.

@@ -7,13 +7,33 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version (e.g. v1.0.0)'
+        description: 'Release version (e.g. 1.7.1 or v1.7.1)'
         required: true
         type: string
-        
+      launcher_version:
+        description: 'Optional launcher version for the shared manifest (e.g. 0.1.0)'
+        required: false
+        default: ''
+        type: string
+      launcher_url:
+        description: 'Optional launcher bundle URL (defaults to this release asset infoshop-pos-<version>.zip)'
+        required: false
+        default: ''
+        type: string
+      launcher_sha256:
+        description: 'Optional launcher bundle SHA-256'
+        required: false
+        default: ''
+        type: string
+      launcher_size:
+        description: 'Optional launcher bundle size in bytes'
+        required: false
+        default: '0'
+        type: string
+
 permissions:
   contents: write
-  
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -23,10 +43,22 @@ jobs:
         id: version
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "tag=${{ github.event.inputs.version }}" >> $GITHUB_OUTPUT
+            RAW="${{ github.event.inputs.version }}"
           else
-            echo "tag=${{ github.ref_name }}" >> $GITHUB_OUTPUT
+            RAW="${{ github.ref_name }}"
           fi
+          RAW="${RAW#v}"
+          if [ -z "$RAW" ]; then
+            echo "A release version is required." >&2
+            exit 1
+          fi
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="$RAW"
+          else
+            TAG="v$RAW"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "number=$RAW" >> "$GITHUB_OUTPUT"
 
       - name: Checkout code
         uses: actions/checkout@v7
@@ -52,17 +84,13 @@ jobs:
           npm ci
           npm run build
 
-      - name: Copy .env.example to .env and generate key
+      - name: Create required directories
         run: |
-          cp .env.example .env
-          php artisan key:generate
-
-      - name: Create required directories with .gitkeep
-        run: |
+          mkdir -p bootstrap/cache
           mkdir -p storage/framework/cache
           mkdir -p storage/framework/sessions
           mkdir -p storage/framework/views
-          mkdir -p storage/app
+          mkdir -p storage/app/public
           mkdir -p storage/logs
           touch storage/framework/cache/.gitkeep
           touch storage/framework/sessions/.gitkeep
@@ -70,39 +98,48 @@ jobs:
           touch storage/app/.gitkeep
           touch storage/logs/.gitkeep
 
-      - name: Create release package
+      - name: Create compact app-core release package
         run: |
-          VERSION=${{ steps.version.outputs.tag }}
-          zip -r infoshop-${VERSION}.zip . \
-            --exclude "*.git*" \
-            --exclude ".github/*" \
-            --exclude "node_modules/*" \
-            --exclude "tests/*" \
-            --exclude ".env" \
-            --exclude "storage/logs/*.log" \
-            --exclude "*.zip"
-          echo "Package created: infoshop-${VERSION}.zip"
-          ls -lh infoshop-${VERSION}.zip
+          VERSION="${{ steps.version.outputs.number }}"
+          rm -rf app-release
+          mkdir -p app-release/resources
 
-      - name: Generate version.json
-        run: |
-          VERSION=${{ steps.version.outputs.tag }}
-          VERSION_NUMBER=${VERSION#v}
-          cat > version.json << EOF
+          cp -R app bootstrap config database lang routes vendor artisan app-release/
+          cp -R public app-release/public
+
+          # Only runtime resources: Blade views, email templates and language files.
+          cp -R resources/views app-release/resources/views
+          if [ -d resources/email-templates ]; then
+            cp -R resources/email-templates app-release/resources/email-templates
+          fi
+          if [ -d resources/lang ]; then
+            cp -R resources/lang app-release/resources/lang
+          fi
+
+          # Never ship local environment, uploads, dev server pointers or databases.
+          rm -f app-release/.env app-release/.env.example
+          rm -rf app-release/public/storage app-release/public/hot
+          find app-release/database -maxdepth 2 \( -name '*.sqlite' -o -name '*.sqlite-*' \) -delete
+          find app-release/bootstrap/cache -mindepth 1 -maxdepth 1 ! -name '.gitignore' -delete
+          mkdir -p app-release/bootstrap/cache
+          touch app-release/bootstrap/cache/.gitkeep
+
+          # Runtime version metadata read by the launcher.
+          cat > app-release/version.json << EOF
           {
-            "version": "${VERSION_NUMBER}",
-            "tag": "${VERSION}",
-            "download_url": "https://github.com/${{ github.repository }}/releases/download/${VERSION}/infoshop-${VERSION}.zip",
-            "released_at": "$(date -u +%Y-%m-%d)",
-            "min_php": "8.2",
-            "changelog": "${{ github.event.head_commit.message }}"
+            "app_version": "${VERSION}",
+            "sync_protocol": "$(grep -oP "'sync_protocol'\s*=>\s*'\K[^']+" config/version.php | head -1)"
           }
           EOF
-          cat version.json
+
+          cd app-release
+          zip -r "../infoshop-app-${VERSION}.zip" .
+          cd ..
+          ls -lh "infoshop-app-${VERSION}.zip"
 
       - name: Extract release notes from CHANGELOG.md
         env:
-          VERSION: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.number }}
         run: |
           node - <<'JS'
           const fs = require("fs");
@@ -130,13 +167,64 @@ jobs:
           console.log(notes);
           JS
 
+      - name: Generate version.json manifest
+        env:
+          VERSION: ${{ steps.version.outputs.number }}
+          TAG: ${{ steps.version.outputs.tag }}
+          LAUNCHER_VERSION: ${{ github.event.inputs.launcher_version }}
+          LAUNCHER_URL: ${{ github.event.inputs.launcher_url }}
+          LAUNCHER_SHA256: ${{ github.event.inputs.launcher_sha256 }}
+          LAUNCHER_SIZE: ${{ github.event.inputs.launcher_size }}
+        run: |
+          APP_ZIP="infoshop-app-${VERSION}.zip"
+          APP_SIZE=$(stat -c%s "$APP_ZIP")
+          APP_SHA=$(sha256sum "$APP_ZIP" | awk '{print $1}')
+          node - <<'JS'
+          const fs = require("fs");
+
+          const version = process.env.VERSION;
+          const tag = process.env.TAG;
+          const repository = process.env.GITHUB_REPOSITORY;
+          const config = fs.readFileSync("config/version.php", "utf8");
+          const syncMatch = config.match(/'sync_protocol'\s*=>\s*'([^']+)'/);
+          const launcherVersion = String(process.env.LAUNCHER_VERSION || "").trim();
+          const launcherUrl = String(process.env.LAUNCHER_URL || "").trim() ||
+            `https://github.com/${repository}/releases/download/${tag}/infoshop-pos-${launcherVersion}.zip`;
+          const manifest = {
+            version,
+            tag,
+            released_at: new Date().toISOString().slice(0, 10),
+            min_php: "8.2",
+            sync_protocol: syncMatch ? syncMatch[1] : "1.0.0",
+            changelog: fs.readFileSync("release-notes.md", "utf8").trim(),
+            app: {
+              version,
+              url: `https://github.com/${repository}/releases/download/${tag}/infoshop-app-${version}.zip`,
+              sha256: process.env.APP_SHA,
+              size: Number(process.env.APP_SIZE),
+            },
+          };
+
+          if (launcherVersion) {
+            manifest.launcher = {
+              version: launcherVersion,
+              url: launcherUrl,
+              sha256: String(process.env.LAUNCHER_SHA256 || "").toLowerCase(),
+              size: Number(process.env.LAUNCHER_SIZE || 0),
+            };
+          }
+
+          fs.writeFileSync("version.json", JSON.stringify(manifest, null, 2) + "\n", "utf8");
+          console.log(manifest);
+          JS
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           name: InfoShop ${{ steps.version.outputs.tag }}
           files: |
-            infoshop-${{ steps.version.outputs.tag }}.zip
+            infoshop-app-${{ steps.version.outputs.number }}.zip
             version.json
           body_path: release-notes.md
           draft: false

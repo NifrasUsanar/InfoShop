@@ -1,8 +1,11 @@
 import React, { useState, useContext, useRef, useEffect, useCallback } from "react";
 import {
+    Alert,
     Box,
+    CircularProgress,
     Divider,
     IconButton,
+    Snackbar,
     TextField,
     Autocomplete,
 } from "@mui/material";
@@ -12,7 +15,9 @@ import axios from "axios";
 import _ from "lodash";
 
 import { useSales as useCart } from "@/Context/SalesContext";
+import { previewCartAddition } from "@/Context/useCartBase";
 import { SharedContext } from "@/Context/SharedContext";
+import { useCurrencyFormatter } from "@/lib/currencyFormatter";
 
 /**
  * A product whose barcode or sku is exactly the searched text.
@@ -28,8 +33,9 @@ const findExactCode = (products, query) => {
     ) || null;
 };
 
-export default function SearchBox({ sx }) {
+export default function SearchBox({ sx, compact = false }) {
     const return_sale = usePage().props.return_sale;
+    const formatCurrency = useCurrencyFormatter();
     const { setCartItemModalOpen, setSelectedCartItem } = useContext(SharedContext);
 
     const { addToCart, cartState } = useCart();
@@ -37,51 +43,70 @@ export default function SearchBox({ sx }) {
     const [search_query, setQuery] = useState("");
     const [options, setOptions] = useState([]);
     const [inputValue, setInputValue] = useState("");
+    const [notice, setNotice] = useState("");
     const searchRef = useRef(null);
 
     // The debounced search runs with the state of the first render, so the
-    // cart is kept in a ref to always work on the current cart.
+    // cart and sale mode are kept in refs to always work on current state.
     const cartStateRef = useRef(cartState);
     useEffect(() => {
         cartStateRef.current = cartState;
     }, [cartState]);
 
+    const returnSaleRef = useRef(return_sale);
+    useEffect(() => {
+        returnSaleRef.current = return_sale;
+    }, [return_sale]);
+
     const addProductToCart = (product) => {
-        if (product.discount_percentage && Number(product.discount_percentage) !== 0) {
-            const discount = (product.price * product.discount_percentage) / 100;
-            product.discount = discount;
+        const quantityToAdd = returnSaleRef.current ? -1 : 1;
+        const productToAdd = { ...product, quantity: quantityToAdd };
+
+        if (productToAdd.discount_percentage && Number(productToAdd.discount_percentage) !== 0) {
+            const discount = (productToAdd.price * productToAdd.discount_percentage) / 100;
+            productToAdd.discount = discount;
         }
 
-        product.quantity = 1;
-        addToCart(product);
+        const preview = previewCartAddition(
+            cartStateRef.current,
+            productToAdd,
+            quantityToAdd
+        );
 
-        // This one enables the same item added multiple times and also ensure only the reload product is added, by this, we can get the last added item of reload product so we can modify the cart item. becuase we are using cartindex as an id to update cart item
-        if (product.product_type === "reload") {
-            const currentCart = cartStateRef.current;
-            const lastAddedIndex = currentCart.length > 0 ? currentCart.length : 0;
-            product.cart_index = lastAddedIndex;
-        }
+        addToCart(productToAdd, quantityToAdd);
 
-        setSelectedCartItem(product);
+        setSelectedCartItem({
+            ...productToAdd,
+            quantity: preview.newQuantity,
+            cart_index: preview.cartIndex,
+        });
         setCartItemModalOpen(true);
     };
 
-    const fetchProducts = (query) => {
+    const fetchProducts = (query, { notifyEmpty = false } = {}) => {
         const searchText = String(query || '').trim();
 
         if (searchText.length < 1) {
             return;
         }
 
+        setNotice("");
         setLoading(true);
         axios
             .get(`/products/search`, {
                 params: { search_query: searchText },
-            }) // Send both parameters
+            })
             .then((response) => {
-                const products = response.data.products || []; // Set options with response products
+                const products = response.data.products || [];
                 setOptions(products);
                 setLoading(false);
+
+                if (products.length === 0) {
+                    if (notifyEmpty) {
+                        setNotice(`No product found for "${searchText}".`);
+                    }
+                    return;
+                }
 
                 // An exact barcode/sku match is added right away, even when the
                 // search returned more than one product.
@@ -97,15 +122,16 @@ export default function SearchBox({ sx }) {
                 }
             })
             .catch((error) => {
-                console.error(error); // Log any errors
+                console.error(error);
                 setLoading(false);
+                setNotice("Product search failed. Please try again.");
             });
     };
 
     const debouncedFetchProducts = useCallback(
-        _.debounce((search_query) => {
-            fetchProducts(search_query);
-        }, 300), // 500ms debounce delay
+        _.debounce((query) => {
+            fetchProducts(query);
+        }, 300),
         []
     );
 
@@ -114,19 +140,40 @@ export default function SearchBox({ sx }) {
             searchRef.current.focus();
         }
         return () => {
-            debouncedFetchProducts.cancel(); // Cleanup: Cancel pending debounced calls
+            debouncedFetchProducts.cancel();
         };
     }, [debouncedFetchProducts]);
 
+    const submitSearch = (rawQuery) => {
+        const domValue = searchRef.current?.value;
+        const searchText = String(
+            rawQuery ?? (domValue !== undefined ? domValue : search_query || inputValue) ?? ""
+        ).trim();
+
+        if (!searchText) return;
+
+        debouncedFetchProducts.cancel();
+        const knownExact = findExactCode(options, searchText);
+
+        if (knownExact) {
+            setNotice("");
+            addProductToCart(knownExact);
+            return;
+        }
+
+        fetchProducts(searchText, { notifyEmpty: true });
+    };
+
     const onSearchInputChange = (e) => {
         const input = e.target.value;
-        setQuery(input); // Update query state immediately for responsive UI
+        setQuery(input);
 
         const searchText = input.trim();
 
         if (!searchText) {
             debouncedFetchProducts.cancel();
             setOptions([]);
+            setNotice("");
             return;
         }
 
@@ -138,12 +185,12 @@ export default function SearchBox({ sx }) {
             return;
         }
 
-        debouncedFetchProducts(searchText); // Call the debounced fetch logic
+        debouncedFetchProducts(searchText);
     };
 
     useEffect(() => {
         document.addEventListener("keydown", detectKyDown, true);
-    }, [])
+    }, []);
 
     const detectKyDown = (e) => {
         if (e.key === "ArrowUp") {
@@ -154,7 +201,7 @@ export default function SearchBox({ sx }) {
                 searchBox.select();
             }
         }
-    }
+    };
 
     return (
         <>
@@ -174,25 +221,33 @@ export default function SearchBox({ sx }) {
             >
                 <Autocomplete
                     id="searchBox"
-                    disabled={return_sale}
                     fullWidth
                     disableCloseOnSelect
                     freeSolo
                     options={options}
                     inputValue={inputValue}
                     handleHomeEndKeys
-                    inputProps={{
-                        'aria-label': 'Search products by name, barcode or SKU',
-                    }}
-
                     onInputChange={(event, value) => {
-                        setInputValue(value);
+                        const nextValue = event?.type === "reset" ? "" : value;
+                        setInputValue(nextValue);
+                        if (event?.type === "reset") {
+                            setQuery("");
+                            setOptions([]);
+                            setNotice("");
+                        }
                     }}
-                    // getOptionLabel={(option) => option.name || ''}
                     getOptionLabel={(option) =>
                         typeof option === "string"
                             ? option
-                            : `${option.name} | ${option.barcode} ${option.sku ? `| ${option.sku}` : ""} | ${option.batch_number} | Rs.${option.price}`
+                            : [
+                                  option.name,
+                                  option.barcode,
+                                  option.sku,
+                                  option.batch_number,
+                                  `${formatCurrency(option.price ?? 0)}${option.unit ? ` / ${option.unit}` : ""}`,
+                              ]
+                                  .filter(Boolean)
+                                  .join(" | ")
                     }
                     getOptionKey={(option) => option.id + option.batch_id}
                     onChange={(event, product) => {
@@ -201,31 +256,37 @@ export default function SearchBox({ sx }) {
                             typeof product === "object" &&
                             product.id
                         ) {
-                            addToCart(product); // Add product to cart
-                            product.quantity = 1
-
-                            // This one enables the same item added multiple times and also ensure only the reload product is added, by this, we can get the last added item of reload product so we can modify the cart item. becuase we are using cartindex as an id to update cart item
-                            if (product.product_type === "reload") {
-                                const lastAddedIndex = cartState.length > 0 ? cartState.length : 0;
-                                product.cart_index = lastAddedIndex;
-                            }
-
-                            setSelectedCartItem(product)
-                            setCartItemModalOpen(true)
+                            addProductToCart(product);
                         }
                     }}
+                    noOptionsText="No products found"
                     renderInput={(params) => (
                         <TextField
                             {...params}
                             inputRef={searchRef}
                             fullWidth
+                            size={compact ? "small" : "medium"}
                             placeholder="Search products, barcode or SKU"
                             id="searchBox"
-                            onChange={
-                                onSearchInputChange
-                            }
+                            onChange={onSearchInputChange}
                             onFocus={(event) => {
                                 event.target.select();
+                            }}
+                            slotProps={{
+                                ...params.slotProps,
+                                htmlInput: {
+                                    ...params.slotProps?.htmlInput,
+                                    'aria-label': 'Search products by name, barcode or SKU',
+                                    onKeyDown: (event) => {
+                                        if (event.key === "Enter") {
+                                            event.preventDefault();
+                                            event.stopPropagation();
+                                            submitSearch();
+                                            return;
+                                        }
+                                        params.slotProps?.htmlInput?.onKeyDown?.(event);
+                                    },
+                                },
                             }}
                             sx={{
                                 "& .MuiOutlinedInput-root": {
@@ -239,6 +300,10 @@ export default function SearchBox({ sx }) {
                                         border: "none", // Remove border when focused
                                     },
                                 },
+                                "& .MuiInputBase-input::placeholder": {
+                                    color: "text.secondary",
+                                    opacity: 1,
+                                },
                             }}
                         />
                     )}
@@ -248,12 +313,33 @@ export default function SearchBox({ sx }) {
                 <IconButton
                     type="button"
                     sx={{ p: "10px" }}
-                    aria-label="search"
+                    aria-label="Search products"
+                    onClick={() => submitSearch()}
+                    disabled={loading}
                 >
-                    <IconSearch size={22} stroke={1.8} />
+                    {loading ? (
+                        <CircularProgress size={20} color="primary" />
+                    ) : (
+                        <IconSearch size={22} stroke={1.8} />
+                    )}
                 </IconButton>
-
             </Box>
+
+            <Snackbar
+                open={Boolean(notice)}
+                autoHideDuration={2500}
+                onClose={() => setNotice("")}
+                anchorOrigin={{ vertical: "top", horizontal: "center" }}
+            >
+                <Alert
+                    severity="warning"
+                    variant="filled"
+                    onClose={() => setNotice("")}
+                    sx={{ width: "100%" }}
+                >
+                    {notice}
+                </Alert>
+            </Snackbar>
         </>
     );
 }

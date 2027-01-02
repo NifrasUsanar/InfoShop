@@ -1,4 +1,5 @@
 import React, { useState, useCallback, useRef, useEffect } from "react";
+import { usePage } from "@inertiajs/react";
 import { useDropzone } from 'react-dropzone';
 import axios from "axios";
 import { 
@@ -11,16 +12,23 @@ import {
     Database,
     FolderSync,
     Shield,
-    Zap
+    Zap,
+    RefreshCw,
+    Download
 } from "lucide-react";
 
 export default function UpdateV2Tab() {
+    const { currentVersion: propCurrentVersion } = usePage().props;
     const [file, setFile] = useState(null);
     const [uploading, setUploading] = useState(false);
     const [uploadProgress, setUploadProgress] = useState(0);
     const [status, setStatus] = useState('idle');
     const [logs, setLogs] = useState([]);
     const [error, setError] = useState(null);
+    const [updateInfo, setUpdateInfo] = useState(null);
+    const [checkingUpdate, setCheckingUpdate] = useState(false);
+    const [installingUpdate, setInstallingUpdate] = useState(false);
+    const [updateError, setUpdateError] = useState(null);
     const logsEndRef = useRef(null);
 
     const addLog = (message, type = 'info') => {
@@ -36,7 +44,77 @@ export default function UpdateV2Tab() {
         scrollToBottom();
     }, [logs]);
 
+    useEffect(() => {
+        checkForUpdates(false);
+    }, []);
+
     const MAX_FILE_SIZE = 50 * 1024 * 1024;
+
+    const formatBytes = (bytes) => {
+        if (!bytes || bytes <= 0) return '';
+        if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+        if (bytes >= 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+        return `${bytes} B`;
+    };
+
+    const checkForUpdates = async (force) => {
+        if (checkingUpdate || installingUpdate) return;
+        setCheckingUpdate(true);
+        setUpdateError(null);
+        try {
+            const response = await axios.get('/api/maintenance/update/check', {
+                params: force ? { force: 1 } : {},
+                timeout: 60000,
+            });
+            setUpdateInfo(response.data);
+        } catch (err) {
+            setUpdateError(err.response?.data?.error || err.message || 'Could not check for updates');
+        } finally {
+            setCheckingUpdate(false);
+        }
+    };
+
+    const handleInstallUpdate = async () => {
+        if (!updateInfo?.update_available || installingUpdate) return;
+        if (!window.confirm(`Update InfoShop to version ${updateInfo.latest_version}? The application will be put into maintenance mode while the update runs.`)) {
+            return;
+        }
+
+        setInstallingUpdate(true);
+        setUpdateError(null);
+        setStatus('idle');
+        setLogs([]);
+        addLog(`Preparing update to ${updateInfo.latest_version}...`, 'info');
+        addLog('Downloading the app update package from GitHub...', 'info');
+        addLog('The package is checked (size and SHA-256) before anything is replaced.', 'info');
+
+        try {
+            const response = await axios.post('/api/maintenance/update/install', {}, { timeout: 900000 });
+            setStatus('success');
+            addLog('Update installed successfully.', 'success');
+            addLog(response.data.success || `InfoShop ${updateInfo.latest_version} installed.`, 'success');
+            if (response.data.migrations_output) {
+                addLog('Migration Output:', 'info');
+                response.data.migrations_output.split('\n').forEach((line) => {
+                    if (line.trim()) addLog(line.trim(), 'info');
+                });
+            }
+            if (response.data.backup) {
+                addLog(`Backup kept at: ${response.data.backup}`, 'info');
+            }
+            await checkForUpdates(true);
+        } catch (err) {
+            setStatus('error');
+            const message = err.response?.data?.error || err.message || 'Update failed';
+            setUpdateError(message);
+            addLog(`Error: ${message}`, 'error');
+            if (err.response?.data?.backup) {
+                addLog(`Backup kept at: ${err.response.data.backup}`, 'info');
+            }
+        } finally {
+            setInstallingUpdate(false);
+        }
+    };
 
     const onDrop = useCallback((acceptedFiles) => {
         if (acceptedFiles[0]?.name.endsWith('.zip')) {
@@ -149,6 +227,110 @@ export default function UpdateV2Tab() {
 
     return (
         <div className="space-y-4">
+            {/* GitHub Update Card */}
+            <div className="bg-gray-50 rounded-lg border border-gray-200 p-6">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div>
+                        <h3 className="text-lg font-semibold text-gray-900">GitHub Update</h3>
+                        <p className="text-xs text-gray-500 mt-1">
+                            Current version:{' '}
+                            <span className="font-semibold text-gray-900">
+                                {updateInfo?.current_version ?? propCurrentVersion ?? '...'}
+                            </span>
+                        </p>
+                    </div>
+                    <button
+                        onClick={() => checkForUpdates(true)}
+                        disabled={checkingUpdate || installingUpdate}
+                        className="bg-white border border-gray-300 text-gray-900 px-4 py-2 rounded-lg font-semibold text-sm hover:bg-gray-100 transition-colors flex items-center gap-2 disabled:opacity-50"
+                    >
+                        {checkingUpdate ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                            <RefreshCw className="w-4 h-4" />
+                        )}
+                        Check for updates
+                    </button>
+                </div>
+
+                {updateError && (
+                    <div className="mt-4 bg-red-50 border border-red-200 rounded-lg p-3 flex items-start gap-3">
+                        <AlertCircle className="w-5 h-5 text-red-600 flex-shrink-0 mt-0.5" />
+                        <div className="flex-1">
+                            <p className="text-sm font-semibold text-red-900">Update check failed</p>
+                            <p className="text-xs text-red-700 mt-1">{updateError}</p>
+                        </div>
+                    </div>
+                )}
+
+                {updateInfo && !updateError && (
+                    updateInfo.update_available ? (
+                        <div className="mt-4 bg-white border border-gray-200 rounded-lg p-4 space-y-3">
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                                <p className="text-sm font-semibold text-gray-900">
+                                    Version {updateInfo.latest_version} is available
+                                </p>
+                                {updateInfo.released_at && (
+                                    <span className="text-xs text-gray-500">
+                                        Released {updateInfo.released_at}
+                                    </span>
+                                )}
+                                {updateInfo.size > 0 && (
+                                    <span className="text-xs text-gray-500">
+                                        Download {formatBytes(updateInfo.size)}
+                                    </span>
+                                )}
+                            </div>
+
+                            {updateInfo.changelog && (
+                                <pre className="text-xs text-gray-700 bg-gray-50 border border-gray-200 rounded p-3 whitespace-pre-wrap font-sans max-h-48 overflow-y-auto">
+                                    {updateInfo.changelog.trim()}
+                                </pre>
+                            )}
+
+                            {!updateInfo.can_install && updateInfo.blocked_reason && (
+                                <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-3 flex items-start gap-3">
+                                    <AlertCircle className="w-5 h-5 text-yellow-600 flex-shrink-0 mt-0.5" />
+                                    <p className="text-xs text-yellow-800 leading-relaxed">
+                                        {updateInfo.blocked_reason}
+                                    </p>
+                                </div>
+                            )}
+
+                            <div className="flex flex-wrap items-center gap-3">
+                                <button
+                                    onClick={handleInstallUpdate}
+                                    disabled={installingUpdate || !updateInfo.can_install}
+                                    className="bg-blue-600 text-white px-4 py-2.5 rounded-lg font-semibold text-sm hover:bg-blue-700 transition-colors flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+                                >
+                                    {installingUpdate ? (
+                                        <Loader2 className="w-4 h-4 animate-spin" />
+                                    ) : (
+                                        <Download className="w-4 h-4" />
+                                    )}
+                                    {installingUpdate ? 'Updating...' : `Update to ${updateInfo.latest_version}`}
+                                </button>
+                                {installingUpdate && (
+                                    <span className="text-xs text-gray-500">
+                                        Downloading, verifying, backing up and migrating. Do not close this page.
+                                    </span>
+                                )}
+                            </div>
+                        </div>
+                    ) : (
+                        <div className="mt-4 bg-green-50 border border-green-200 rounded-lg p-3 flex items-start gap-3">
+                            <CheckCircle2 className="w-5 h-5 text-green-600 flex-shrink-0 mt-0.5" />
+                            <div>
+                                <p className="text-sm font-semibold text-green-900">InfoShop is up to date</p>
+                                <p className="text-xs text-green-700 mt-1">
+                                    You are running version {updateInfo.current_version}.
+                                </p>
+                            </div>
+                        </div>
+                    )
+                )}
+            </div>
+
             {/* Info Cards */}
             <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
                 <div className="bg-gray-50 rounded-lg p-4 border border-gray-200">
@@ -202,7 +384,10 @@ export default function UpdateV2Tab() {
 
             {/* Upload Card */}
             <div className="bg-gray-50 rounded-lg border border-gray-200 p-6">
-                <h3 className="text-lg font-semibold text-gray-900 mb-4">Upload Update Package</h3>
+                <h3 className="text-lg font-semibold text-gray-900 mb-1">Manual Update Package</h3>
+                <p className="text-xs text-gray-500 mb-4">
+                    Offline fallback: upload an app update ZIP when GitHub is not reachable.
+                </p>
                 
                 {/* Dropzone */}
                 <div

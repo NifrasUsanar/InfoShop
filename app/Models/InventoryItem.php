@@ -15,8 +15,14 @@ class InventoryItem extends Model
         'name',
         'batch_number',
         'unit_type',
+        'unit_type_id',
         'alert_quantity',
         'cost',
         'created_by',
     ];
+
+    public function unitType()
+    {
+        return $this->belongsTo(UnitType::class);
+    }
 }
